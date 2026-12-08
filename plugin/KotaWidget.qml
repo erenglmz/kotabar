@@ -135,6 +135,17 @@ PluginComponent {
         return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
     }
 
+    // Column and Row place their children lazily, just before the next frame. Dux reads the popout's
+    // height as it opens, so on a first open the panel started short and grew a moment later: Dux
+    // then hides the shadow while resizing and the panel blinked. Laying out every positioner at once
+    // when the content is built (innermost first) gives Dux the final height before it opens.
+    function settleLayout(item) {
+        for (let i = 0; i < item.children.length; i++)
+            settleLayout(item.children[i]);
+        if (typeof item.forceLayout === "function")
+            item.forceLayout();
+    }
+
     function markSeen() {
         if (agFresh.length > 0)
             Proc.runCommand("kotaBar.seen", ["python3", "-I", helperPath, "seen"], () => {}, 0, 10000, root);
@@ -1052,6 +1063,7 @@ PluginComponent {
                 }
             }
             Component.onDestruction: root.markSeen()
+            Component.onCompleted: root.settleLayout(pop)
 
             // Height follows the content; scrolls if it exceeds 80% of the screen
             Binding {
