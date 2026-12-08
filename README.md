@@ -2,17 +2,28 @@
 
 Claude and Codex usage limits, running agents and a Claude Code usage grid, right on your Dux Shell bar.
 
-<p align="center"><img src="assets/demo.webp" alt="The kotabar panel opening: Claude quota, the usage grid, and a subagent appearing under its session and then moving to recently finished" width="830"></p>
+kotabar is a plugin for [Dux Shell](https://github.com/duxlabs-dev/dux-shell), a Material 3 desktop shell for Wayland compositors on Linux (Hyprland, niri, Sway and others).
 
-## Features
+<p align="center"><img src="assets/demo.webp" alt="Clicking the kotabar pill opens the panel with the Claude quota and the usage grid; a Claude session starts, the panel widens, and its subagents appear under it and then move to recently finished" width="780"></p>
 
-- **Quota:** your Claude and Codex subscription limits (5-hour and weekly windows), updating on their own. The bar shows the 5-hour percentage, and the weekly one too once it passes 90%.
-- **Agents:** Claude sessions, subagents and `codex exec` workers running in the background, as a tree with model, effort, duration and tokens. Finished ones stay until you have seen them.
-- **Usage grid:** daily Claude Code usage per billing period, like GitHub's contribution squares.
+## What it shows
 
-<p align="center"><img src="assets/themes.png" alt="The same panel on a green and a purple wallpaper" width="100%"></p>
+### Quota
+Your Claude and Codex subscription limits (5-hour and weekly windows), updating on their own. The bar shows the 5-hour percentage, and the weekly one too once it passes 90%.
 
-It looks like the rest of your shell: colors, shapes and motion all come from the Dux theme, so it follows your wallpaper. The interface follows your Dux Shell language (Settings → Locale): English by default, Turkish included.
+### Agents
+Claude sessions, subagents and `codex exec` workers running in the background, as a tree with model, effort, duration and tokens. The panel widens when the first agent starts; finished ones stay until you have seen them.
+
+### Usage grid
+Daily Claude Code usage per billing period, like GitHub's contribution squares. Hover a day for its token count; the arrows move between periods.
+
+<p align="center"><img src="assets/grid.webp" alt="Hovering days on the usage grid shows the date and token count; the left arrow goes back to the previous billing period" width="780"></p>
+
+## Follows your theme
+
+Colors, shapes and motion all come from the Dux theme, so kotabar changes with your wallpaper like the rest of your shell. The interface follows your Dux Shell language (Settings → Locale): English by default, Turkish included.
+
+<p align="center"><img src="assets/themes.png" alt="The same panel on a photo wallpaper with orange tones, and on a green and a purple wallpaper" width="100%"></p>
 
 ## Requirements
 
