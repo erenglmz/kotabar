@@ -29,7 +29,6 @@ import os
 import time
 
 
-
 def level(tokens, ranked):
     """`ranked`: sorted token list of days with tokens. → 0 (none) or 1–4 (quartile)."""
     if not tokens or tokens <= 0 or not ranked:
@@ -61,14 +60,19 @@ def period(renewal_day, today):
 _profile_cache = {}
 
 
+def profile_path():
+    """Claude Code's profile (~/.claude.json, or .claude.json inside CLAUDE_CONFIG_DIR)."""
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    return os.path.join(cfg, ".claude.json") if cfg else os.path.expanduser("~/.claude.json")
+
+
 def profile_renewal_day(path=None):
     """Fallback (estimate): the original subscription day from the Claude Code profile. It was seen
     not to update on resubscription (2026-12-01), so it is only used when nothing else exists, with "~".
     The file is large (~200 KB) and the state is rebuilt every few seconds: the result is cached
     until the file changes."""
     if path is None:
-        cfg = os.environ.get("CLAUDE_CONFIG_DIR")
-        path = os.path.join(cfg, ".claude.json") if cfg else os.path.expanduser("~/.claude.json")
+        path = profile_path()
     try:
         st = os.stat(path)
     except OSError:

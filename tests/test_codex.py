@@ -289,5 +289,53 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(s))
 
 
+class RolloutScanTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.home = tempfile.mkdtemp(prefix="kotabar-codex-")
+        self.old = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = self.home
+        codex.reset()
+        self.now = time.time()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.home, ignore_errors=True)
+        if self.old is None:
+            os.environ.pop("CODEX_HOME", None)
+        else:
+            os.environ["CODEX_HOME"] = self.old
+        codex.reset()
+
+    def put(self, day, name, mtime):
+        d = os.path.join(self.home, "sessions", day)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, f"rollout-{name}.jsonl")
+        with open(path, "w") as fh:
+            fh.write("{}\n")
+        os.utime(path, (mtime, mtime))
+        return path
+
+    def test_new_session_today_found_between_full_scans(self):
+        old = self.put("2020/01/01", "old", self.now - 9000)
+        self.assertEqual(codex.rollout_paths(1, self.now), [old])
+        today = self.put(time.strftime("%Y/%m/%d", time.localtime(self.now)), "new", self.now)
+        self.assertEqual(codex.rollout_paths(1, self.now + 2), [today])
+
+    def test_old_folder_only_seen_on_full_scan(self):
+        a = self.put("2020/01/01", "a", self.now - 9000)
+        codex.rollout_paths(1, self.now)
+        resumed = self.put("2020/01/02", "b", self.now)        # a file outside the recent folders
+        self.assertEqual(codex.rollout_paths(1, self.now + 2), [a])
+        self.assertEqual(codex.rollout_paths(1, self.now + codex.FULL_SCAN_EVERY), [resumed])
+
+    def test_known_file_written_again_moves_to_top(self):
+        a = self.put("2020/01/01", "a", self.now - 9000)
+        b = self.put("2020/01/02", "b", self.now - 8000)
+        self.assertEqual(codex.rollout_paths(1, self.now), [b])
+        os.utime(a, (self.now, self.now))
+        self.assertEqual(codex.rollout_paths(1, self.now + 2), [a])
+
+
 if __name__ == "__main__":
     unittest.main()

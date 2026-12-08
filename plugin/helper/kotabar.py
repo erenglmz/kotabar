@@ -15,7 +15,7 @@
                                               the user's own status line command, if any, with the
                                               same input and passes its output through unchanged.
 
-Every 2 s the watcher checks the signatures of local files (the Claude status line observation,
+Every 2 s while an agent runs (6 s otherwise) the watcher checks the signatures of local files (the Claude status line observation,
 the Claude/Codex login files, Codex session logs). When one changes it collects that provider at
 once; it only calls the API when the rate limit allows. It forces a round at startup and after
 waking from sleep. The state file is rewritten only when its content changes and is printed to
@@ -104,6 +104,24 @@ def _log(name, e):
 
 EMPTY_AGENTS = {"running_count": 0, "tree": [], "fresh_done": []}
 STATE_WRITE_EVERY = 15   # if only the agents section changed, state.json is written at most this often (s)
+BUSY_INTERVAL = 2.0      # watcher round while an agent runs (durations and tokens move)
+IDLE_INTERVAL = 6.0      # watcher round with nothing running
+
+_grid_cache = {"key": None, "grid": None}
+
+
+def round_interval(state):
+    """Seconds until the next watcher round: short while an agent runs, longer when idle."""
+    running = ((state or {}).get("agents") or {}).get("running_count", 0)
+    return BUSY_INTERVAL if running > 0 else IDLE_INTERVAL
+
+
+def _stat_key(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
 
 
 def _usage_grid(now):
@@ -111,11 +129,18 @@ def _usage_grid(now):
     in the settings; None if it cannot be computed (the rest of the state is unaffected)."""
     if "claude" in disabled_providers():
         return None
+    # The grid only changes with the activity record, the day and the Claude Code profile; the state
+    # is rebuilt every round, so the grid is rebuilt only when one of them changes.
+    key = (_stat_key(store_path("activity")), _stat_key(grid.profile_path()), time.localtime(now)[:3])
+    if key == _grid_cache["key"]:
+        return _grid_cache["grid"]
     try:
-        return grid.build(load_store("activity"), now)
+        g = grid.build(load_store("activity"), now)
     except Exception as e:
         _log("grid", e)
         return None
+    _grid_cache.update(key=key, grid=g)
+    return g
 
 
 def build_state(now=None):
@@ -212,13 +237,15 @@ def _loop(collectors, stop, interval, wake_gap, after_round=None):
         forced.clear()
         if after_round is not None and after_round() is False:
             break
-        stop.wait(interval)
+        stop.wait(interval() if callable(interval) else interval)
 
 
-def watch(interval=2.0, wake_gap=30.0, disabled=None):
+def watch(wake_gap=30.0, disabled=None):
     """Networked providers (Claude, Codex) are collected on a separate thread; a slow network or a token
     refresh never holds up local agent tracking. The two sides only meet through the internal state
-    files on disk (atomic writes); the state is rebuilt from disk on every local round."""
+    files on disk (atomic writes); the state is rebuilt from disk on every local round.
+
+    Both loops wake every BUSY_INTERVAL while an agent runs and every IDLE_INTERVAL otherwise."""
     parent = os.getppid()
     if disabled is not None:
         set_config(disabled)         # plugin setting; applied on restart
@@ -233,12 +260,17 @@ def watch(interval=2.0, wake_gap=30.0, disabled=None):
     _emit(initial)                   # let the bar show the last known value without waiting for the first round
     last = [_comparable(initial)]
     written = [None, 0.0]            # the (comparable) state last written to state.json, and when
+    pace = [round_interval(initial)]
+
+    def interval():
+        return pace[0]
 
     def publish():
         if os.getppid() != parent:
             return False             # the shell died; do not become an orphan
         now = time.time()
         state = build_state(now)
+        pace[0] = round_interval(state)
         comp = _comparable(state)
         if comp != last[0]:
             _emit(state)             # the panel gets every change at once (from memory, not disk)

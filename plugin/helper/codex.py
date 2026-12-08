@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import time
 
-from common import apply_backoff, clear_backoff, http_get_json, iso, num, parse_iso
+from common import apply_backoff, clear_backoff, http_get_json, iso, num, parse_iso, plugin_version
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
@@ -121,7 +121,7 @@ def run_app_server(cli, timeout=APP_SERVER_TIMEOUT):
             return None
 
         send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-              "params": {"clientInfo": {"name": "kotabar", "version": "0.1"}}})
+              "params": {"clientInfo": {"name": "kotabar", "version": plugin_version()}}})
         if not wait_for(1):
             return None
         send({"jsonrpc": "2.0", "method": "initialized"})
@@ -143,16 +143,49 @@ def run_app_server(cli, timeout=APP_SERVER_TIMEOUT):
                 pass
 
 
-def rollout_paths(limit=ROLLOUT_FILES):
-    files = glob.glob(os.path.join(codex_home(), "sessions", "*", "*", "*", "rollout-*.jsonl"))
+FULL_SCAN_EVERY = 60         # the whole session history is globbed at most this often (s)
+RECENT_KEEP = 10             # newest files from the last full scan, checked every round
+
+_scan_cache = {"at": None, "recent": []}
+
+
+def reset():
+    """For tests: forget the session file cache."""
+    _scan_cache.update(at=None, recent=[])
+
+
+def _newest(paths, limit):
     stamped = []
-    for f in files:
+    for f in set(paths):
         try:
             stamped.append((os.path.getmtime(f), f))
         except OSError:
             pass
     stamped.sort(reverse=True)
     return [f for _, f in stamped[:limit]]
+
+
+def _recent_day_dirs(now):
+    """Codex files a session under sessions/YYYY/MM/DD of its start day: today and yesterday,
+    local and UTC, cover every session started since the last full scan."""
+    days = set()
+    for t in (now, now - 86400):
+        days.add(time.strftime("%Y/%m/%d", time.localtime(t)))
+        days.add(time.strftime("%Y/%m/%d", time.gmtime(t)))
+    return [os.path.join(codex_home(), "sessions", d) for d in sorted(days)]
+
+
+def rollout_paths(limit=ROLLOUT_FILES, now=None):
+    """Newest session logs. The whole history is globbed at most every FULL_SCAN_EVERY seconds;
+    in between only the files that were newest then and the recent day folders are checked (a
+    resumed old session keeps writing to its old file, so the full scan still runs)."""
+    now = time.time() if now is None else now
+    if _scan_cache["at"] is None or now - _scan_cache["at"] >= FULL_SCAN_EVERY:
+        files = glob.glob(os.path.join(codex_home(), "sessions", "*", "*", "*", "rollout-*.jsonl"))
+        _scan_cache.update(at=now, recent=_newest(files, RECENT_KEEP))
+        return _scan_cache["recent"][:limit]
+    fresh = [f for d in _recent_day_dirs(now) for f in glob.glob(os.path.join(d, "rollout-*.jsonl"))]
+    return _newest(_scan_cache["recent"] + fresh, limit)
 
 
 def read_tail(path, size=TAIL_BYTES):

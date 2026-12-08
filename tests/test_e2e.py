@@ -204,7 +204,7 @@ class E2E(unittest.TestCase):
             self.codex_rollout(55.0, age=0)         # Codex ran: a newer line
             st = next_state()
             self.assertEqual(codex_pct(st), 55.0)
-            self.assertLess(time.time() - t0, 5)    # 2 s round + margin
+            self.assertLess(time.time() - t0, 9)    # idle round (6 s) + margin
         finally:
             p.terminate()
             p.wait(timeout=5)
