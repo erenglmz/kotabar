@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+
+# local notes, never committed
+*.local.md
+.private/
