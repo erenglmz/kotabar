@@ -32,8 +32,9 @@ PluginComponent {
     readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
 
     // Panel: Claude/Codex cards stacked on the left, agents on the right. One column without agents.
+    // Sized in theme units, as in Dux's own plugin examples.
     readonly property bool hasAgents: agTree.length + agFresh.length > 0
-    readonly property int columnWidth: 380
+    readonly property real columnWidth: Theme.listItemHeight * 7
     // Card width is the inner width of a single column; it stays the same with two (no reflow on open)
     readonly property real cardWidth: columnWidth - PopoutMetrics.contentPadding * 2
     // 0 → 1: the agent column slides open on a Dux curve and closes the same way
@@ -46,7 +47,7 @@ PluginComponent {
         }
     }
     popoutWidth: columnWidth + agentReveal * (cardWidth + Theme.spacingM)
-    popoutHeight: 520
+    popoutHeight: Theme.listItemHeight * 9      // until the content is built; then it follows the content
 
     // Tick every second while an agent runs (duration counts "9 s, 10 s…"); 15 s is enough otherwise
     Timer {
