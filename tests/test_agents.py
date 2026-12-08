@@ -478,6 +478,43 @@ class CollectTests(Tmp):
         self.assertEqual(v["fresh_done"], [])
         self.assertNotIn("recent_done", v)
 
+    def test_idle_scans_rarely_running_scans_every_round(self):
+        self.store = {}
+        self.session("idle")
+        self.collect()
+        self.assertEqual(agents.due(self.store, NOW + 2), (False, False))
+        self.assertEqual(agents.due(self.store, NOW + agents.IDLE_SCAN), (True, False))
+        self.session("busy")
+        self.collect()
+        self.assertEqual(agents.due(self.store, NOW + 2), (True, False))
+
+    def test_codex_worker_alone_keeps_scanning(self):
+        self.store = {}
+        self.codex(9001, parent_sid=None)
+        self.collect()
+        self.assertEqual(agents.due(self.store, NOW + 2), (True, False))
+
+    def test_session_file_change_changes_signature(self):
+        cfg = os.path.join(self.dir, "claude")
+        os.makedirs(os.path.join(cfg, "sessions"))
+        old = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = cfg
+        try:
+            path = os.path.join(cfg, "sessions", "7182.json")
+            with open(path, "w") as fh:
+                json.dump({"status": "idle"}, fh)
+            os.utime(path, (NOW, NOW))
+            before = agents.signature()
+            with open(path, "w") as fh:
+                json.dump({"status": "busy"}, fh)
+            os.utime(path, (NOW + 1, NOW + 1))
+            self.assertNotEqual(agents.signature(), before)
+        finally:
+            if old is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = old
+
 
 class SessionRegistryTests(Tmp):
     def test_probe_session_and_dead_pid_excluded(self):

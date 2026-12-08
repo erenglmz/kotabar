@@ -44,17 +44,20 @@ ENV_KEY = b"CLAUDE_CODE_SESSION_ID="
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 CACHE_IDLE = 10 * 60         # a read cache untouched this long is dropped from memory
+IDLE_SCAN = 10               # with nothing running, a full scan this often (a session going busy is caught at once)
 
 # Log read caches live in memory (not persisted) so agents.json is not rewritten on every new
 # reply (measured 2026-12-01: ~24 KB/s of disk writes while an agent ran). If the watcher restarts,
 # the logs of live sessions are reread from the start (an 11 MB log takes ~0.1 s).
 _mem = {"transcripts": {}, "rollouts": {}, "touched": {}}
+_last_scan = {"at": 0.0}
 
 
 def reset():
     """For tests: clear the in-memory read caches."""
     for v in _mem.values():
         v.clear()
+    _last_scan["at"] = 0.0
 
 
 def _cache(kind, path, now):
@@ -483,6 +486,7 @@ def _node(kind, aid, **kw):
 def collect(store, deps=None, force=False):
     deps = deps or Deps()
     now = deps.now()
+    _last_scan["at"] = now
     store.pop("transcripts", None)   # old format: the caches now live in memory
     store.pop("rollouts", None)
     live = {}
@@ -660,12 +664,27 @@ def _prune_caches(now):
         _mem["rollouts"].pop(path, None)
 
 
+def _active(store):
+    return any(n.get("status") in ("running", "waiting") for n in (store.get("running") or {}).values())
+
+
 def due(store, now):
-    return True, False  # process and session scans are cheap; every round
+    """Every round while something runs; otherwise every IDLE_SCAN seconds. The `/proc` scan for
+    `codex exec` workers is most of a round's cost, so an idle machine skips it most rounds."""
+    return _active(store) or now - _last_scan["at"] >= IDLE_SCAN, False
 
 
 def signature():
-    return None
+    """Claude Code rewrites a session file when its status changes: a session going busy, a new
+    session or a closed one triggers a scan without waiting for IDLE_SCAN."""
+    sig = []
+    for p in sorted(glob.glob(os.path.join(claude_dir(), "sessions", "*.json"))):
+        try:
+            st = os.stat(p)
+            sig.append((p, st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
+    return sig
 
 
 # ---------------------------------------------------------------- public view
