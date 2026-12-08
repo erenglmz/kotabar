@@ -27,7 +27,25 @@ PluginComponent {
     // Agent pool: running tree and recently finished (cleared once the panel is seen)
     readonly property var ag: state && state.agents ? state.agents : null
     readonly property var agTree: ag && ag.tree ? ag.tree : []
-    readonly property var agFresh: ag && ag.fresh_done ? ag.fresh_done : []
+    readonly property var agFreshLive: ag && ag.fresh_done ? ag.fresh_done : []
+    // Recently finished agents the panel lists. While the panel is on screen the list only grows:
+    // opening the panel on another monitor closes this one's twin, which marks these agents seen, and
+    // the helper drops them a moment later. Applied at once, the agent column collapsed in the panel
+    // just opened and it blinked. The panel keeps them until it is off screen, then catches up.
+    property var agFresh: agFreshLive
+    property bool panelShown: false
+    onAgFreshLiveChanged: syncFresh()
+    onPanelShownChanged: syncFresh()
+
+    function syncFresh() {
+        if (!panelShown) {
+            agFresh = agFreshLive;
+            return;
+        }
+        const live = agFreshLive.map(n => n.id);
+        const kept = agFresh.filter(n => live.indexOf(n.id) < 0);
+        agFresh = kept.length ? agFreshLive.concat(kept) : agFreshLive;
+    }
     readonly property int agRunning: ag ? (ag.running_count || 0) : 0
     readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
 
@@ -147,7 +165,7 @@ PluginComponent {
     }
 
     function markSeen() {
-        if (agFresh.length > 0)
+        if (agFreshLive.length > 0)
             Proc.runCommand("kotaBar.seen", ["python3", "-I", helperPath, "seen"], () => {}, 0, 10000, root);
     }
 
@@ -1063,6 +1081,13 @@ PluginComponent {
                 }
             }
             Component.onDestruction: root.markSeen()
+
+            // On screen from opening until Dux hides the content after the close animation
+            Binding {
+                target: root
+                property: "panelShown"
+                value: pop.visible
+            }
             Component.onCompleted: root.settleLayout(pop)
 
             // Height follows the content; scrolls if it exceeds 80% of the screen
