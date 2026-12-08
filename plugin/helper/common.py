@@ -7,7 +7,19 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-USER_AGENT = "kotabar/0.1 (+Dux Shell eklentisi)"
+
+def plugin_version():
+    """The plugin's version from plugin.json, so requests always name the version actually running."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "plugin.json")
+    try:
+        with open(path) as fh:
+            v = json.load(fh).get("version")
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
+    return v if isinstance(v, str) and v else "unknown"
+
+
+USER_AGENT = f"kotabar/{plugin_version()} (Dux Shell plugin)"
 
 
 def state_dir():

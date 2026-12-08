@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
 
 import claude  # noqa: E402
+import common  # noqa: E402
 from common import parse_iso  # noqa: E402
 
 NOW = parse_iso("2026-11-17T01:00:00+00:00")  # before the resets in the fixtures
@@ -322,6 +323,14 @@ class DueTests(unittest.TestCase):
         f = Fake(responses=[(429, {"Retry-After": "600"}, None)])
         s = claude.collect({}, f.deps())
         self.assertEqual(claude.due(s, NOW + 300), (False, False))
+
+
+class UserAgentTests(unittest.TestCase):
+    def test_user_agent_names_the_running_version_in_english(self):
+        with open(os.path.join(HERE, "..", "plugin", "plugin.json")) as fh:
+            version = json.load(fh)["version"]
+        self.assertEqual(common.USER_AGENT, f"kotabar/{version} (Dux Shell plugin)")
+        self.assertTrue(common.USER_AGENT.isascii())
 
 
 if __name__ == "__main__":
