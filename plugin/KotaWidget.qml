@@ -43,7 +43,7 @@ PluginComponent {
         NumberAnimation {
             duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+            easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
         }
     }
     popoutWidth: columnWidth + agentReveal * (cardWidth + Theme.spacingM)
@@ -316,7 +316,7 @@ PluginComponent {
                 to: 1
                 duration: Theme.expressiveDurations["expressiveEffects"]
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+                easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
             }
             PauseAnimation {
                 duration: Theme.mediumDuration
@@ -327,7 +327,7 @@ PluginComponent {
                 to: 0
                 duration: Theme.expressiveDurations["expressiveSlowSpatial"]
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.emphasized
+                easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
             }
         }
 
@@ -355,13 +355,13 @@ PluginComponent {
                 to: 0.45
                 duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.emphasized
+                easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
             }
             NumberAnimation {
                 to: 1
                 duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.emphasized
+                easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
             }
         }
     }
@@ -559,7 +559,7 @@ PluginComponent {
                     NumberAnimation {
                         duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
                         easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+                        easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
                     }
                 }
             }
@@ -698,7 +698,7 @@ PluginComponent {
             onClicked: pager.decrementCurrentIndex()
         }
 
-        ListView {
+        DListView {
             id: pager
             anchors.centerIn: parent
             width: uc.cell * 7 + uc.gap * 6 + uc.pad * 2
@@ -711,6 +711,9 @@ PluginComponent {
             highlightMoveVelocity: -1
             highlightMoveDuration: uc.ready ? Theme.expressiveDurations["expressiveDefaultSpatial"] : 0
             interactive: false       // only arrows and the wheel switch pages: no half-scrolled page
+            wheelEnabled: false      // the card's WheelHandler turns pages
+            showScrollBar: false
+            fadeEdges: false
             clip: true
             model: uc.pageCount
 
@@ -746,7 +749,7 @@ PluginComponent {
                                 ColorAnimation {
                                     duration: Theme.expressiveDurations["expressiveEffects"]
                                     easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+                                    easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
                                 }
                             }
                             Behavior on scale {
@@ -1074,7 +1077,7 @@ PluginComponent {
                 value: Math.min(Screen.height * 0.8, body.implicitHeight + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
             }
 
-            Flickable {
+            DFlickable {
                 width: parent.width
                 height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - Theme.spacingXL
                 contentHeight: body.implicitHeight
@@ -1106,7 +1109,7 @@ PluginComponent {
                         }
                     }
 
-                    // Right: agents. Revealed to the right as the panel widens (the Flickable clips),
+                    // Right: agents. Revealed to the right as the panel widens (the DFlickable clips),
                     // appearing at the same time; the reverse on close.
                     AgentCard {
                         visible: root.agentReveal > 0

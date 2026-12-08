@@ -16,7 +16,7 @@
     },
     "startupCheck": "./StartupCheck.qml",
     "icon": "data_usage",
-    "requires": [
+    "dependencies": [
         "python3"
     ],
     "permissions": [
