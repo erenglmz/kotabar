@@ -2,13 +2,11 @@
 
 Claude and Codex usage limits, running agents and a Claude Code usage grid, right on your Dux Shell bar.
 
-<p align="center"><img src="assets/demo.webp" alt="The kotabar panel opening: Claude quota, the usage grid, and a subagent appearing under its session and then moving to recently finished" width="740"></p>
+<p align="center"><img src="assets/demo.webp" alt="The kotabar panel opening: Claude quota, the usage grid, and a subagent appearing under its session and then moving to recently finished" width="830"></p>
 
 ## Features
 
 - **Quota:** your Claude and Codex subscription limits (5-hour and weekly windows), updating on their own. The bar shows the 5-hour percentage, and the weekly one too once it passes 90%.
-
-  <img src="assets/bar.png" alt="The bar pill: 34% and 1+1 running agents" height="40">
 - **Agents:** Claude sessions, subagents and `codex exec` workers running in the background, as a tree with model, effort, duration and tokens. Finished ones stay until you have seen them.
 - **Usage grid:** daily Claude Code usage per billing period, like GitHub's contribution squares.
 
