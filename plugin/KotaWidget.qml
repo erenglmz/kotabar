@@ -1054,7 +1054,16 @@ PluginComponent {
 
             id: pop
 
-            // When the panel closes, recently finished agents count as seen and are removed from the list
+            // When the panel closes, recently finished agents count as seen and are removed from the list.
+            // Dux keeps this content alive while the panel is hidden, so closing is the moment the popout
+            // stops being visible; destruction only happens on reload or a screen change.
+            Connections {
+                target: pop.parentPopout
+                function onShouldBeVisibleChanged() {
+                    if (!pop.parentPopout.shouldBeVisible)
+                        root.markSeen();
+                }
+            }
             Component.onDestruction: root.markSeen()
 
             // Height follows the content; scrolls if it exceeds 80% of the screen

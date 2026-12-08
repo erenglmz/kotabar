@@ -2,7 +2,7 @@
     "id": "kotaBar",
     "name": "kotabar",
     "description": "Claude and Codex quota (5-hour and weekly), running agents and a Claude Code usage grid. Updates on its own; click for the panel.",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "author": "Eren",
     "requires_dms": ">=2.1.2",
     "type": "composite",
