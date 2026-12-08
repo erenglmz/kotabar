@@ -113,7 +113,7 @@ When the shell starts, the plugin launches a single helper process in the backgr
 <summary>Usage grid</summary>
 
 - **Source:** Claude Code session logs (`~/.claude/projects/**/*.jsonl`); web and mobile usage are not included. Daily totals persist in `activity.json`, so history survives even after Claude Code deletes old logs.
-- **One page = one billing period** (5×7 squares; the first row starts on the first day of the period). Use the arrows or the scroll wheel to move between periods. The period is detected automatically: the most recent resubscription day (a "payment is past due" error in the logs followed by the first successful reply), otherwise the original subscription day.
+- **One page = one billing period** (5×7 squares; the first row starts on the first day of the period). Use the arrows to move between periods. The period is detected automatically: the most recent resubscription day (a "payment is past due" error in the logs followed by the first successful reply), otherwise the original subscription day.
 - **Color:** four levels relative to your own days, as on GitHub. Hover for the date and token count. Days whose logs were deleted are drawn as "no record", not as "0".
 
 </details>

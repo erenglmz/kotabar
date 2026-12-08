@@ -649,7 +649,6 @@ PluginComponent {
         readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
         readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
         property bool ready: false
-        property real wheelAcc: 0
 
         width: parent ? parent.width : 0
         height: pager.height + Theme.spacingM * 2
@@ -669,22 +668,6 @@ PluginComponent {
         // currentIndex at the same time created a binding loop (seen in the shell log).
         onCurrentPageChanged: Qt.callLater(uc.showCurrent)
         onPageCountChanged: Qt.callLater(uc.showCurrent)
-
-        // Wheel or touchpad: one notch = one period (up/left = previous).
-        WheelHandler {
-            onWheel: event => {
-                const d = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y) ? event.angleDelta.x : event.angleDelta.y;
-                uc.wheelAcc += d;
-                if (Math.abs(uc.wheelAcc) >= 120) {
-                    if (uc.wheelAcc > 0)
-                        pager.decrementCurrentIndex();
-                    else
-                        pager.incrementCurrentIndex();
-                    uc.wheelAcc = 0;
-                }
-                event.accepted = true;
-            }
-        }
 
         DActionButton {
             anchors.right: pager.left
@@ -710,8 +693,8 @@ PluginComponent {
             preferredHighlightEnd: width
             highlightMoveVelocity: -1
             highlightMoveDuration: uc.ready ? Theme.expressiveDurations["expressiveDefaultSpatial"] : 0
-            interactive: false       // only arrows and the wheel switch pages: no half-scrolled page
-            wheelEnabled: false      // the card's WheelHandler turns pages
+            interactive: false       // only the arrows switch pages: no half-scrolled page
+            wheelEnabled: false      // the wheel scrolls the panel, not the pages
             showScrollBar: false
             fadeEdges: false
             clip: true
