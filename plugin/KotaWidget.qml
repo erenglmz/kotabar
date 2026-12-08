@@ -1,0 +1,1111 @@
+import QtQuick
+import QtQuick.Window
+import qs.Common
+import qs.DCommon.Widgets
+import qs.Widgets
+import qs.Modules.Plugins
+
+// Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
+// no refresh button, values update on their own. All visual values come from the Dux theme.
+PluginComponent {
+    id: root
+
+    PluginGlobalVar {
+        id: shared
+        varName: "state"
+        defaultValue: null
+    }
+
+    readonly property var state: shared.value
+    readonly property var providers: state && state.providers ? state.providers : []
+    readonly property string iconDir: Qt.resolvedUrl("icons/")
+    property double now: Date.now()
+
+    readonly property int warnAt: 70
+    readonly property int critAt: 90
+
+    // Agent pool: running tree and recently finished (cleared once the panel is seen)
+    readonly property var ag: state && state.agents ? state.agents : null
+    readonly property var agTree: ag && ag.tree ? ag.tree : []
+    readonly property var agFresh: ag && ag.fresh_done ? ag.fresh_done : []
+    readonly property int agRunning: ag ? (ag.running_count || 0) : 0
+    readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
+
+    // Panel: Claude/Codex cards stacked on the left, agents on the right. One column without agents.
+    readonly property bool hasAgents: agTree.length + agFresh.length > 0
+    readonly property int columnWidth: 380
+    // Card width is the inner width of a single column; it stays the same with two (no reflow on open)
+    readonly property real cardWidth: columnWidth - PopoutMetrics.contentPadding * 2
+    // 0 → 1: the agent column slides open on a Dux curve and closes the same way
+    property real agentReveal: hasAgents ? 1 : 0
+    Behavior on agentReveal {
+        NumberAnimation {
+            duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+        }
+    }
+    popoutWidth: columnWidth + agentReveal * (cardWidth + Theme.spacingM)
+    popoutHeight: 520
+
+    // Tick every second while an agent runs (duration counts "9 s, 10 s…"); 15 s is enough otherwise
+    Timer {
+        interval: root.agRunning > 0 ? 1000 : 15000
+        running: true
+        repeat: true
+        onTriggered: root.now = Date.now()
+    }
+
+    // ---------- helpers ----------
+
+    function fmtTokens(n) {
+        if (n === null || n === undefined)
+            return "";
+        let v = String(n);
+        if (n >= 1000000)
+            v = (n / 1000000).toFixed(n >= 10000000 ? 0 : 1) + "M";
+        else if (n >= 1000)
+            v = Math.round(n / 1000) + "k";
+        return I18n.trFor("kotaBar", "%1 tokens").arg(v);
+    }
+
+    function fmtDur(sec) {
+        if (sec === null || sec === undefined || sec < 0)
+            return "";
+        const m = Math.floor(sec / 60);
+        if (m < 1)
+            return I18n.trFor("kotaBar", "%1 s").arg(Math.max(1, Math.round(sec)));
+        if (m < 60)
+            return I18n.trFor("kotaBar", "%1 min").arg(m);
+        return I18n.trFor("kotaBar", "%1 h %2 min").arg(Math.floor(m / 60)).arg(m % 60);
+    }
+
+    // A running agent's duration is counted live here from its start (now ticks every second; the
+    // helper does not send durations for running agents); a finished agent's is fixed.
+    function agentDur(n) {
+        if (n.status === "done")
+            return fmtDur(n.duration_seconds);
+        const t = Date.parse(n.started_at);
+        return isNaN(t) ? "" : fmtDur((now - t) / 1000);
+    }
+
+    function shortModel(n) {
+        const l = n.model_label || n.model || "";
+        if (l.indexOf("GPT-") === 0) {
+            const parts = l.split(" ");
+            return parts.length > 1 ? parts.slice(1).join(" ") : l;
+        }
+        return l.split(" ")[0] || (n.kind === "codex" ? "Codex" : "Claude");
+    }
+
+    function agentLogo(n) {
+        return logoFor(n.kind === "codex" ? "codex" : "claude");
+    }
+
+    // Flatten the tree into rows: [{node, depth}]
+    function flatten(nodes, depth) {
+        let out = [];
+        for (const n of nodes || []) {
+            out.push({ "node": n, "depth": depth });
+            out = out.concat(flatten(n.children, depth + 1));
+        }
+        return out;
+    }
+
+    function runningNodes() {
+        return flatten(agTree, 0).map(r => r.node).filter(n => n.status === "running" || n.status === "waiting");
+    }
+
+    // Does this provider (claude / codex) have a running agent: its bar logo pulses
+    function providerBusy(id) {
+        return runningNodes().some(n => (n.kind === "codex") === (id === "codex"));
+    }
+
+    function providerShown(id) {
+        return shownProviders().some(p => p.id === id);
+    }
+
+    // Bar counter: single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
+    function agentCountText(running) {
+        if (running.length === 1)
+            return shortModel(running[0]) + " · " + agentDur(running[0]);
+        const leads = running.filter(n => n.kind === "claude").length;
+        const workers = running.length - leads;
+        return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
+    }
+
+    function markSeen() {
+        if (agFresh.length > 0)
+            Proc.runCommand("kotaBar.seen", ["python3", "-I", helperPath, "seen"], () => {}, 0, 10000, root);
+    }
+
+    // The bar shows only the 5-hour window; weekly lives in the panel. Exception: past the critical
+    // threshold the weekly one shows on the bar too (5-hour can look empty while weekly is full).
+    // Without any 5-hour window (weekly-only plans) the weekly one is shown.
+    function barWindows(p) {
+        if (!p || !p.windows)
+            return [];
+        const known = p.windows.filter(w => w.percent !== null && w.percent !== undefined);
+        const session = known.filter(w => w.id === "session");
+        const weekly = known.filter(w => w.id === "weekly");
+        if (session.length === 0)
+            return weekly;
+        return session.concat(weekly.filter(w => w.percent >= critAt));
+    }
+
+    function shownProviders() {
+        return providers.filter(p => barWindows(p).length > 0);
+    }
+
+    function levelColor(p, w, normal) {
+        if (!w || w.percent === null || w.percent === undefined)
+            return Theme.surfaceVariantText;
+        // Staleness is per window: a provider can be fresh while one of its windows is old
+        if (w.stale === undefined ? (p && p.stale) : w.stale)
+            return Theme.surfaceVariantText;
+        if ((p && p.limit_reached && w.percent >= 95) || w.percent >= critAt)
+            return Theme.error;
+        if (w.percent >= warnAt)
+            return Theme.warning;
+        return normal;
+    }
+
+    function untilText(iso) {
+        const t = Date.parse(iso);
+        if (isNaN(t))
+            return "";
+        let m = Math.max(0, Math.round((t - now) / 60000));
+        const d = Math.floor(m / 1440);
+        m -= d * 1440;
+        const h = Math.floor(m / 60);
+        m -= h * 60;
+        if (d > 0)
+            return I18n.trFor("kotaBar", "%1 d %2 h").arg(d).arg(h);
+        if (h > 0)
+            return I18n.trFor("kotaBar", "%1 h %2 min").arg(h).arg(m);
+        return I18n.trFor("kotaBar", "%1 min").arg(m);
+    }
+
+    function clockText(iso) {
+        const t = new Date(Date.parse(iso));
+        if (isNaN(t.getTime()))
+            return "";
+        const hm = Qt.formatTime(t, "HH:mm");
+        return t.toDateString() === new Date(now).toDateString() ? hm : I18n.locale().dayName(t.getDay(), Locale.ShortFormat) + " " + hm;
+    }
+
+    function ageText(p) {
+        return p ? agoText(p.measured_at, p.stale) : "";
+    }
+
+    // The reading age is only shown after 10 min; no text for a fresh value
+    readonly property int ageShowMinutes: 10
+
+    function agoText(measuredAt, stale) {
+        const t = Date.parse(measuredAt || "");
+        if (isNaN(t))
+            return "";
+        const m = (now - t) / 60000;
+        if (m < ageShowMinutes)
+            return "";
+        let s;
+        if (m < 60)
+            s = I18n.trFor("kotaBar", "%1 min ago").arg(Math.round(m));
+        else if (m < 1440)
+            s = I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
+        else
+            s = I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
+        return stale ? I18n.trFor("kotaBar", "last known · %1").arg(s) : s;
+    }
+
+    function windowLabel(w) {
+        if (!w || !w.id)
+            return "";
+        if (w.id === "session")
+            return I18n.trFor("kotaBar", "5-hour");
+        if (w.id === "weekly")
+            return I18n.trFor("kotaBar", "Weekly");
+        if (w.id.indexOf("weekly:") === 0)
+            return I18n.trFor("kotaBar", "Weekly · %1").arg(w.label);
+        return spanText(w);
+    }
+
+    // Window length ("5 hours", "7 days"); the helper's short label is only a fallback
+    function spanText(w) {
+        const s = w.window_seconds;
+        if (!s)
+            return w.label || "";
+        const h = Math.round(s / 3600);
+        return h % 24 === 0 ? I18n.trFor("kotaBar", "%1 days").arg(h / 24) : I18n.trFor("kotaBar", "%1 hours").arg(h);
+    }
+
+    function windowDetail(w, p) {
+        if (w.reset_passed)
+            return I18n.trFor("kotaBar", "Reset · waiting for a new value");
+        // If the provider is fresh but this window is old (e.g. a model-specific weekly that only the
+        // API returns), the age is shown on the window itself
+        const own = w.stale && !(p && p.stale) ? agoText(w.measured_at, true) : "";
+        let s;
+        if (w.not_started)
+            s = I18n.trFor("kotaBar", "Not used · the %1 window starts on first use").arg(spanText(w));
+        else if (w.resets_at)
+            s = untilText(w.resets_at) + "  →  " + clockText(w.resets_at);  // time left → reset time
+        else
+            s = "";
+        return own && s ? own + " · " + s : own + s;
+    }
+
+    // Error text is translated by its code; unknown codes fall back to the helper's (English) text
+    function errorText(p) {
+        const e = p ? p.error : null;
+        if (!e)
+            return "";
+        const claude = p.id === "claude";
+        switch (e.code) {
+        case "needs_auth":
+            return claude ? I18n.trFor("kotaBar", "Claude login is invalid. Run `claude` in a terminal and log in once.") : I18n.trFor("kotaBar", "Codex login is invalid. Run `codex` in a terminal and log in once.");
+        case "token_expired":
+            return I18n.trFor("kotaBar", "Claude login expired and could not be refreshed. Open `claude` in a terminal once.");
+        case "no_cli":
+            return I18n.trFor("kotaBar", "Claude login expired; the `claude` command needed to refresh it was not found.");
+        case "rate_limited":
+            return claude ? I18n.trFor("kotaBar", "The Claude usage server is rate limiting requests; waiting.") : I18n.trFor("kotaBar", "The Codex usage server is rate limiting requests; waiting.");
+        case "forbidden":
+            return I18n.trFor("kotaBar", "The Claude usage server denied access (403).");
+        case "network":
+            return claude ? I18n.trFor("kotaBar", "Could not reach the Claude usage server.") : I18n.trFor("kotaBar", "Could not reach the Codex usage server.");
+        case "bad_response":
+            return claude ? I18n.trFor("kotaBar", "Could not parse the Claude usage response.") : I18n.trFor("kotaBar", "Could not parse the Codex usage response.");
+        default:
+            return e.message || "";
+        }
+    }
+
+    function logoFor(id) {
+        return iconDir + (id === "claude" ? "anthropic.svg" : "openai.png");
+    }
+
+    // ---------- small pieces ----------
+
+    // Percentage: briefly glows green when it rises, then eases back to its normal color.
+    component Pct: NumericText {
+        id: pct
+        property int value: -1
+        property color baseColor: Theme.widgetTextColor
+        property int _prev: -1
+
+        text: value < 0 ? "" : value + "%"
+        color: baseColor
+
+        StyledText {
+            id: glow
+            anchors.fill: parent
+            text: pct.text
+            font: pct.font
+            horizontalAlignment: pct.horizontalAlignment
+            verticalAlignment: pct.verticalAlignment
+            color: Theme.success
+            opacity: 0
+        }
+        SequentialAnimation {
+            id: flashAnim
+            NumberAnimation {
+                target: glow
+                property: "opacity"
+                to: 1
+                duration: Theme.expressiveDurations["expressiveEffects"]
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+            }
+            PauseAnimation {
+                duration: Theme.mediumDuration
+            }
+            NumberAnimation {
+                target: glow
+                property: "opacity"
+                to: 0
+                duration: Theme.expressiveDurations["expressiveSlowSpatial"]
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.expressiveCurves.emphasized
+            }
+        }
+
+        onValueChanged: {
+            if (_prev >= 0 && value > _prev)
+                flashAnim.restart();
+            _prev = value;
+        }
+    }
+
+    component Logo: DSVGIcon {
+        id: logo
+        property string which
+        // While that provider's agent runs, the logo gently pulses in the theme's accent color
+        property bool pulsing: false
+        source: root.logoFor(which)
+        colorOverride: pulsing ? Theme.primary : Theme.widgetIconColor
+        asynchronous: false
+
+        SequentialAnimation on opacity {
+            running: logo.pulsing
+            loops: Animation.Infinite
+            onRunningChanged: if (!running) logo.opacity = 1
+            NumberAnimation {
+                to: 0.45
+                duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.expressiveCurves.emphasized
+            }
+            NumberAnimation {
+                to: 1
+                duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.expressiveCurves.emphasized
+            }
+        }
+    }
+
+    component Dot: StyledText {
+        text: "·"
+        color: Theme.widgetInactiveIconColor
+    }
+
+    // ---------- bar pill ----------
+
+    horizontalBarPill: Component {
+        Row {
+            spacing: Theme.spacingS
+
+            // No data yet (first seconds after startup) or no provider is logged in
+            DIcon {
+                visible: root.shownProviders().length === 0
+                name: "data_usage"
+                size: root.iconSize
+                color: Theme.widgetInactiveIconColor
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            // The model is a count and data is read by index: with an array model every new state (a
+            // percentage change) would destroy and rebuild the delegates, resetting the glow and the logo
+            // pulse (measured 2026-12-01: over 5 updates the array model created 6 times, the count model once).
+            Repeater {
+                model: root.shownProviders().length
+
+                Row {
+                    id: group
+                    required property int index
+                    readonly property var prov: root.shownProviders()[index] || null
+                    readonly property var wins: root.barWindows(prov)
+                    spacing: Theme.spacingXS
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Logo {
+                        which: group.prov ? group.prov.id : ""
+                        pulsing: root.agRunning > 0 && !!group.prov && root.providerBusy(group.prov.id)
+                        size: root.iconSize
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Repeater {
+                        model: group.wins.length
+
+                        Row {
+                            id: cell
+                            required property int index
+                            readonly property var win: group.wins[index] || null
+                            spacing: Theme.spacingXS
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            Dot {
+                                visible: cell.index > 0
+                                font.pixelSize: root.textSize
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Pct {
+                                value: cell.win ? Math.round(cell.win.percent) : -1
+                                baseColor: root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
+                                font.pixelSize: root.textSize
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Running agents: hidden when there are none. No separate icon; the provider's logo pulses.
+            Row {
+                id: agentChip
+                visible: root.agRunning > 0
+                readonly property var running: root.runningNodes()
+                spacing: Theme.spacingXS
+                anchors.verticalCenter: parent.verticalCenter
+
+                // If the agent's provider is not on the bar (e.g. its quota is disabled), its logo pulses here
+                Repeater {
+                    model: ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id))
+                    Logo {
+                        required property string modelData
+                        which: modelData
+                        pulsing: true
+                        size: root.iconSize
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                StyledText {
+                    text: root.agentCountText(agentChip.running)
+                    font.pixelSize: root.textSize
+                    color: Theme.widgetTextColor
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+    }
+
+    verticalBarPill: Component {
+        Column {
+            spacing: Theme.spacingXS
+
+            DIcon {
+                visible: root.shownProviders().length === 0
+                name: "data_usage"
+                size: root.iconSize
+                color: Theme.widgetInactiveIconColor
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+
+            Repeater {
+                model: root.shownProviders().length     // count: as in the horizontal bar, delegates update in place
+
+                Column {
+                    id: vgroup
+                    required property int index
+                    readonly property var prov: root.shownProviders()[index] || null
+                    readonly property var wins: root.barWindows(prov)
+                    spacing: 0
+                    anchors.horizontalCenter: parent.horizontalCenter
+
+                    Logo {
+                        which: vgroup.prov ? vgroup.prov.id : ""
+                        pulsing: root.agRunning > 0 && !!vgroup.prov && root.providerBusy(vgroup.prov.id)
+                        size: root.iconSize
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                    // As in the horizontal bar: 5-hour + weekly if critical, stacked
+                    Repeater {
+                        model: vgroup.wins.length
+                        Pct {
+                            required property int index
+                            readonly property var win: vgroup.wins[index] || null
+                            value: win ? Math.round(win.percent) : -1
+                            baseColor: root.levelColor(vgroup.prov, win, Theme.widgetTextColor)
+                            font.pixelSize: root.textSize
+                            anchors.horizontalCenter: parent.horizontalCenter
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- detail panel ----------
+
+    component WindowRow: Column {
+        id: wr
+        property var provider
+        property var win
+        readonly property bool known: win && win.percent !== null && win.percent !== undefined
+
+        width: parent ? parent.width : 0
+        spacing: Theme.spacingXS
+
+        Item {
+            width: parent.width
+            height: Math.max(label.implicitHeight, value.implicitHeight)
+            StyledText {
+                id: label
+                text: root.windowLabel(wr.win)
+                font.pixelSize: Theme.fontSizeMedium
+                color: Theme.surfaceText
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Pct {
+                id: value
+                value: wr.known ? Math.round(wr.win.percent) : -1
+                baseColor: root.levelColor(wr.provider, wr.win, Theme.primary)
+                font.pixelSize: Theme.fontSizeLarge
+                font.weight: Font.Medium
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        // Linear progress bar: round-capped track + fill.
+        Item {
+            width: parent.width
+            height: Theme.spacingXS + Theme.spacingXXS
+
+            StyledRect {
+                anchors.fill: parent
+                radius: height / 2
+                color: Theme.withAlpha(Theme.surfaceVariantText, 0.18)
+            }
+            StyledRect {
+                height: parent.height
+                radius: height / 2
+                width: wr.known && wr.win.percent > 0 ? Math.max(height, parent.width * Math.min(100, wr.win.percent) / 100) : 0
+                color: root.levelColor(wr.provider, wr.win, Theme.primary)
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+                    }
+                }
+            }
+        }
+
+        StyledText {
+            visible: text !== ""
+            text: root.windowDetail(wr.win, wr.provider)
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceVariantText
+        }
+    }
+
+    // ---------- Claude Code usage grid ----------
+    // One page = one billing period, 5×7, no labels: the first row starts on the first day of the
+    // period; the extra squares at the end are the first days of the next period (dimmed). Arrows on
+    // both sides of the card (the same DActionButton as the Dux calendar's month switch) move to the
+    // previous / next period; it opens on the current one. Color = that day's Claude Code activity,
+    // in quartiles of your own days as on GitHub. Source: Claude Code session logs (activity.py);
+    // the math lives in the helper (grid.py).
+    //
+    // State arrives every few seconds (agent durations). The grid only updates when its content
+    // changes; pages and squares are built from counts: new data does not recreate squares, an open
+    // tooltip stays open, color changes are animated.
+    property var claudeGrid: null
+    property string claudeGridKey: ""
+
+    function syncGrid() {
+        const g = state && state.usage_grid ? state.usage_grid : null;
+        const key = g ? JSON.stringify(g) : "";
+        if (key !== claudeGridKey) {
+            claudeGridKey = key;
+            claudeGrid = g;
+        }
+    }
+    onStateChanged: syncGrid()
+    Component.onCompleted: syncGrid()
+
+    // Level brightness follows GitHub: in its dark theme the squares rise in perceived lightness
+    // (CIE L*) by +15, +30, +50, +65 over an empty day (empty 10 → 25 → 40 → 60 → 75). On the card
+    // these opacities of the primary color give the same steps (measured on a sample theme: L* 20 →
+    // 33 → 48 → 68 → 83; evenly spaced on a yellow theme too). Even the brightest square is not the
+    // full primary color: GitHub's top level is not neon either. Empty days use Dux's state layer opacity.
+    readonly property var gridLevelAlpha: [0, 0.24, 0.42, 0.69, 0.9]
+
+    // Not used (including days without a subscription) = empty square; no record and future are dimmer.
+    function gridFill(c) {
+        if (!c)
+            return "transparent";
+        switch (c.state) {
+        case "used":
+            return Theme.withAlpha(Theme.primary, gridLevelAlpha[Math.max(1, Math.min(4, c.level))]);
+        case "idle":
+            return Theme.withAlpha(Theme.surfaceText, Theme.stateLayerHover);
+        default:            // norecord, future
+            return Theme.withAlpha(Theme.surfaceText, Theme.stateLayerHover / 2);
+        }
+    }
+
+    function gridTip(c) {
+        if (!c)
+            return "";
+        const p = c.date.split("-");
+        const d = new Date(+p[0], +p[1] - 1, +p[2]);
+        // The date format is translatable too (English "Tuesday, December 8", Turkish "8 Aralık Salı");
+        // month and day names come from Dux's date locale
+        const head = d.toLocaleDateString(I18n.locale(), I18n.trFor("kotaBar", "dddd, MMMM d"));
+        switch (c.state) {
+        case "used":
+            return head + " · " + (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(fmtTokens(c.tokens)) : fmtTokens(c.tokens));
+        case "idle":
+            return head + " · " + I18n.trFor("kotaBar", "not used");
+        case "norecord":
+            return head + " · " + I18n.trFor("kotaBar", "no record");
+        default:
+            return head;
+        }
+    }
+
+    component UsageCard: StyledRect {
+        id: uc
+        readonly property real gap: Theme.spacingXS
+        readonly property real pad: Theme.spacingXS     // keep the square that grows on hover from being clipped
+        readonly property real navSize: Theme.buttonHeightXS
+        readonly property real cell: Math.min(Theme.iconSizeLarge, Math.floor(
+            (width - Theme.spacingM * 2 - (navSize + Theme.spacingS) * 2 - pad * 2 - gap * 6) / 7))
+        readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
+        readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
+        property bool ready: false
+        property real wheelAcc: 0
+
+        width: parent ? parent.width : 0
+        height: pager.height + Theme.spacingM * 2
+        radius: Theme.cornerRadius
+        color: Theme.chipSurface
+
+        // On open (and when a new period starts) show the current period; the first move is not animated.
+        function showCurrent() {
+            pager.currentIndex = Math.max(0, Math.min(uc.pageCount - 1, uc.currentPage));
+            pager.positionViewAtIndex(pager.currentIndex, ListView.Beginning);
+        }
+        Component.onCompleted: {
+            showCurrent();
+            Qt.callLater(() => uc.ready = true);
+        }
+        // Deferred: the page count can change while the arrows' `enabled` binding is evaluated; changing
+        // currentIndex at the same time created a binding loop (seen in the shell log).
+        onCurrentPageChanged: Qt.callLater(uc.showCurrent)
+        onPageCountChanged: Qt.callLater(uc.showCurrent)
+
+        // Wheel or touchpad: one notch = one period (up/left = previous).
+        WheelHandler {
+            onWheel: event => {
+                const d = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y) ? event.angleDelta.x : event.angleDelta.y;
+                uc.wheelAcc += d;
+                if (Math.abs(uc.wheelAcc) >= 120) {
+                    if (uc.wheelAcc > 0)
+                        pager.decrementCurrentIndex();
+                    else
+                        pager.incrementCurrentIndex();
+                    uc.wheelAcc = 0;
+                }
+                event.accepted = true;
+            }
+        }
+
+        DActionButton {
+            anchors.right: pager.left
+            anchors.rightMargin: Theme.spacingS
+            anchors.verticalCenter: pager.verticalCenter
+            buttonSize: uc.navSize
+            iconSize: Theme.iconSizeSmall
+            iconName: "chevron_left"
+            iconColor: Theme.onSurfaceVariant
+            enabled: pager.currentIndex > 0
+            onClicked: pager.decrementCurrentIndex()
+        }
+
+        ListView {
+            id: pager
+            anchors.centerIn: parent
+            width: uc.cell * 7 + uc.gap * 6 + uc.pad * 2
+            height: uc.cell * 5 + uc.gap * 4 + uc.pad * 2
+            orientation: ListView.Horizontal
+            snapMode: ListView.SnapOneItem
+            highlightRangeMode: ListView.StrictlyEnforceRange
+            preferredHighlightBegin: 0
+            preferredHighlightEnd: width
+            highlightMoveVelocity: -1
+            highlightMoveDuration: uc.ready ? Theme.expressiveDurations["expressiveDefaultSpatial"] : 0
+            interactive: false       // only arrows and the wheel switch pages: no half-scrolled page
+            clip: true
+            model: uc.pageCount
+
+            delegate: Item {
+                id: pageItem
+                required property int index
+                readonly property var page: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages[index] : null
+                width: pager.width
+                height: pager.height
+
+                Grid {
+                    x: uc.pad
+                    y: uc.pad
+                    columns: 7
+                    spacing: uc.gap
+
+                    Repeater {
+                        model: 35
+
+                        StyledRect {
+                            id: sq
+                            required property int index
+                            readonly property var c: pageItem.page && pageItem.page.cells ? pageItem.page.cells[index] || null : null
+
+                            width: uc.cell
+                            height: uc.cell
+                            radius: Math.min(Theme.cornerRadiusS, uc.cell / 2)
+                            color: root.gridFill(c)
+                            opacity: c && !c.in_period ? 0.5 : 1     // days of the next period
+                            scale: hover.containsMouse ? 1.12 : 1
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: Theme.expressiveDurations["expressiveEffects"]
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Theme.expressiveCurves.emphasizedDecel
+                                }
+                            }
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: Theme.expressiveDurations["expressiveFastSpatial"]
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
+                                }
+                            }
+
+                            StateLayer {
+                                id: hover
+                                stateColor: Theme.surfaceText
+                                cursorShape: Qt.ArrowCursor
+                                tooltipText: root.gridTip(sq.c)
+                                tooltipSide: "top"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        DActionButton {
+            anchors.left: pager.right
+            anchors.leftMargin: Theme.spacingS
+            anchors.verticalCenter: pager.verticalCenter
+            buttonSize: uc.navSize
+            iconSize: Theme.iconSizeSmall
+            iconName: "chevron_right"
+            iconColor: Theme.onSurfaceVariant
+            enabled: pager.currentIndex < uc.pageCount - 1
+            onClicked: pager.incrementCurrentIndex()
+        }
+    }
+
+    component ProviderCard: StyledRect {
+        id: card
+        property var p
+
+        width: parent ? parent.width : 0
+        height: col.implicitHeight + Theme.spacingM * 2
+        radius: Theme.cornerRadius
+        color: Theme.chipSurface
+
+        Column {
+            id: col
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingM
+
+            Item {
+                width: parent.width
+                height: titleRow.implicitHeight
+
+                Row {
+                    id: titleRow
+                    spacing: Theme.spacingS
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    DSVGIcon {
+                        source: root.logoFor(card.p.id)
+                        size: Theme.iconSizeSmall
+                        colorOverride: Theme.primary
+                        asynchronous: false
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    StyledText {
+                        text: card.p.name + (card.p.plan ? "  ·  " + card.p.plan : "")
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Medium
+                        color: Theme.surfaceText
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                StyledText {
+                    text: root.ageText(card.p)
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: card.p.stale ? Theme.warning : Theme.surfaceVariantText
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            Row {
+                visible: !!card.p.limit_reached
+                spacing: Theme.spacingS
+                DIcon {
+                    name: "block"
+                    size: Theme.iconSizeSmall
+                    color: Theme.error
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                StyledText {
+                    text: I18n.trFor("kotaBar", "Limit reached")
+                    font.pixelSize: Theme.fontSizeMedium
+                    color: Theme.error
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            // Count model: rows (and their bars) update in place on new data; with an array model they
+            // would be rebuilt on every update and the bar would replay its fill-from-empty animation.
+            Repeater {
+                model: card.p.windows ? card.p.windows.length : 0
+                WindowRow {
+                    required property int index
+                    provider: card.p
+                    win: (card.p.windows && card.p.windows[index]) || ({})
+                }
+            }
+
+            StyledText {
+                visible: !!card.p.error && (card.p.stale || !(card.p.windows && card.p.windows.length))
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.errorText(card.p)
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+            }
+
+            Row {
+                visible: (card.p.reset_credits || 0) > 0
+                spacing: Theme.spacingS
+                DIcon {
+                    name: "restart_alt"
+                    size: Theme.iconSizeSmall
+                    color: Theme.primary
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                StyledText {
+                    text: I18n.trFor("kotaBar", "%1 full reset credits").arg(card.p.reset_credits || 0)
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceText
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+    }
+
+    // Single agent row: [└] logo  Model · effort ............ duration · tokens
+    //                          name / description (dimmed)
+    component AgentRow: Item {
+        id: ar
+        property var node
+        property int depth: 0
+        readonly property bool done: node.status === "done"
+        readonly property bool waiting: node.status === "waiting"
+
+        width: parent ? parent.width : 0
+        height: arCol.implicitHeight
+
+        Row {
+            id: arRow
+            x: ar.depth * Theme.spacingL
+            width: ar.width - x
+            spacing: Theme.spacingS
+
+            StyledText {
+                visible: ar.depth > 0
+                text: "└"
+                font.pixelSize: Theme.fontSizeMedium
+                color: Theme.surfaceVariantText
+            }
+
+            Column {
+                id: arCol
+                width: arRow.width - (ar.depth > 0 ? Theme.spacingL : 0)
+                spacing: 0
+
+                Item {
+                    width: parent.width
+                    height: Math.max(head.implicitHeight, meta.implicitHeight)
+
+                    Row {
+                        id: head
+                        spacing: Theme.spacingS
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        DSVGIcon {
+                            source: root.agentLogo(ar.node)
+                            size: Theme.iconSizeSmall
+                            colorOverride: ar.done ? Theme.surfaceVariantText : Theme.primary
+                            asynchronous: false
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        StyledText {
+                            text: (ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude"))
+                                + (ar.node.effort ? " · " + ar.node.effort : "")
+                            font.pixelSize: Theme.fontSizeMedium
+                            font.weight: Font.Medium
+                            color: ar.done ? Theme.surfaceVariantText : Theme.surfaceText
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        DIcon {
+                            visible: ar.waiting
+                            name: "pending"
+                            size: Theme.iconSizeSmall
+                            color: Theme.warning
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    StyledText {
+                        id: meta
+                        text: [root.agentDur(ar.node), root.fmtTokens(ar.node.tokens)].filter(x => x).join(" · ")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                StyledText {
+                    visible: text !== ""
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: ar.waiting ? Theme.warning : Theme.surfaceVariantText
+                }
+            }
+        }
+    }
+
+    component SectionLabel: StyledText {
+        font.pixelSize: Theme.fontSizeSmall
+        font.weight: Font.Medium
+        color: Theme.surfaceVariantText
+    }
+
+    // Grows as tall as the left column (minHeight); running at the top, recently finished at the bottom
+    component AgentCard: StyledRect {
+        property real minHeight: 0
+
+        width: parent ? parent.width : 0
+        height: Math.max(minHeight, agCol.implicitHeight + (doneCol.visible ? Theme.spacingL + doneCol.implicitHeight : 0) + Theme.spacingM * 2)
+        radius: Theme.cornerRadius
+        color: Theme.chipSurface
+
+        Column {
+            id: agCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingS
+
+            Row {
+                spacing: Theme.spacingS
+                DIcon {
+                    name: "smart_toy"
+                    size: Theme.iconSizeSmall
+                    color: Theme.primary
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                StyledText {
+                    text: I18n.trFor("kotaBar", "Agents") + (root.agRunning > 0 ? "  ·  " + I18n.trFor("kotaBar", "%1 running").arg(root.agRunning) : "")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Font.Medium
+                    color: Theme.surfaceText
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            Repeater {
+                model: root.flatten(root.agTree, 0)
+                AgentRow {
+                    required property var modelData
+                    node: modelData.node
+                    depth: modelData.depth
+                }
+            }
+        }
+
+        Column {
+            id: doneCol
+            visible: root.agFresh.length > 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingS
+
+            SectionLabel {
+                text: I18n.trFor("kotaBar", "Recently finished")
+            }
+            Repeater {
+                model: root.agFresh
+                AgentRow {
+                    required property var modelData
+                    node: modelData
+                }
+            }
+        }
+    }
+
+    popoutContent: Component {
+        PopoutComponent {
+            headerText: I18n.trFor("kotaBar", "Quota")
+            detailsText: root.providers.length === 0
+                ? (root.state ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "Loading…"))
+                : ""
+
+            id: pop
+
+            // When the panel closes, recently finished agents count as seen and are removed from the list
+            Component.onDestruction: root.markSeen()
+
+            // Height follows the content; scrolls if it exceeds 80% of the screen
+            Binding {
+                target: root
+                property: "popoutHeight"
+                value: Math.min(Screen.height * 0.8, body.implicitHeight + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
+            }
+
+            Flickable {
+                width: parent.width
+                height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - Theme.spacingXL
+                contentHeight: body.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Row {
+                    id: body
+                    width: parent.width
+                    spacing: Theme.spacingM
+
+                    // Left: quota cards stacked (aligned to the top)
+                    Column {
+                        id: leftCol
+                        width: root.cardWidth
+                        spacing: Theme.spacingM
+
+                        Repeater {
+                            model: root.providers.length     // count: cards update in place
+                            ProviderCard {
+                                required property int index
+                                p: root.providers[index] || ({ id: "", name: "", windows: [] })
+                            }
+                        }
+
+                        // Claude usage grid: its own card, under the Claude card
+                        UsageCard {
+                            visible: root.claudeGrid !== null
+                        }
+                    }
+
+                    // Right: agents. Revealed to the right as the panel widens (the Flickable clips),
+                    // appearing at the same time; the reverse on close.
+                    AgentCard {
+                        visible: root.agentReveal > 0
+                        opacity: root.agentReveal
+                        width: root.cardWidth
+                        minHeight: leftCol.height
+                    }
+                }
+            }
+        }
+    }
+}

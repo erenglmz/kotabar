@@ -1,0 +1,510 @@
+"""Agent pool tests. Run: python3 -m unittest discover -s tests"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
+
+import agents  # noqa: E402
+
+NOW = 1794931200.0  # 2026-11-17 ~16:00 UTC
+
+
+def jl(*objs):
+    return "".join(json.dumps(o) + "\n" for o in objs)
+
+
+def assistant(mid, model, inp, cache_w, out, ts="2026-11-17T15:50:00Z"):
+    return {"type": "assistant", "timestamp": ts,
+            "message": {"id": mid, "model": model,
+                        "usage": {"input_tokens": inp, "cache_creation_input_tokens": cache_w,
+                                  "cache_read_input_tokens": 999999, "output_tokens": out}}}
+
+
+class Tmp(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="kotabar-agents-")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def file(self, name, text):
+        p = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a") as fh:
+            fh.write(text)
+        return p
+
+
+class LabelTests(unittest.TestCase):
+    def test_labels(self):
+        self.assertEqual(agents.model_label("claude-opus-5-5"), "Opus 5.5")
+        self.assertEqual(agents.model_label("claude-haiku-5-5"), "Haiku 5.5")
+        self.assertEqual(agents.model_label("claude-fable-5-2"), "Fable 5.2")
+        self.assertEqual(agents.model_label("gpt-6.1-sol"), "GPT-6.1 Sol")
+        self.assertEqual(agents.model_label("gpt-6-astra"), "GPT-6 Astra")
+        self.assertIsNone(agents.model_label(None))
+
+
+class TranscriptTests(Tmp):
+    def test_dedupe_split_message_and_incremental(self):
+        # The same reply split over three lines with the same usage on each → must be counted once
+        p = self.file("t.jsonl", jl(
+            {"type": "user", "timestamp": "2026-11-17T15:49:00Z"},
+            assistant("m1", "claude-opus-5-5", 10, 100, 50),
+            assistant("m1", "claude-opus-5-5", 10, 100, 50),
+            assistant("m1", "claude-opus-5-5", 10, 100, 60),   # output grew on the last line
+            {"type": "api-request", "params": {"output_config": {"effort": "high"}}}))
+        c = agents.scan_claude_transcript(p, {})
+        self.assertEqual(c["tokens"], 10 + 100 + 60)        # cache reads are not counted
+        self.assertEqual((c["model"], c["effort"]), ("claude-opus-5-5", "high"))
+        self.assertEqual(c["first_ts"], agents.parse_iso("2026-11-17T15:49:00Z"))
+        # From where it left off: when a new message is appended only that is read
+        self.file("t.jsonl", jl(assistant("m2", "claude-opus-5-5", 5, 0, 5)))
+        agents.scan_claude_transcript(p, c)
+        self.assertEqual(c["tokens"], 170 + 10)
+        # A half line (being written) is skipped and read once complete
+        self.file("t.jsonl", json.dumps(assistant("m3", "claude-opus-5-5", 1, 0, 1))[:30])
+        agents.scan_claude_transcript(p, c)
+        self.assertEqual(c["tokens"], 180)
+
+    def test_synthetic_model_ignored(self):
+        p = self.file("s.jsonl", jl(assistant("a", "claude-haiku-5-5", 1, 0, 1),
+                                    assistant("b", "<synthetic>", 0, 0, 0)))
+        self.assertEqual(agents.scan_claude_transcript(p, {})["model"], "claude-haiku-5-5")
+
+
+class RolloutTests(Tmp):
+    def test_codex_rollout(self):
+        p = self.file("r.jsonl", jl(
+            {"timestamp": "2026-11-17T15:48:58Z", "type": "session_meta",
+             "payload": {"timestamp": "2026-11-17T15:48:58Z", "cwd": "/w", "originator": "codex_exec"}},
+            {"timestamp": "2026-11-17T15:48:58Z", "type": "turn_context",
+             "payload": {"model": "gpt-6.1-sol", "effort": "low"}},
+            {"timestamp": "2026-11-17T15:48:59Z", "type": "event_msg", "payload": {"type": "task_started"}},
+            {"timestamp": "2026-11-17T15:49:04Z", "type": "event_msg", "payload": {"type": "token_count",
+             "info": {"total_token_usage": {"input_tokens": 9000, "cached_input_tokens": 2000,
+                                            "output_tokens": 155}}}}))
+        c = agents.scan_codex_rollout(p, {})
+        self.assertEqual((c["model"], c["effort"], c["life"]), ("gpt-6.1-sol", "low", "started"))
+        self.assertEqual(c["tokens"], 7000 + 155)
+        self.file("r.jsonl", jl({"timestamp": "2026-11-17T15:49:05Z", "type": "event_msg",
+                                 "payload": {"type": "task_complete"}}))
+        self.assertEqual(agents.scan_codex_rollout(p, c)["life"], "complete")
+
+
+class ReaderTests(Tmp):
+    def test_bad_output_config_does_not_lose_later_tokens(self):
+        p = self.file("t.jsonl", jl({"type": "x", "params": {"output_config": ["effort"]}, "usage": 1},
+                                    assistant("m1", "claude-opus-5-5", 10, 0, 5)))
+        c = agents.scan_claude_transcript(p, {})
+        self.assertEqual(c["tokens"], 15)
+
+    def test_chunked_reading_with_budget_and_partial_line(self):
+        lines = [assistant(f"m{i}", "claude-opus-5-5", 1, 0, 1) for i in range(400)]
+        body = jl(*lines)
+        p = self.file("big.jsonl", body + '{"type": "assistant", "mess')   # last line is half written
+        old = (agents.CHUNK, agents.ROUND_BUDGET)
+        agents.CHUNK, agents.ROUND_BUDGET = 1000, 5000
+        try:
+            c = {}
+            for _ in range(200):
+                agents.scan_claude_transcript(p, c)
+            self.assertEqual(c["tokens"], 800)
+            self.assertEqual(c["offset"], len(body.encode()))
+        finally:
+            agents.CHUNK, agents.ROUND_BUDGET = old
+
+    def test_huge_line_is_skipped(self):
+        old = (agents.CHUNK, agents.MAX_LINE)
+        agents.CHUNK, agents.MAX_LINE = 100, 300
+        try:
+            huge = '{"type": "user", "usage": "' + "x" * 2000 + '"}'
+            p = self.file("h.jsonl", jl({"type": "x"}) + huge + "\n" + jl(assistant("m1", "claude-opus-5-5", 3, 0, 4)))
+            c = agents.scan_claude_transcript(p, {})
+            self.assertEqual(c["tokens"], 7)
+            self.assertNotIn("skip_line", c)
+        finally:
+            agents.CHUNK, agents.MAX_LINE = old
+
+
+class Fake:
+    """Fake world: sessions, subagents, codex processes."""
+
+    def __init__(self, tmp):
+        self.tmp = tmp
+        self.t = NOW
+        self.sessions = []
+        self.subs = {}       # sid → [(aid, meta, tpath, mpath)]
+        self.workers = []
+        self.parents = {}    # pid → list of ancestor pids
+        self.env_sids = {}   # pid → session id in its environment (orphaned worker)
+        self.rollouts = {}
+        self.transcripts = {}
+        self.mtimes = {}
+
+    def deps(self):
+        return agents.Deps(now=lambda: self.t, sessions=lambda: list(self.sessions),
+                           transcript=lambda sid: self.transcripts.get(sid),
+                           subagents=lambda sid: list(self.subs.get(sid, [])),
+                           workers=lambda: list(self.workers), ancestors=lambda pid: self.parents.get(pid, []),
+                           env_session=lambda pid: self.env_sids.get(pid),
+                           rollouts_of=lambda pid: self.rollouts.get(pid, []),
+                           mtime=lambda p: self.mtimes.get(p, self.t))
+
+
+class CollectTests(Tmp):
+    def setUp(self):
+        super().setUp()
+        self.state = os.path.join(self.dir, "state")
+        self.old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = self.state
+        agents.reset()
+        self.f = Fake(self)
+        self.root_t = self.file("root.jsonl", jl(
+            {"type": "user", "timestamp": "2026-11-17T15:30:00Z", "message": {"role": "user", "content": "önceki tur"}},
+            assistant("r0", "claude-opus-5-5", 5000, 0, 5000, ts="2026-11-17T15:30:10Z"),
+            {"type": "ai-title", "aiTitle": "Selam geldim", "sessionId": "S1"},
+            {"type": "user", "timestamp": "2026-11-17T15:49:59Z", "message": {"role": "user", "content": "bu tur"}},
+            assistant("r1", "claude-opus-5-5", 100, 0, 100),
+            {"type": "user", "timestamp": "2026-11-17T15:50:01Z",
+             "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}},
+            {"type": "user", "timestamp": "2026-11-17T15:55:00Z", "message": {"role": "user", "content": "araya giren mesaj"}},
+            assistant("r2", "claude-opus-5-5", 10, 0, 10, ts="2026-11-17T15:55:05Z")))
+        self.f.transcripts["S1"] = self.root_t
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = self.old
+        super().tearDown()
+
+    def session(self, status):
+        self.f.sessions = [{"pid": 7182, "sid": "S1", "status": status, "name": "kotabar",
+                            "kind": "interactive", "cwd": "/p", "status_since": NOW - 600, "started": NOW - 3600}]
+
+    def sub(self, aid, finished):
+        t = self.file(f"sub-{aid}.jsonl", "" if os.path.exists(os.path.join(self.dir, f"sub-{aid}.jsonl"))
+                      else jl(assistant(f"s-{aid}", "claude-haiku-5-5", 10, 0, 20, ts="2026-11-17T15:59:00Z")))
+        meta = {"description": "README özeti", "agentType": "general-purpose", "model": "haiku", "finished": finished}
+        self.f.subs.setdefault("S1", [])
+        self.f.subs["S1"] = [s for s in self.f.subs["S1"] if s[0] != aid] + [(aid, meta, t, t + ".meta")]
+
+    def codex(self, pid, parent_sid="S1"):
+        r = self.file(f"rollout-{pid}.jsonl", jl(
+            {"timestamp": "2026-11-17T15:59:30Z", "type": "session_meta",
+             "payload": {"timestamp": "2026-11-17T15:59:30Z", "cwd": "/w"}},
+            {"timestamp": "2026-11-17T15:59:30Z", "type": "turn_context", "payload": {"model": "gpt-6.1-sol", "effort": "high"}},
+            {"timestamp": "2026-11-17T15:59:40Z", "type": "event_msg", "payload": {"type": "token_count",
+             "info": {"total_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 50}}}}))
+        self.f.workers.append({"pid": pid, "ppid": 1, "start_ticks": 42,
+                               "args": ["exec", "-m", "gpt-6.1-sol", "-o", "/tmp/rapor-ui.md", "-"]})
+        if parent_sid:
+            self.f.parents[pid] = [pid - 1, 7182, 6275]   # shell → claude → fish
+        self.f.rollouts[pid] = [r]
+        return r
+
+    def view(self):
+        return agents.view(self.store, self.f.t)
+
+    def collect(self):
+        agents.collect(self.store, self.f.deps())
+        return self.view()
+
+    def test_idle_session_alone_is_hidden(self):
+        self.store = {}
+        self.session("idle")
+        v = self.collect()
+        self.assertEqual((v["running_count"], v["tree"]), (0, []))
+
+    def test_busy_session_shown_with_model_effort_tokens(self):
+        self.store = {}
+        self.session("busy")
+        v = self.collect()
+        root = v["tree"][0]
+        # Session total 10,220; the turn started at 15:50 → only this turn's 200 + 20 from the interjection
+        self.assertEqual((root["model_label"], root["status"], root["tokens"]), ("Opus 5.5", "running", 220))
+        # A running agent's duration is not in the state (the panel counts from the start); start = start of the turn
+        self.assertEqual((root["duration_seconds"], root["started_at"]), (None, agents.iso(NOW - 600)))
+        self.assertEqual(root["name"], "kotabar · Selam geldim")
+        with open(self.root_t, "a") as fh:      # /rename: the given name replaces the automatic title
+            fh.write(jl({"type": "custom-title", "customTitle": "Panel işi", "sessionId": "S1"}))
+        self.assertEqual(self.collect()["tree"][0]["name"], "kotabar · Panel işi")
+        self.f.sessions[0]["name"] = "Panel işi"   # Claude Code renames the session too: shown once
+        self.assertEqual(self.collect()["tree"][0]["name"], "Panel işi")
+
+    def test_orchestration_tree_and_finish_flow(self):
+        self.store = {}
+        self.session("idle")                    # main session idle but with work running under it
+        self.sub("A1", None)
+        self.codex(9001)
+        v = self.collect()
+        self.assertEqual(v["running_count"], 2)
+        root = v["tree"][0]
+        self.assertEqual(root["kind"], "claude")
+        kids = {c["kind"]: c for c in root["children"]}
+        self.assertEqual(kids["codex"]["model_label"], "GPT-6.1 Sol")
+        self.assertEqual(kids["codex"]["effort"], "high")
+        self.assertEqual(kids["codex"]["name"], "rapor-ui")
+        self.assertEqual(kids["codex"]["tokens"], 450)
+        self.assertEqual(kids["claude-sub"]["model_label"], "Haiku 5.5")
+        self.assertEqual(kids["claude-sub"]["name"], "README özeti")
+
+        # Codex finished (process gone), subagent finished
+        self.f.workers = []
+        self.sub("A1", True)
+        self.f.t += 5
+        v = self.collect()
+        self.assertEqual(v["tree"], [])          # main session idle, no running children → hidden
+        self.assertEqual({d["kind"] for d in v["fresh_done"]}, {"codex", "claude-sub"})
+        done_codex = [d for d in v["fresh_done"] if d["kind"] == "codex"][0]
+        self.assertEqual((done_codex["status"], done_codex["tokens"]), ("done", 450))
+
+        # Panel opened and closed → finished ones are removed from the list
+        agents.mark_seen(self.f.t + 1)
+        self.f.t += 2
+        v = self.view()
+        self.assertEqual(v["fresh_done"], [])
+        self.assertNotIn("recent_done", v)
+
+    def test_codex_without_claude_parent_is_root(self):
+        self.store = {}
+        self.codex(9002, parent_sid=None)
+        v = self.collect()
+        self.assertEqual([n["kind"] for n in v["tree"]], ["codex"])
+
+    def test_stalled_subagent_counts_as_done(self):
+        self.store = {}
+        self.session("idle")
+        self.sub("A2", None)
+        t = self.f.subs["S1"][0][2]
+        self.f.mtimes[t] = NOW - agents.SUBAGENT_STALE - 5
+        v = self.collect()
+        self.assertEqual(v["running_count"], 0)
+
+    def test_orphaned_codex_found_via_env_fallback(self):
+        self.store = {}
+        self.session("busy")
+        self.codex(9003, parent_sid=None)
+        self.f.parents[9003] = [1]                  # tree broken (via nohup / &)
+        self.f.env_sids[9003] = "S1"
+        v = self.collect()
+        self.assertEqual([c["kind"] for c in v["tree"][0]["children"]], ["codex"])
+
+    def test_env_session_reads_only_its_key(self):
+        p = self.file("environ", "")
+        with open(p, "wb") as fh:
+            fh.write(b"A=1\0SECRET_TOKEN=" + b"x" * 10000 + b"\0CLAUDE_CODE_SESSION_ID=abc\0Z=2\0")
+        import builtins
+        orig = builtins.open
+        builtins.open = lambda path, *a, **k: orig(p if path == "/proc/1234/environ" else path, *a, **k)
+        try:
+            self.assertEqual(agents._env_session(1234), "abc")
+        finally:
+            builtins.open = orig
+
+    def test_silent_subagent_keeps_running_while_session_busy(self):
+        # A subagent waiting on a long command writes nothing; not done while the main session runs
+        self.store = {}
+        self.session("busy")
+        self.sub("A3", None)
+        self.f.mtimes[self.f.subs["S1"][0][2]] = NOW - agents.SUBAGENT_STALE - 600
+        v = self.collect()
+        self.assertEqual(v["running_count"], 2)
+        self.assertEqual(v["fresh_done"], [])
+
+    def test_unreadable_meta_for_one_round_is_not_finish(self):
+        self.store = {}
+        self.session("idle")
+        self.sub("A4", None)
+        self.collect()
+        aid, meta, t, m = self.f.subs["S1"][0]
+        self.f.subs["S1"] = [(aid, None, t, m)]       # meta is being written at that moment
+        self.f.t += 2
+        v = self.collect()
+        self.assertEqual((v["running_count"], v["fresh_done"]), (1, []))
+
+    def test_session_missing_one_round_then_back(self):
+        self.store = {}
+        self.session("idle")
+        self.sub("A5", None)
+        self.collect()
+        sessions, self.f.sessions = self.f.sessions, []   # session file unreadable for one round
+        self.f.t += 2
+        v = self.collect()
+        self.assertEqual(v["fresh_done"], [])
+        self.f.sessions = sessions
+        self.f.t += 2
+        v = self.collect()
+        self.assertEqual((v["running_count"], v["fresh_done"]), (1, []))
+        self.assertEqual(self.store["missing"], {})
+        # When it is really gone it ends in two rounds
+        self.f.sessions = []
+        self.f.t += 2
+        self.collect()
+        self.f.t += 2
+        v = self.collect()
+        self.assertEqual([d["id"] for d in v["fresh_done"]], ["claude-sub:A5"])
+
+    def test_reappearing_agent_leaves_done(self):
+        self.store = {"done": [{"id": "claude-sub:A6", "kind": "claude-sub", "status": "done",
+                                "finished_at": NOW - 10, "started_at": NOW - 100}]}
+        self.session("idle")
+        self.sub("A6", None)
+        v = self.collect()
+        self.assertEqual(v["fresh_done"], [])
+        self.assertEqual(v["running_count"], 1)
+
+    def test_finished_turn_drops_to_done_and_turns_do_not_merge(self):
+        self.store = {}
+        self.session("busy")
+        self.collect()
+        self.session("idle")
+        self.f.sessions[0]["status_since"] = NOW + 30
+        self.f.t += 32
+        v = self.collect()
+        self.assertEqual(v["tree"], [])
+        turn = v["fresh_done"][0]
+        self.assertEqual((turn["kind"], turn["model_label"], turn["tokens"], turn["duration_seconds"]),
+                         ("claude", "Opus 5.5", 220, 630))
+        # Second turn: new prompt + reply, separate row
+        with open(self.root_t, "a") as fh:
+            fh.write(jl({"type": "user", "timestamp": "2026-11-17T16:01:00Z", "message": {"role": "user", "content": "yeni"}},
+                        assistant("r3", "claude-opus-5-5", 7, 0, 3, ts="2026-11-17T16:01:05Z")))
+        self.session("busy")
+        self.f.sessions[0]["status_since"] = NOW + 60
+        self.f.t = NOW + 62
+        self.collect()
+        self.session("idle")
+        self.f.sessions[0]["status_since"] = NOW + 70
+        self.f.t = NOW + 72
+        v = self.collect()
+        self.assertEqual([d["tokens"] for d in v["fresh_done"]], [10, 220])   # newest on top
+
+    def turn(self, status, since, t):
+        self.session(status)
+        self.f.sessions[0]["status_since"] = since
+        self.f.t = t
+        return self.collect()
+
+    def append(self, *objs):
+        with open(self.root_t, "a") as fh:
+            fh.write(jl(*objs))
+
+    def test_command_turn_without_model_call_is_not_listed(self):
+        # Commands like /effort or /model make the session "running" for a few seconds; no model is called
+        self.store = {}
+        self.turn("idle", NOW - 60, NOW)
+        self.append({"type": "user", "timestamp": "2026-11-17T16:00:10Z",
+                     "message": {"role": "user", "content": "<command-name>/effort</command-name>"}})
+        self.turn("busy", NOW + 10, NOW + 11)
+        v = self.turn("idle", NOW + 14, NOW + 15)
+        self.assertEqual(v["fresh_done"], [])
+
+    def test_waiting_keeps_turn_start(self):
+        # Awaiting approval resets the "started working" time; the turn is still counted from when it first started
+        self.store = {}
+        self.turn("busy", NOW - 600, NOW)
+        self.turn("waiting", NOW + 20, NOW + 21)
+        v = self.turn("busy", NOW + 40, NOW + 41)
+        self.assertEqual(v["tree"][0]["started_at"], agents.iso(NOW - 600))
+        self.append(assistant("r9", "claude-opus-5-5", 1, 0, 9, ts="2026-11-17T16:00:45Z"))
+        v = self.turn("idle", NOW + 50, NOW + 51)
+        self.assertEqual((v["fresh_done"][0]["duration_seconds"], v["fresh_done"][0]["tokens"]), (650, 230))
+
+    def test_missed_idle_between_turns_splits_them(self):
+        # If a turn ends and a new one starts within 2 s the idle moment is not seen; the new prompt splits the two turns
+        self.store = {}
+        self.turn("busy", NOW - 600, NOW)
+        self.append({"type": "user", "timestamp": "2026-11-17T16:01:00Z", "message": {"role": "user", "content": "yeni"}},
+                    assistant("r8", "claude-opus-5-5", 2, 0, 3, ts="2026-11-17T16:01:05Z"))
+        v = self.turn("busy", NOW + 60, NOW + 66)
+        self.assertEqual(v["tree"][0]["started_at"], agents.iso(NOW + 60))
+        self.assertEqual(v["tree"][0]["tokens"], 5)
+        self.assertEqual([(d["duration_seconds"], d["tokens"]) for d in v["fresh_done"]], [(660, 220)])
+
+    def test_interjection_is_not_a_new_turn(self):
+        # A message typed during the turn (15:55) and a missed short approval wait: the turn is not split
+        self.store = {}
+        self.turn("busy", NOW - 600, NOW)
+        v = self.turn("busy", NOW + 40, NOW + 41)
+        self.assertEqual(v["tree"][0]["started_at"], agents.iso(NOW - 600))
+        self.assertEqual(v["fresh_done"], [])
+
+    def test_session_closed_mid_turn_is_recorded(self):
+        self.store = {}
+        self.turn("busy", NOW - 600, NOW)
+        self.f.sessions = []                                  # terminal closed while running
+        self.f.t = NOW + 2
+        self.assertEqual(self.collect()["fresh_done"], [])    # single round: may be a read error
+        self.f.t = NOW + 4
+        v = self.collect()
+        turn = v["fresh_done"][0]
+        # End: the last reply in the log (15:55:05), not now
+        self.assertEqual((turn["tokens"], turn["finished_at"]), (220, agents.iso(NOW - 295)))
+
+    def test_read_caches_are_not_persisted(self):
+        self.store = {"transcripts": {"/eski": {"offset": 1}}, "rollouts": {}}
+        self.session("busy")
+        self.sub("A7", None)
+        self.codex(9004)
+        self.collect()
+        self.assertFalse({"transcripts", "rollouts"} & set(self.store))
+        self.assertLess(len(json.dumps(self.store)), 3000)
+
+    def test_only_newest_three_done_shown(self):
+        self.store = {"done": [{"id": f"codex:{i}", "kind": "codex", "status": "done",
+                                "finished_at": NOW - 100 + i, "started_at": NOW - 200} for i in range(6)]}
+        self.assertEqual([d["id"] for d in self.view()["fresh_done"]], ["codex:5", "codex:4", "codex:3"])
+
+    def test_turn_tokens_unknown_without_prompt_mark(self):
+        self.assertIsNone(agents.turn_tokens({"tokens": 999}, NOW))
+        self.assertEqual(agents.turn_tokens({"tokens": 999, "prompts": [[NOW - 50, 900], [NOW + 60, 950]]}, NOW), 99)
+
+    def test_old_cache_format_is_rescanned(self):
+        c = {"offset": os.path.getsize(self.root_t), "tokens": 1}      # old format, no prompt markers
+        agents.scan_claude_transcript(self.root_t, c)
+        self.assertEqual((c["v"], c["tokens"], len(c["prompts"])), (agents.TRANSCRIPT_CACHE_V, 10220, 3))
+
+    def test_old_done_from_previous_days_hidden(self):
+        self.store = {"done": [{"id": "codex:x", "kind": "codex", "status": "done",
+                                "finished_at": NOW - 3 * 86400, "started_at": NOW - 3 * 86400 - 60}]}
+        v = self.view()
+        self.assertEqual(v["fresh_done"], [])
+        self.assertNotIn("recent_done", v)
+
+
+class SessionRegistryTests(Tmp):
+    def test_probe_session_and_dead_pid_excluded(self):
+        cfg = os.path.join(self.dir, "claude")
+        old = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME")}
+        os.environ["CLAUDE_CONFIG_DIR"] = cfg
+        os.environ["XDG_CACHE_HOME"] = os.path.join(self.dir, "cache")
+        try:
+            me = os.getpid()
+            with open(f"/proc/{me}/stat") as fh:
+                start = fh.read().rsplit(")", 1)[1].split()[19]
+            reg = os.path.join(cfg, "sessions")
+            os.makedirs(reg)
+            for name, rec in (("1", {"pid": me, "sessionId": "LIVE", "procStart": start, "status": "busy", "cwd": "/p"}),
+                              ("2", {"pid": me, "sessionId": "PROBE", "procStart": start, "status": "busy",
+                                     "cwd": agents.probe_dir()}),
+                              ("3", {"pid": me, "sessionId": "REUSED", "procStart": "1", "status": "busy", "cwd": "/p"})):
+                with open(os.path.join(reg, name + ".json"), "w") as fh:
+                    json.dump(rec, fh)
+            self.assertEqual([s["sid"] for s in agents.claude_sessions()], ["LIVE"])
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,718 @@
+"""Agent pool: Claude subagents and `codex exec` workers running in the background, and the
+Claude sessions that called them; as a tree.
+
+Sources (read-only):
+- Claude session: `~/.claude/sessions/<pid>.json` (status busy/idle/waiting) + log
+  `~/.claude/projects/*/<session>.jsonl` (model, effort, tokens).
+- Claude subagent: `~/.claude/projects/*/<session>/subagents/agent-*.meta.json` (`finished`,
+  `description`) + the `.jsonl` next to it (actual model, tokens).
+- Codex worker: a `codex exec` process in `/proc`. The calling Claude session comes first from the
+  process tree: the first live Claude session process among the worker's ancestors (Bash tool
+  commands run as children of the Claude process; verified live 2026-11-18). Only if the tree is
+  broken (a worker orphaned with `nohup` or `( … &)`; seen live the same day) is
+  `CLAUDE_CODE_SESSION_ID` read from the worker's environment: the file is scanned in chunks and
+  no value other than this key is kept, returned or written. The log file comes from the process's
+  open files (`/proc/<pid>/fd`).
+
+Tokens: excluding cache = new input + cache writes + output (Claude), input − cache reads + output
+(Codex). Claude splits one reply over several lines and writes the same `usage` on each; it is
+deduplicated by message id (2026-11-17: a plain sum was inflated 2.6×).
+
+Visibility: a main Claude session only while it runs or has a running agent under it; its tokens
+are for the current turn only (since the last prompt). When a turn ends it becomes "recently
+finished", one row per turn. A finished agent stays "recently finished"; once the panel is opened
+and closed (`seen.json`) it is removed from the list (no "recently finished" history is kept).
+"""
+import glob
+import json
+import os
+import time
+
+from common import cache_dir, iso, num, parse_iso, read_json, state_dir
+
+SUBAGENT_STALE = 15 * 60     # unfinished subagent silent this long with its main session idle = stalled
+DONE_KEEP = 20               # finished agents kept
+FRESH_SHOW = 3               # newest finished agents shown in the panel (so they do not pile up)
+MISSING_ROUNDS = 2           # unseen this many rounds in a row = done (a one-round read error is not an end)
+CHUNK = 1 << 20              # log read chunk
+ROUND_BUDGET = 32 << 20      # max bytes read from one log per round; the rest in the next round
+MAX_LINE = 8 << 20           # longer lines (huge tool output) are skipped without loading them into memory
+ANCESTOR_DEPTH = 32
+TRANSCRIPT_CACHE_V = 3       # logs are reread when the cache format changes (2: prompt markers, 3: title)
+PROMPT_MARKS = 30            # last prompt markers kept (per-turn token counter)
+ENV_KEY = b"CLAUDE_CODE_SESSION_ID="
+
+_CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+CACHE_IDLE = 10 * 60         # a read cache untouched this long is dropped from memory
+
+# Log read caches live in memory (not persisted) so agents.json is not rewritten on every new
+# reply (measured 2026-12-01: ~24 KB/s of disk writes while an agent ran). If the watcher restarts,
+# the logs of live sessions are reread from the start (an 11 MB log takes ~0.1 s).
+_mem = {"transcripts": {}, "rollouts": {}, "touched": {}}
+
+
+def reset():
+    """For tests: clear the in-memory read caches."""
+    for v in _mem.values():
+        v.clear()
+
+
+def _cache(kind, path, now):
+    _mem["touched"][path] = now
+    return _mem[kind].setdefault(path, {})
+
+
+# ---------------------------------------------------------------- helpers
+
+def claude_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def probe_dir():
+    return os.path.join(cache_dir(), "claude-probe")
+
+
+def model_label(model):
+    """claude-opus-5-5 → Opus 5.5, gpt-6.1-sol → GPT-6.1 Sol."""
+    if not isinstance(model, str) or not model:
+        return None
+    m = model
+    if m.startswith("claude-"):
+        parts = m[len("claude-"):].split("-")
+        name = parts[0].capitalize()
+        ver = ".".join(p for p in parts[1:] if p.isdigit())
+        return f"{name} {ver}".strip()
+    if m.startswith("gpt-"):
+        parts = m.split("-")
+        head = "GPT-" + (parts[1] if len(parts) > 1 else "")
+        tail = " ".join(p.capitalize() for p in parts[2:])
+        return f"{head} {tail}".strip()
+    return m
+
+
+def _boot_time():
+    try:
+        with open("/proc/stat") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
+def _proc_stat(pid):
+    """→ (ppid, starttime_ticks) | None."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            rest = fh.read().rsplit(")", 1)[1].split()
+        return int(rest[1]), int(rest[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _ancestors(pid):
+    """Ancestors of pid (starting from the parent)."""
+    out = []
+    for _ in range(ANCESTOR_DEPTH):
+        st = _proc_stat(pid)
+        if st is None or st[0] <= 1:
+            break
+        pid = st[0]
+        out.append(pid)
+    return out
+
+
+def _env_session(pid):
+    """CLAUDE_CODE_SESSION_ID from the process environment | None. Read in chunks; only this key's
+    value is kept, every other entry is dropped along with the chunk it was read in."""
+    carry = b""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            while True:
+                chunk = fh.read(4096)
+                if not chunk:
+                    break
+                parts = (carry + chunk).split(b"\0")
+                carry = parts.pop()
+                for kv in parts:
+                    if kv.startswith(ENV_KEY):
+                        return kv[len(ENV_KEY):].decode(errors="replace") or None
+                if len(carry) > 1 << 16:
+                    carry = b""  # a huge value: not our key
+    except OSError:
+        pass
+    if carry.startswith(ENV_KEY):
+        return carry[len(ENV_KEY):].decode(errors="replace") or None
+    return None
+
+
+def _proc_rollouts(pid):
+    found = []
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                target = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if "/rollout-" in target and target.endswith(".jsonl"):
+                found.append(target)
+    except OSError:
+        pass
+    return found
+
+
+# ---------------------------------------------------------------- log reader (incremental)
+
+def _read_lines(path, cache, budget=ROUND_BUDGET):
+    """Yield complete lines from `cache["offset"]`. Reads in chunks (at most `budget` bytes per
+    round); offset only advances to the end of a yielded line, a half line waits for the next round.
+    Lines longer than `MAX_LINE` are skipped without loading them into memory."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return
+    if size < cache.get("offset", 0):
+        v = cache.get("v")
+        cache.clear()  # the file was rewritten
+        if v is not None:
+            cache["v"] = v
+    off = cache.get("offset", 0)
+    if size == off:
+        return
+    try:
+        fh = open(path, "rb")
+    except OSError:
+        return
+    with fh:
+        fh.seek(off)
+        buf, read = b"", 0
+        while read < budget:
+            chunk = fh.read(CHUNK)
+            if not chunk:
+                break
+            read += len(chunk)
+            parts = (buf + chunk).split(b"\n")
+            buf = parts.pop()
+            for line in parts:
+                off += len(line) + 1
+                cache["offset"] = off
+                if cache.pop("skip_line", False):
+                    continue  # the end of a huge line whose start was skipped in the previous round
+                yield line
+            if len(buf) > MAX_LINE:
+                off += len(buf)
+                cache["offset"], cache["skip_line"], buf = off, True, b""
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _is_prompt(x):
+    """A prompt typed by the user (not a tool result)."""
+    if x.get("type") != "user":
+        return False
+    c = _dict(x.get("message")).get("content")
+    if isinstance(c, str):
+        return True
+    return isinstance(c, list) and not any(isinstance(p, dict) and p.get("type") == "tool_result" for p in c)
+
+
+def _claude_line(x, cache):
+    ts = parse_iso(x.get("timestamp"))
+    if ts is not None:
+        cache.setdefault("first_ts", ts)
+        cache["last_ts"] = ts
+    if ts is not None and _is_prompt(x):
+        # Total at prompt time: turn tokens = current total − total at the start of the turn
+        marks = cache.setdefault("prompts", [])
+        marks.append([ts, cache.get("tokens", 0)])
+        del marks[:-PROMPT_MARKS]
+    # Session title: one set with /rename (custom-title) wins over the automatic one (ai-title)
+    if x.get("type") == "custom-title" and isinstance(x.get("customTitle"), str):
+        cache["custom_title"] = x["customTitle"]
+    elif x.get("type") == "ai-title" and isinstance(x.get("aiTitle"), str):
+        cache["ai_title"] = x["aiTitle"]
+    msg = x.get("message")
+    if x.get("type") == "assistant" and isinstance(msg, dict):
+        model = msg.get("model")
+        if isinstance(model, str) and model and not model.startswith("<"):
+            cache["model"] = model
+        u = msg.get("usage")
+        if isinstance(u, dict):
+            new = sum(int(num(u.get(k)) or 0) for k in
+                      ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+            mid = msg.get("id") if isinstance(msg.get("id"), str) else None
+            if mid and mid == cache.get("last_id"):
+                cache["tokens"] = cache.get("tokens", 0) - cache.get("last_tok", 0) + new
+            else:
+                cache["tokens"] = cache.get("tokens", 0) + new
+            cache["last_id"], cache["last_tok"] = mid, new
+    eff = _dict(_dict(x.get("params")).get("output_config")).get("effort")
+    if isinstance(eff, str):
+        cache["effort"] = eff
+
+
+def scan_claude_transcript(path, cache):
+    """Read from where it left off. cache: offset, tokens, last_id, last_tok, model, effort, first_ts, last_ts,
+    prompts ([time, total at that moment], latest prompts)."""
+    if cache.get("v") != TRANSCRIPT_CACHE_V:
+        cache.clear()
+        cache["v"] = TRANSCRIPT_CACHE_V
+    for raw in _read_lines(path, cache):
+        if not raw:
+            continue
+        line = raw.decode("utf-8", errors="replace")
+        hot = ('"usage"' in line) or ('"effort"' in line) or ("first_ts" not in cache and '"timestamp"' in line) \
+            or (('"type":"user"' in line or '"type": "user"' in line) and '"tool_result"' not in line) \
+            or '"aiTitle"' in line or '"customTitle"' in line
+        if not hot:
+            continue
+        try:
+            x = json.loads(line)
+            if isinstance(x, dict):
+                _claude_line(x, cache)
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            continue  # an unexpectedly shaped line only loses itself
+    return cache
+
+
+def _codex_line(x, cache):
+    p = x.get("payload")
+    if not isinstance(p, dict):
+        return
+    ts = parse_iso(x.get("timestamp"))
+    if ts is not None:
+        cache["last_ts"] = ts
+    typ = x.get("type")
+    if typ == "session_meta":
+        cache["start"] = parse_iso(p.get("timestamp")) or ts
+        cache["cwd"] = p.get("cwd") if isinstance(p.get("cwd"), str) else None
+    elif typ == "turn_context":
+        if isinstance(p.get("model"), str):
+            cache["model"] = p["model"]
+        if isinstance(p.get("effort"), str):
+            cache["effort"] = p["effort"]
+    elif p.get("type") == "token_count":
+        t = _dict(p.get("info")).get("total_token_usage")
+        if isinstance(t, dict):
+            inp, cached, out = (int(num(t.get(k)) or 0) for k in
+                                ("input_tokens", "cached_input_tokens", "output_tokens"))
+            cache["tokens"] = max(0, inp - cached) + out
+    elif p.get("type") == "task_started":
+        cache["life"] = "started"
+    elif p.get("type") == "task_complete":
+        cache["life"] = "complete"
+
+
+def scan_codex_rollout(path, cache):
+    """cache: offset, start, cwd, model, effort, tokens, life ('started'|'complete'), last_ts."""
+    for raw in _read_lines(path, cache):
+        line = raw.decode("utf-8", errors="replace")
+        if not any(k in line for k in ('"session_meta"', '"turn_context"', '"token_count"',
+                                       '"task_started"', '"task_complete"')):
+            continue
+        try:
+            x = json.loads(line)
+            if isinstance(x, dict):
+                _codex_line(x, cache)
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            continue
+    return cache
+
+
+def turn_tokens(cache, since, slack=5, until=None):
+    """Tokens spent since the last prompt before `since` (when the turn started); None if no prompt
+    was seen (so a session total is never shown as a turn). With `until`, only up to the prompt of
+    the next turn starting at that moment (that turn's tokens are not counted)."""
+    if since is None:
+        return None
+    base = top = None
+    for ts, cum in cache.get("prompts") or []:
+        if ts <= since + slack:
+            base = cum
+        if until is not None and ts <= until + slack:
+            top = cum
+    if base is None:
+        return None
+    end = top if top is not None else cache.get("tokens", 0)
+    return max(0, end - base)
+
+
+def _new_turn_prompt(info, start, since, slack=5):
+    """Is it a new turn: a prompt written close to the "started working" moment (`since`), after the turn began.
+    The prompt line is written ~0.1 s before that moment (measured 2026-12-01); messages typed in
+    during a turn happen at other times and do not count as a new turn."""
+    if start is None or since is None:
+        return False
+    return any(start + slack < ts and abs(ts - since) <= slack for ts, _ in info.get("prompts") or [])
+
+
+def _finish_turn(sid, old, info, finished_at, until=None):
+    """Finished turn → finished row; None if no model was called (commands like /effort or /model
+    make the session "running" for a few seconds). Seen live 2026-12-01: a "4 s · 0 tokens" row."""
+    tokens = turn_tokens(info, old["started_at"], until=until)
+    if tokens == 0:
+        return None
+    fin = {k: v for k, v in old.items() if k not in ("since_raw", "transcript", "pid")}
+    fin.update(id=f"claude-turn:{sid}:{int(old['started_at'])}", status="done", finished_at=finished_at,
+               tokens=tokens, model=info.get("model") or old.get("model"),
+               effort=info.get("effort") or old.get("effort"))
+    fin["model_label"] = model_label(fin.get("model"))
+    return fin
+
+
+# ---------------------------------------------------------------- sources
+
+def _alive(pid, proc_start):
+    st = _proc_stat(pid)
+    if st is None:
+        return False
+    return proc_start is None or str(st[1]) == str(proc_start)
+
+
+def claude_sessions():
+    """Live Claude sessions (excluding our own token refresh process)."""
+    out = []
+    probe = probe_dir()
+    for f in glob.glob(os.path.join(claude_dir(), "sessions", "*.json")):
+        r = read_json(f)
+        if not isinstance(r, dict):
+            continue
+        pid, sid = r.get("pid"), r.get("sessionId")
+        if not isinstance(pid, int) or not isinstance(sid, str):
+            continue
+        if isinstance(r.get("cwd"), str) and r["cwd"].startswith(probe):
+            continue
+        if not _alive(pid, r.get("procStart")):
+            continue
+        out.append({"pid": pid, "sid": sid, "status": r.get("status"), "name": r.get("name"),
+                    "kind": r.get("kind"), "cwd": r.get("cwd"),
+                    "status_since": (num(r.get("statusUpdatedAt")) or 0) / 1000 or None,
+                    "started": (num(r.get("startedAt")) or 0) / 1000 or None})
+    return out
+
+
+def find_claude_transcript(sid):
+    hits = glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl"))
+    return hits[0] if hits else None
+
+
+def claude_subagents(sid):
+    """→ [(agent_id, meta, transcript_path)] the subagents of this session."""
+    out = []
+    for m in glob.glob(os.path.join(claude_dir(), "projects", "*", sid, "subagents", "agent-*.meta.json")):
+        meta = read_json(m)
+        if not isinstance(meta, dict):
+            meta = None  # unreadable right now (may be mid-write): keep the previous state
+        aid = os.path.basename(m)[len("agent-"):-len(".meta.json")]
+        out.append((aid, meta, m[:-len(".meta.json")] + ".jsonl", m))
+    return out
+
+
+def codex_workers():
+    """`/proc` scan: running `codex exec` processes (wrapper + native binary count as one)."""
+    found = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as fh:
+                args = [a.decode(errors="replace") for a in fh.read().split(b"\0") if a]
+        except OSError:
+            continue
+        idx = next((i for i, a in enumerate(args[:3]) if os.path.basename(a) in ("codex", "codex.js")), None)
+        if idx is None or idx + 1 >= len(args) or args[idx + 1] not in ("exec", "e"):
+            continue
+        st = _proc_stat(int(d))
+        if st is None:
+            continue
+        found[int(d)] = {"pid": int(d), "ppid": st[0], "start_ticks": st[1], "args": args[idx + 1:]}
+    # Those whose parent is also codex exec are part of the same job
+    return [w for w in found.values() if w["ppid"] not in found]
+
+
+def _arg(args, *flags):
+    for f in flags:
+        if f in args[:-1]:
+            return args[args.index(f) + 1]
+    return None
+
+
+# ---------------------------------------------------------------- collection
+
+class Deps:
+    def __init__(self, now=time.time, sessions=claude_sessions, transcript=find_claude_transcript,
+                 subagents=claude_subagents, workers=codex_workers, ancestors=_ancestors,
+                 env_session=_env_session, rollouts_of=None, mtime=None):
+        self.now, self.sessions, self.transcript, self.subagents = now, sessions, transcript, subagents
+        self.workers, self.ancestors, self.env_session = workers, ancestors, env_session
+        self.rollouts_of = rollouts_of or _rollouts_of_tree
+        self.mtime = mtime or _mtime
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
+def _rollouts_of_tree(pid):
+    """Open log files of the process and its direct children."""
+    hits = _proc_rollouts(pid)
+    if hits:
+        return hits
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            st = _proc_stat(int(d))
+            if st and st[0] == pid:
+                hits += _proc_rollouts(int(d))
+    return hits
+
+
+def _node(kind, aid, **kw):
+    n = {"id": aid, "kind": kind, "name": None, "model": None, "effort": None, "status": "running",
+         "started_at": None, "finished_at": None, "tokens": None, "parent": None}
+    n.update(kw)
+    n["model_label"] = model_label(n.get("model"))
+    return n
+
+
+def collect(store, deps=None, force=False):
+    deps = deps or Deps()
+    now = deps.now()
+    store.pop("transcripts", None)   # old format: the caches now live in memory
+    store.pop("rollouts", None)
+    live = {}
+    prev = store.get("running", {})
+    session_by_pid = {}
+    turns_done = []
+
+    # Claude sessions and their subagents
+    for s in deps.sessions():
+        sid = s["sid"]
+        session_by_pid[s["pid"]] = sid
+        path = deps.transcript(sid)
+        info = scan_claude_transcript(path, _cache("transcripts", path, now)) if path else {}
+        status = {"busy": "running", "waiting": "waiting"}.get(s.get("status"), "idle")
+        title = info.get("custom_title") or info.get("ai_title")
+        name = s.get("name")
+        if title and name and title.strip().casefold() == name.strip().casefold():
+            title = None    # after /rename Claude Code sets the session name to the title as well
+        label = " · ".join(x for x in (name, title) if x) or None  # "kotabar-6f · Hello there"
+        since = s.get("status_since")
+        old_root = prev.get(f"claude:{sid}")
+        start = since
+        if (status != "idle" and old_root and old_root.get("status") in ("running", "waiting")
+                and old_root.get("started_at")):
+            # The "started working" time can change during a turn (awaiting approval → running). A turn is
+            # counted from when it first started until the session goes idle. A new prompt close to this
+            # moment means the idle moment was missed (2 s between rounds): the previous turn ends, a new one starts.
+            if (since == old_root.get("since_raw") or "waiting" in (status, old_root.get("status"))
+                    or not _new_turn_prompt(info, old_root["started_at"], since)):
+                start = old_root["started_at"]
+            else:
+                fin = _finish_turn(sid, old_root, info, since or now, until=since)
+                if fin:
+                    turns_done.append(fin)
+        root = _node("claude", f"claude:{sid}", name=label, model=info.get("model"),
+                     effort=info.get("effort"), status=status,
+                     started_at=start if status != "idle" else None,
+                     # Duration is this turn's; tokens are this turn's only too (not the session total)
+                     tokens=turn_tokens(info, start) if status != "idle" else None,
+                     pid=s["pid"], since_raw=since, transcript=path)
+        live[root["id"]] = root
+        # Turn finished (running → idle): the turn moves to finished with its own duration and tokens.
+        # Each turn is its own row; the next turn does not merge with it even on the same model.
+        if (status == "idle" and old_root and old_root.get("status") in ("running", "waiting")
+                and old_root.get("started_at")):
+            fin = _finish_turn(sid, old_root, info, since or now)
+            if fin:
+                turns_done.append(fin)
+        for aid, meta, tpath, mpath in deps.subagents(sid):
+            if meta is None:
+                old = prev.get(f"claude-sub:{aid}")
+                if old is not None:
+                    live[old["id"]] = old
+                continue
+            sinfo = scan_claude_transcript(tpath, _cache("transcripts", tpath, now))
+            mt = deps.mtime(tpath) or deps.mtime(mpath)
+            finished = meta.get("finished") is True
+            # A subagent waiting on a long command writes nothing for minutes; while the main session runs,
+            # silence is not an end. Only a long silence with the main session idle means "stalled".
+            if not finished and status == "idle" and mt is not None and now - mt > SUBAGENT_STALE:
+                finished = True
+            node = _node("claude-sub", f"claude-sub:{aid}", name=meta.get("description"),
+                         model=sinfo.get("model") or None, effort=sinfo.get("effort"),
+                         status="done" if finished else "running",
+                         started_at=sinfo.get("first_ts"), tokens=sinfo.get("tokens"),
+                         parent=root["id"], agent_type=meta.get("agentType"))
+            if finished:
+                node["finished_at"] = deps.mtime(mpath) or now
+            live[node["id"]] = node
+
+    # Codex workers
+    pids = store.setdefault("codex_pids", {})
+    for w in deps.workers():
+        key = f"{w['pid']}@{w['start_ticks']}"
+        path = pids.get(key)
+        if not path:
+            hits = deps.rollouts_of(w["pid"])
+            path = hits[0] if hits else None
+            if path:
+                pids[key] = path
+        info = scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {}
+        parent_sid = next((session_by_pid[a] for a in deps.ancestors(w["pid"]) if a in session_by_pid), None)
+        if parent_sid is None:
+            parent_sid = deps.env_session(w["pid"])  # tree broken: an orphaned worker
+        out_file = _arg(w["args"], "-o", "--output-last-message")
+        name = os.path.splitext(os.path.basename(out_file))[0] if out_file else None
+        node = _node("codex", f"codex:{key}", name=name,
+                     model=info.get("model") or _arg(w["args"], "-m", "--model"),
+                     effort=info.get("effort"), status="running",
+                     started_at=info.get("start"), tokens=info.get("tokens"),
+                     parent=f"claude:{parent_sid}" if parent_sid else None,
+                     rollout=path)
+        live[node["id"]] = node
+
+    _settle(store, live, deps, now, turns_done)
+    # Forget process keys no longer seen
+    live_keys = {n["id"].split(":", 1)[1] for n in live.values() if n["kind"] == "codex"}
+    for k in list(pids):
+        if k not in live_keys:
+            del pids[k]
+    _prune_caches(now)
+    return store
+
+
+def _settle(store, live, deps, now, turns_done=()):
+    """Move those that ran in the previous round but no longer run to finished."""
+    prev = store.get("running", {})
+    done = store.setdefault("done", [])
+    known = {d["id"] for d in done}
+    done.extend(t for t in turns_done if t["id"] not in known)
+    missing = store.setdefault("missing", {})
+    # An agent running again leaves finished (e.g. it was wrongly counted as done)
+    done[:] = [d for d in done if not (d["id"] in live and live[d["id"]]["status"] != "done")]
+    done_ids = {d["id"] for d in done}
+    for aid, old in prev.items():
+        cur = live.get(aid)
+        if old["kind"] == "claude":
+            # A main session never "finishes"; only its visibility changes. But if it closes mid-turn
+            # (terminal closed, process killed) that turn moves to finished; a one-round read error does not count.
+            if cur is None and old.get("status") in ("running", "waiting") and old.get("started_at"):
+                missing[aid] = missing.get(aid, 0) + 1
+                if missing[aid] < MISSING_ROUNDS:
+                    live[aid] = old
+                    continue
+                missing.pop(aid, None)
+                info = _mem["transcripts"].get(old.get("transcript")) or {}
+                last = info.get("last_ts")
+                end = last if last is not None and old["started_at"] <= last <= now else now
+                fin = _finish_turn(aid.split(":", 1)[1], old, info, end)
+                if fin and fin["id"] not in done_ids:
+                    done.append(fin)
+                    done_ids.add(fin["id"])
+            continue
+        if cur is None and old["kind"] != "codex":
+            # Was the log unreadable for a round, or is it really gone? Done if unseen several rounds in a row.
+            # (A Codex worker is a process: if it is not in /proc it is definitely done.)
+            missing[aid] = missing.get(aid, 0) + 1
+            if missing[aid] < MISSING_ROUNDS:
+                live[aid] = old
+                continue
+        missing.pop(aid, None)
+        if cur is not None and cur["status"] != "done":
+            continue
+        final = dict(cur or old)
+        if final["kind"] == "codex" and final.get("rollout"):
+            info = scan_codex_rollout(final["rollout"], _cache("rollouts", final["rollout"], now))
+            final["tokens"] = info.get("tokens", final.get("tokens"))
+        final["status"] = "done"
+        final["finished_at"] = final.get("finished_at") or now
+        if aid not in done_ids:
+            done.append(final)
+    # Subagents seen as "done" for the first time (e.g. finished while the watcher was off, but new)
+    for aid, n in live.items():
+        if n["status"] == "done" and aid not in done_ids and aid not in prev \
+                and n.get("finished_at") and now - n["finished_at"] < 6 * 3600:
+            if not any(d["id"] == aid for d in done):
+                done.append(dict(n))
+    for aid in list(missing):
+        if aid in live and live[aid] is not prev.get(aid):
+            del missing[aid]  # seen again
+        elif aid not in prev:
+            del missing[aid]
+    done.sort(key=lambda d: d.get("finished_at") or 0)
+    del done[:-DONE_KEEP]
+    store["running"] = {aid: n for aid, n in live.items() if n["status"] != "done"}
+
+
+def _prune_caches(now):
+    """Drop read caches untouched for a while (closed sessions, finished workers).
+    A closed session's half turn is recorded within `MISSING_ROUNDS` rounds, so its cache stays until then."""
+    touched = _mem["touched"]
+    for path in [p for p, t in touched.items() if now - t > CACHE_IDLE]:
+        touched.pop(path, None)
+        _mem["transcripts"].pop(path, None)
+        _mem["rollouts"].pop(path, None)
+
+
+def due(store, now):
+    return True, False  # process and session scans are cheap; every round
+
+
+def signature():
+    return None
+
+
+# ---------------------------------------------------------------- public view
+
+def seen_path():
+    return os.path.join(state_dir(), "seen.json")
+
+
+def mark_seen(now=None):
+    from common import write_json
+    write_json(seen_path(), {"seen_at": time.time() if now is None else now})
+
+
+def _public(n, now):
+    start, end = n.get("started_at"), n.get("finished_at")
+    # A running agent's duration is not written: the panel counts it every second from `started_at`.
+    # If it were, the state would change every round and be written to disk and sent to the panel every two seconds.
+    dur = int(end - start) if start and end else None
+    out = {k: n.get(k) for k in ("id", "kind", "name", "model", "model_label", "effort", "status",
+                                  "tokens", "parent", "agent_type")}
+    out.update(started_at=iso(start), finished_at=iso(end), duration_seconds=dur)
+    return out
+
+
+def view(store, now=None):
+    now = time.time() if now is None else now
+    running = store.get("running", {})
+    seen_at = (read_json(seen_path(), {}) or {}).get("seen_at") or 0
+
+    nodes = {aid: _public(n, now) for aid, n in running.items()}
+    for n in nodes.values():
+        n["children"] = []
+    roots = []
+    for aid, n in sorted(nodes.items(), key=lambda kv: kv[1].get("started_at") or ""):
+        par = n.get("parent")
+        if par and par in nodes:
+            nodes[par]["children"].append(n)
+        elif n["kind"] != "claude":
+            roots.append(n)
+    # Main Claude session: if it is running or has something running under it
+    for aid, n in nodes.items():
+        if n["kind"] == "claude" and (n["status"] in ("running", "waiting") or n["children"]):
+            roots.append(n)
+
+    today = time.localtime(now)[:3]
+    done = [d for d in store.get("done", []) if d.get("finished_at")
+            and time.localtime(d["finished_at"])[:3] == today]
+    fresh = [_public(d, now) for d in done if d["finished_at"] > seen_at]   # seen ones are not shown
+    running_count = sum(1 for n in nodes.values() if n["kind"] != "claude" or n["status"] in ("running", "waiting"))
+    return {"running_count": running_count, "tree": roots, "fresh_done": list(reversed(fresh))[:FRESH_SHOW]}

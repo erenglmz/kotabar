@@ -1,0 +1,293 @@
+"""Codex provider tests. Run: python3 -m unittest discover -s tests"""
+import json
+import os
+import sys
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
+
+import codex  # noqa: E402
+from common import iso, parse_iso  # noqa: E402
+
+# The moment wham_not_started.json was captured: the 5 h window's reset is exactly "now + 5 h"
+NOW = 1794893514 - 18000
+
+
+def load(name):
+    with open(os.path.join(HERE, "fixtures", "codex", name)) as fh:
+        return fh.read() if name.endswith(".jsonl") else json.load(fh)
+
+
+class Fake:
+    def __init__(self, auth=None, responses=None, app=None, rollouts=None, cli="/usr/bin/codex"):
+        self.t = NOW
+        self.auth = auth if auth is not None else {"token": "tok", "account_id": "acc"}
+        self.responses = list(responses or [])
+        self.app = app
+        self.rollout_texts = rollouts or []
+        self.cli_path = cli
+        self.http_calls = []
+        self.app_calls = 0
+
+    def deps(self):
+        return codex.Deps(now=lambda: self.t, http=self.http, read_auth=lambda: self.auth,
+                          cli=lambda: self.cli_path, app_server=self.app_server,
+                          rollouts=lambda: list(self.rollout_texts))
+
+    def http(self, url, headers):
+        self.http_calls.append(headers)
+        return self.responses.pop(0) if self.responses else (None, {}, None)
+
+    def app_server(self, cli):
+        self.app_calls += 1
+        return self.app
+
+
+class ParseTests(unittest.TestCase):
+    def test_wham_not_started_window(self):
+        w, plan, reached = codex.parse_wham(load("wham_not_started.json"), NOW)
+        self.assertEqual(plan, "plus")
+        self.assertFalse(reached)
+        self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 0), ("weekly", 16)])
+        self.assertTrue(w[0]["not_started"])
+        self.assertIsNone(w[0]["resets_at"])
+        self.assertEqual(w[1]["resets_at"], 1795457050)
+
+    def test_wham_started_window_keeps_reset(self):
+        body = load("wham_not_started.json")
+        body["rate_limit"]["primary_window"].update(used_percent=0, reset_after_seconds=17000, reset_at=NOW + 17000)
+        w, _, _ = codex.parse_wham(body, NOW)
+        self.assertNotIn("not_started", w[0])
+        self.assertEqual(w[0]["resets_at"], NOW + 17000)
+
+    def test_wham_full(self):
+        w, _, reached = codex.parse_wham(load("wham_full.json"), NOW)
+        self.assertTrue(reached)
+        self.assertEqual(w[0]["percent"], 100)
+
+    def test_app_server_prefers_codex_bucket(self):
+        w, plan, _ = codex.parse_app_server(load("app_server_ok.json"), NOW)
+        self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 0), ("weekly", 16)])
+        self.assertEqual(plan, "plus")
+
+    def test_app_server_legacy_non_codex_rejected(self):
+        res = {"rateLimits": {"limitId": "codex_bengalfox",
+                              "primary": {"usedPercent": 70, "windowDurationMins": 300, "resetsAt": NOW}}}
+        self.assertEqual(codex.parse_app_server(res, NOW)[0], [])
+
+    def test_rollout_limit_hit(self):
+        r = codex.parse_rollout(load("rollout_limit_hit.jsonl"), NOW)
+        # the premium line (null) did not erase the last value; still 99% but the limit-reached flag is set
+        self.assertEqual(r["windows"][0]["percent"], 99.0)
+        self.assertEqual(r["limit_reached_at"], parse_iso("2026-11-16T17:51:20.763Z"))
+        self.assertLess(r["measured_at"], r["limit_reached_at"])   # a limit event does not refresh the measurement
+
+    def test_rollout_skips_other_buckets_and_truncated_tail(self):
+        r = codex.parse_rollout(load("rollout_normal.jsonl"), NOW)
+        self.assertEqual(r["windows"][0]["percent"], 94.0)
+        self.assertEqual(r["measured_at"], parse_iso("2026-11-16T20:55:02.963Z"))
+        self.assertIsNone(r["limit_reached_at"])
+
+    def test_rollout_limit_event_before_last_reading_is_ignored(self):
+        text = load("rollout_limit_hit.jsonl") + load("rollout_normal.jsonl")
+        r = codex.parse_rollout(text, NOW)
+        self.assertIsNone(r["limit_reached_at"])
+        self.assertEqual(r["windows"][0]["percent"], 94.0)
+
+    def test_rollout_garbage(self):
+        self.assertIsNone(codex.parse_rollout("", NOW))
+        self.assertIsNone(codex.parse_rollout('{"rate_limits": 1}\nnot json "rate_limits"\n', NOW))
+
+
+class CollectTests(unittest.TestCase):
+    def test_wham_happy_path(self):
+        f = Fake(responses=[(200, {}, load("wham_not_started.json"))])
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.http_calls[0]["ChatGPT-Account-Id"], "acc")
+        self.assertEqual(s["reading"]["source"], "api")
+        self.assertEqual(f.app_calls, 0)
+        v = codex.view(s, NOW + 10)
+        self.assertEqual(v["status"], "ok")
+        self.assertEqual(v["plan"], "plus")
+        self.assertFalse(v["limit_reached"])
+
+    def test_no_login_and_no_history_hides_provider(self):
+        f = Fake()
+        f.auth = None
+        s = codex.collect({}, f.deps())
+        self.assertIsNone(codex.view(s, NOW))
+        self.assertEqual(f.http_calls, [])
+
+    def test_logout_hides_provider_even_with_history(self):
+        f = Fake(rollouts=[load("rollout_normal.jsonl")])
+        s = codex.collect({}, f.deps())
+        self.assertIsNotNone(codex.view(s, NOW))
+        f.auth = None                       # logged out, log files remain
+        s = codex.collect(s, f.deps())
+        self.assertIsNone(codex.view(s, NOW))
+        self.assertNotIn("reading", s)
+
+    def test_rollout_only_when_network_down_is_stale(self):
+        f = Fake(rollouts=[load("rollout_normal.jsonl")], cli=None)
+        s = codex.collect({}, f.deps())
+        v = codex.view(s, NOW)
+        self.assertEqual(v["status"], "stale")
+        self.assertEqual(v["windows"][0]["source"], "rollout")
+
+    def test_wham_fails_app_server_fallback(self):
+        f = Fake(responses=[(None, {}, None)], app=load("app_server_ok.json"))
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.app_calls, 1)
+        self.assertEqual(s["reading"]["source"], "app-server")
+        self.assertIsNone(s["error"])
+
+    def test_app_server_failure_stands_down(self):
+        f = Fake(responses=[(401, {}, None), (401, {}, None)], app=None)
+        s = codex.collect({}, f.deps())
+        self.assertEqual(s["error"]["code"], "needs_auth")
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        self.assertEqual(len(f.http_calls), 2)
+        self.assertEqual(f.app_calls, 1)  # not restarted for 30 min
+
+    def test_429_no_app_server_and_backoff(self):
+        f = Fake(responses=[(429, {"Retry-After": "120"}, None)], app=load("app_server_ok.json"))
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.app_calls, 0)
+        self.assertEqual(s["backoff_until"], NOW + 120)
+        f.t += 60
+        codex.collect(s, f.deps(), force=True)
+        self.assertEqual(len(f.http_calls), 1)
+
+    def test_newer_rollout_wins_over_api(self):
+        api_body = load("wham_not_started.json")
+        f = Fake(responses=[(200, {}, api_body)])
+        s = codex.collect({}, f.deps())
+        # Codex ran: a line written after the API reading
+        line = ('{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","rate_limits":'
+                '{"limit_id":"codex","primary":{"used_percent":12.0,"window_minutes":300,"resets_at":%d},'
+                '"secondary":{"used_percent":17.0,"window_minutes":10080,"resets_at":1795457050}}}}'
+                % (iso(NOW + 60), NOW + 17000))
+        f.rollout_texts = [line]
+        f.t = NOW + 65
+        codex.collect(s, f.deps())  # rate limit: no API call, but the file is read
+        self.assertEqual(len(f.http_calls), 1)
+        self.assertEqual(s["reading"]["source"], "rollout")
+        self.assertEqual(codex.view(s, f.t)["windows"][0]["percent"], 12.0)
+
+    def test_same_timestamp_rollout_updates_rollout_reading(self):
+        def line(pct):
+            return ('{"timestamp":"2026-11-17T00:31:00Z","type":"event_msg","payload":{"type":"token_count",'
+                    '"rate_limits":{"limit_id":"codex","primary":{"used_percent":%s,"window_minutes":300,'
+                    '"resets_at":%d}}}}' % (pct, NOW + 9000))
+        f = Fake(rollouts=[line(10.0)], cli=None)
+        s = codex.collect({}, f.deps())
+        f.rollout_texts = [line(11.0)]
+        codex.collect(s, f.deps())
+        self.assertEqual(s["reading"]["windows"][0]["percent"], 11.0)
+
+    def test_older_rollout_does_not_override_api(self):
+        f = Fake(responses=[(200, {}, load("wham_not_started.json"))], rollouts=[load("rollout_normal.jsonl")])
+        s = codex.collect({}, f.deps())
+        self.assertEqual(s["reading"]["source"], "api")
+
+    def test_limit_reached_flag_clears_after_reset(self):
+        f = Fake(rollouts=[load("rollout_limit_hit.jsonl")], cli=None)
+        f.t = parse_iso("2026-11-16T17:52:00Z")
+        s = codex.collect({}, f.deps())
+        self.assertTrue(codex.view(s, f.t)["limit_reached"])
+        after_reset = 1794856685 + 1
+        v = codex.view(s, after_reset)
+        self.assertFalse(v["limit_reached"])
+        self.assertIsNone(v["windows"][0]["percent"])
+
+    def test_protocol_change_falls_back_then_keeps_last(self):
+        # wham changed its format → app-server is tried; if that is not understood either, the last reading stays
+        f = Fake(responses=[(200, {}, load("wham_not_started.json")),
+                            (200, {}, {"rate_limit": {"windows": []}})], app={"unexpected": True})
+        s = codex.collect({}, f.deps())
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        self.assertEqual(f.app_calls, 1)
+        self.assertEqual(s["error"]["code"], "bad_response")
+        self.assertEqual(s["reading"]["measured_at"], NOW)
+        self.assertEqual(codex.view(s, f.t)["windows"][1]["percent"], 16)
+
+    def test_network_error_retries_fast(self):
+        f = Fake(responses=[(None, {}, None)], cli=None)
+        s = codex.collect({}, f.deps())
+        self.assertEqual(s["error"]["code"], "network")
+        self.assertEqual(codex.due(s, NOW + codex.NETWORK_RETRY), (True, False))
+        self.assertEqual(codex.due(s, NOW + codex.NETWORK_RETRY - 1)[0], False)
+
+    def test_reset_credits(self):
+        body = load("wham_not_started.json")
+        body["rate_limit_reset_credits"] = {"available_count": 2, "applicable_available_count": 2}
+        f = Fake(responses=[(200, {}, body)])
+        s = codex.collect({}, f.deps())
+        self.assertEqual(codex.view(s, NOW)["reset_credits"], 2)
+        f2 = Fake(responses=[(None, {}, None)], app=load("app_server_ok.json"))
+        s2 = codex.collect({}, f2.deps())
+        self.assertEqual(codex.view(s2, NOW)["reset_credits"], 0)
+
+    def test_app_server_hard_timeout_on_partial_line(self):
+        # A server that writes half a line and hangs: released at the strict time limit
+        import tempfile
+        d = tempfile.mkdtemp()
+        fake = os.path.join(d, "codex")
+        with open(fake, "w") as fh:
+            fh.write("#!/bin/sh\nprintf '{\"id\": 1, \"res'\nexec sleep 30\n")
+        os.chmod(fake, 0o755)
+        t0 = time.monotonic()
+        self.assertIsNone(codex.run_app_server(fake, timeout=0.5))
+        self.assertLess(time.monotonic() - t0, 3)
+
+    def test_rollout_window_is_never_not_started(self):
+        # A log line is written at the moment of a model call: the window has started even with 0% and ≈ 5 h left
+        line = ('{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","rate_limits":'
+                '{"limit_id":"codex","primary":{"used_percent":0.0,"window_minutes":300,"resets_at":%d}}}}'
+                % (iso(NOW), NOW + 18000 - 2))
+        f = Fake(rollouts=[line], cli=None)
+        s = codex.collect({}, f.deps())
+        w = codex.view(s, NOW + 5)["windows"][0]
+        self.assertFalse(w.get("not_started"))
+        self.assertEqual(w["resets_at"], iso(NOW + 18000 - 2))
+
+    def test_api_window_started_when_reset_stays_fixed(self):
+        def body(t):
+            b = load("wham_not_started.json")
+            b["rate_limit"]["primary_window"].update(used_percent=0, reset_after_seconds=NOW + 18000 - t,
+                                                     reset_at=NOW + 18000)
+            return b
+        f = Fake(responses=[(200, {}, body(NOW))])
+        s = codex.collect({}, f.deps())
+        self.assertTrue(codex.view(s, f.t)["windows"][0].get("not_started"))   # single reading: undetermined
+        f.t = NOW + codex.MIN_FETCH
+        f.responses = [(200, {}, body(f.t))]
+        codex.collect(s, f.deps())
+        w = codex.view(s, f.t)["windows"][0]
+        self.assertFalse(w.get("not_started"))                                   # stayed fixed: started
+        self.assertEqual(w["resets_at"], iso(NOW + 18000))
+
+    def test_api_window_not_started_when_reset_moves(self):
+        def body(t):
+            b = load("wham_not_started.json")
+            b["rate_limit"]["primary_window"].update(used_percent=0, reset_after_seconds=18000, reset_at=t + 18000)
+            return b
+        f = Fake(responses=[(200, {}, body(NOW))])
+        s = codex.collect({}, f.deps())
+        f.t = NOW + codex.MIN_FETCH
+        f.responses = [(200, {}, body(f.t))]
+        codex.collect(s, f.deps())
+        self.assertTrue(codex.view(s, f.t)["windows"][0].get("not_started"))
+
+    def test_store_never_contains_token(self):
+        f = Fake(auth={"token": "SECRET", "account_id": "acc"}, responses=[(200, {}, load("wham_full.json"))])
+        s = codex.collect({}, f.deps())
+        self.assertNotIn("SECRET", json.dumps(s))
+
+
+if __name__ == "__main__":
+    unittest.main()

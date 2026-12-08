@@ -1,0 +1,5 @@
+{"plan_type": "plus",
+ "rate_limit": {"allowed": false, "limit_reached": true,
+  "primary_window": {"used_percent": 100, "limit_window_seconds": 18000, "reset_after_seconds": 3600, "reset_at": 1794879114},
+  "secondary_window": {"used_percent": 30, "limit_window_seconds": 604800, "reset_after_seconds": 581537, "reset_at": 1795457050}},
+ "rate_limit_reached_type": "primary"}

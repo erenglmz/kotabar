@@ -1,0 +1,8 @@
+{
+ "five_hour": {"utilization": 3.0, "resets_at": "2026-11-17T07:50:00+00:00"},
+ "seven_day": {"utilization": 16.0, "resets_at": "2026-11-17T09:00:00+00:00"},
+ "limits": [
+  {"kind": "weekly_all", "group": "weekly", "percent": 16, "severity": "normal", "resets_at": "2026-11-17T09:00:00+00:00", "scope": null, "is_active": false},
+  {"kind": "future_kind", "percent": 99, "resets_at": "2026-11-18T00:00:00+00:00"}
+ ]
+}

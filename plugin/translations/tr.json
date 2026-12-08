@@ -1,0 +1,140 @@
+{
+    "Show and query the Claude quota": {
+        "Show and query the Claude quota": "Claude kotasını göster ve sorgula"
+    },
+    "Show and query the Codex (ChatGPT) quota": {
+        "Show and query the Codex (ChatGPT) quota": "Codex (ChatGPT) kotasını göster ve sorgula"
+    },
+    "%1 tokens": {
+        "%1 tokens": "%1 token"
+    },
+    "%1 s": {
+        "%1 s": "%1 sn"
+    },
+    "%1 min": {
+        "%1 min": "%1 dk"
+    },
+    "%1 h %2 min": {
+        "%1 h %2 min": "%1 sa %2 dk"
+    },
+    "%1 d %2 h": {
+        "%1 d %2 h": "%1 g %2 sa"
+    },
+    "%1 min ago": {
+        "%1 min ago": "%1 dk önce"
+    },
+    "%1 h ago": {
+        "%1 h ago": "%1 sa önce"
+    },
+    "%1 d ago": {
+        "%1 d ago": "%1 gün önce"
+    },
+    "last known · %1": {
+        "last known · %1": "son bilinen · %1"
+    },
+    "5-hour": {
+        "5-hour": "5 saatlik"
+    },
+    "Weekly": {
+        "Weekly": "Haftalık"
+    },
+    "Weekly · %1": {
+        "Weekly · %1": "Haftalık · %1"
+    },
+    "%1 days": {
+        "%1 days": "%1 gün"
+    },
+    "%1 hours": {
+        "%1 hours": "%1 saat"
+    },
+    "Reset · waiting for a new value": {
+        "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
+    },
+    "Not used · the %1 window starts on first use": {
+        "Not used · the %1 window starts on first use": "Kullanılmadı · ilk kullanımda %1 başlar"
+    },
+    "Claude login is invalid. Run `claude` in a terminal and log in once.": {
+        "Claude login is invalid. Run `claude` in a terminal and log in once.": "Claude girişi geçersiz. Terminalde `claude` ile bir kez giriş yap."
+    },
+    "Codex login is invalid. Run `codex` in a terminal and log in once.": {
+        "Codex login is invalid. Run `codex` in a terminal and log in once.": "Codex girişi geçersiz. Terminalde `codex` ile bir kez giriş yap."
+    },
+    "Claude login expired and could not be refreshed. Open `claude` in a terminal once.": {
+        "Claude login expired and could not be refreshed. Open `claude` in a terminal once.": "Claude girişinin süresi doldu ve yenilenemedi. Terminalde `claude`'u bir kez aç."
+    },
+    "Claude login expired; the `claude` command needed to refresh it was not found.": {
+        "Claude login expired; the `claude` command needed to refresh it was not found.": "Claude girişinin süresi doldu; yenilemek için `claude` komutu bulunamadı."
+    },
+    "The Claude usage server is rate limiting requests; waiting.": {
+        "The Claude usage server is rate limiting requests; waiting.": "Claude kullanım sunucusu istekleri sınırladı; bekleniyor."
+    },
+    "The Codex usage server is rate limiting requests; waiting.": {
+        "The Codex usage server is rate limiting requests; waiting.": "Codex kullanım sunucusu istekleri sınırladı; bekleniyor."
+    },
+    "The Claude usage server denied access (403).": {
+        "The Claude usage server denied access (403).": "Claude kullanım sunucusu erişimi reddetti (403)."
+    },
+    "Could not reach the Claude usage server.": {
+        "Could not reach the Claude usage server.": "Claude kullanım sunucusuna ulaşılamadı."
+    },
+    "Could not reach the Codex usage server.": {
+        "Could not reach the Codex usage server.": "Codex kullanım sunucusuna ulaşılamadı."
+    },
+    "Could not parse the Claude usage response.": {
+        "Could not parse the Claude usage response.": "Claude kullanım cevabı anlaşılamadı."
+    },
+    "Could not parse the Codex usage response.": {
+        "Could not parse the Codex usage response.": "Codex kullanım cevabı anlaşılamadı."
+    },
+    "dddd, MMMM d": {
+        "dddd, MMMM d": "d MMMM dddd"
+    },
+    "at least %1": {
+        "at least %1": "en az %1"
+    },
+    "not used": {
+        "not used": "kullanılmadı"
+    },
+    "no record": {
+        "no record": "kayıt yok"
+    },
+    "Limit reached": {
+        "Limit reached": "Limit doldu"
+    },
+    "%1 full reset credits": {
+        "%1 full reset credits": "%1 tam sıfırlama hakkı"
+    },
+    "Awaiting approval": {
+        "Awaiting approval": "Onay bekliyor"
+    },
+    "Agents": {
+        "Agents": "Agent'lar"
+    },
+    "%1 running": {
+        "%1 running": "%1 çalışıyor"
+    },
+    "Recently finished": {
+        "Recently finished": "Yeni biten"
+    },
+    "Quota": {
+        "Quota": "Kota"
+    },
+    "No Claude or Codex login found": {
+        "No Claude or Codex login found": "Claude ya da Codex girişi bulunamadı"
+    },
+    "Loading…": {
+        "Loading…": "Yükleniyor…"
+    },
+    "python3 is required": {
+        "python3 is required": "python3 gerekli"
+    },
+    "The kotabar plugin's helper process runs on standard Python. Install python3 and re-enable the plugin.": {
+        "The kotabar plugin's helper process runs on standard Python. Install python3 and re-enable the plugin.": "kotabar eklentisinin yardımcı süreci standart Python ile çalışır. python3'ü kurup eklentiyi yeniden aç."
+    },
+    "Claude Code or Codex not found": {
+        "Claude Code or Codex not found": "Claude Code ya da Codex bulunamadı"
+    },
+    "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": {
+        "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": "Eklenti kotayı Claude Code'un ve Codex'in kendi girişinden okur. İkisinden birini kurup bir kez giriş yap, sonra eklentiyi yeniden aç."
+    }
+}

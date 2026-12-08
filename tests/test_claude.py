@@ -1,0 +1,328 @@
+"""Claude provider tests. Run: python3 -m unittest discover -s tests"""
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
+
+import claude  # noqa: E402
+from common import parse_iso  # noqa: E402
+
+NOW = parse_iso("2026-11-17T01:00:00+00:00")  # before the resets in the fixtures
+HOUR = 3600
+
+
+def fixture(name):
+    with open(os.path.join(HERE, "fixtures", "claude", name)) as fh:
+        return json.load(fh)
+
+
+class Fake:
+    """Fake outside world: clock, credentials file, HTTP, CLI."""
+
+    def __init__(self, creds=None, responses=None, renew_to=None, cli="/usr/bin/claude"):
+        self.t = NOW
+        self.creds = creds if creds is not None else {"token": "tok-1", "expires_at": NOW + 6 * HOUR}
+        self.responses = list(responses or [])
+        self.renew_to = renew_to          # credentials after refresh (None: unchanged)
+        self.cli_path = cli
+        self.http_calls = []
+        self.renew_calls = 0
+        self.creds_after_first_read = None  # 401 scenario: credentials that change on the second read
+        self.obs = None                     # status line observation
+
+    def deps(self):
+        return claude.Deps(now=lambda: self.t, http=self.http, read_creds=self.read,
+                           cli=lambda: self.cli_path, renew=self.renew, observation=lambda: self.obs)
+
+    def read(self):
+        return dict(self.creds) if self.creds is not None else None
+
+    def http(self, url, headers):
+        self.http_calls.append(headers["Authorization"])
+        if self.creds_after_first_read is not None:
+            self.creds, self.creds_after_first_read = self.creds_after_first_read, None
+        return self.responses.pop(0) if self.responses else (None, {}, None)
+
+    def renew(self, cli):
+        self.renew_calls += 1
+        if self.renew_to is not None:
+            self.creds = dict(self.renew_to)
+
+
+OK = (200, {}, None)
+
+
+def ok(name="usage_ok.json"):
+    return (200, {}, fixture(name))
+
+
+class ParseTests(unittest.TestCase):
+    def test_limits_main_shape(self):
+        w = claude.parse_usage(fixture("usage_ok.json"))
+        self.assertEqual([x["id"] for x in w], ["session", "weekly", "weekly:Fable"])
+        self.assertEqual([x["percent"] for x in w], [54, 16, 12])
+        self.assertEqual(w[0]["resets_at"], parse_iso("2026-11-17T02:50:00.495460+00:00"))
+
+    def test_legacy_fallback(self):
+        w = claude.parse_usage(fixture("usage_legacy.json"))
+        self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 54.0), ("weekly", 16.0)])
+
+    def test_rolled_session_filled_from_legacy_and_unknown_kind_skipped(self):
+        w = claude.parse_usage(fixture("usage_session_rolled.json"))
+        self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 3.0), ("weekly", 16)])
+
+    def test_garbage(self):
+        self.assertEqual(claude.parse_usage(None), [])
+        self.assertEqual(claude.parse_usage({"limits": [{"kind": "session", "percent": "54"}]}), [])
+        self.assertEqual(claude.parse_usage({"limits": "x", "five_hour": {"utilization": True}}), [])
+
+
+class CollectTests(unittest.TestCase):
+    def test_happy_path(self):
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        self.assertIsNone(s["error"])
+        self.assertEqual(s["reading"]["measured_at"], NOW)
+        self.assertEqual(f.renew_calls, 0)
+        v = claude.view(s, NOW + 60)
+        self.assertEqual(v["status"], "ok")
+        self.assertEqual(v["windows"][0]["percent"], 54)
+        self.assertFalse(v["windows"][0]["stale"])
+
+    def test_no_login_hides_provider(self):
+        f = Fake()
+        f.creds = None
+        s = claude.collect({"reading": {"windows": []}}, f.deps())
+        self.assertFalse(s["present"])
+        self.assertIsNone(claude.view(s, NOW))
+        self.assertEqual(f.http_calls, [])
+
+    def test_expired_token_is_renewed_then_fetched(self):
+        f = Fake(creds={"token": "old", "expires_at": NOW - 8 * HOUR},
+                 renew_to={"token": "new", "expires_at": NOW + 8 * HOUR}, responses=[ok()])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(f.renew_calls, 1)
+        self.assertEqual(f.http_calls, ["Bearer new"])
+        self.assertIsNone(s["error"])
+        self.assertEqual(s["renew"]["failures"], 0)
+
+    def test_expired_token_never_sent_when_renewal_fails(self):
+        f = Fake(creds={"token": "old", "expires_at": NOW - HOUR}, responses=[ok()])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(f.renew_calls, 1)
+        self.assertEqual(f.http_calls, [])
+        self.assertEqual(s["error"]["code"], "token_expired")
+        # not retried right away for the same token; retried after a 2× wait
+        f.t += claude.RENEW_COOLDOWN
+        claude.collect(s, f.deps())
+        self.assertEqual(f.renew_calls, 1)
+        f.t += claude.RENEW_COOLDOWN
+        claude.collect(s, f.deps())
+        self.assertEqual(f.renew_calls, 2)
+
+    def test_no_renewal_while_token_fresh(self):
+        f = Fake(creds={"token": "t", "expires_at": NOW + claude.RENEW_MARGIN + 5}, responses=[ok()])
+        claude.collect({}, f.deps())
+        self.assertEqual(f.renew_calls, 0)
+
+    def test_no_cli(self):
+        f = Fake(creds={"token": "old", "expires_at": NOW - HOUR}, cli=None)
+        s = claude.collect({}, f.deps())
+        self.assertEqual(s["error"]["code"], "no_cli")
+        self.assertEqual(f.http_calls, [])
+
+    def test_401_rereads_and_retries_once(self):
+        f = Fake(responses=[(401, {}, None), ok()])
+        f.creds_after_first_read = {"token": "rotated", "expires_at": NOW + 8 * HOUR}
+        s = claude.collect({}, f.deps())
+        self.assertEqual(f.http_calls, ["Bearer tok-1", "Bearer rotated"])
+        self.assertIsNone(s["error"])
+
+    def test_401_same_token_is_needs_auth(self):
+        f = Fake(responses=[(401, {}, None)])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(len(f.http_calls), 1)
+        self.assertEqual(s["error"]["code"], "needs_auth")
+
+    def test_429_backoff_doubles_and_respects_retry_after(self):
+        f = Fake(responses=[(429, {}, None), (429, {"Retry-After": "3600"}, None), ok()])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(s["backoff_until"], NOW + 60)
+        f.t += 30
+        claude.collect(s, f.deps(), force=True)      # during the wait even a manual refresh sends no request
+        self.assertEqual(len(f.http_calls), 1)
+        f.t = NOW + 61
+        claude.collect(s, f.deps(), force=True)
+        self.assertEqual(s["backoff_until"], f.t + 3600)  # not 120: Retry-After extended it (even past the cap)
+        f.t += 3601
+        claude.collect(s, f.deps())
+        self.assertIsNone(s["error"])
+        self.assertEqual(s["backoff_n"], 0)
+
+    def test_failure_keeps_last_reading_and_marks_stale(self):
+        f = Fake(responses=[ok(), (None, {}, None)])
+        s = claude.collect({}, f.deps())
+        f.t += claude.STALE_AFTER + 1
+        claude.collect(s, f.deps())
+        self.assertEqual(s["error"]["code"], "network")
+        v = claude.view(s, f.t)
+        self.assertEqual(v["status"], "stale")
+        self.assertEqual(v["windows"][0]["percent"], 54)  # nothing made up: the last known value, marked stale
+        self.assertTrue(v["windows"][0]["stale"])
+
+    def test_protocol_change_keeps_last_reading(self):
+        # The server changed its format: 200 but no field we know → nothing made up, the last reading stays and goes stale
+        f = Fake(responses=[ok(), (200, {}, {"usage": {"session_pct": 40}})])
+        s = claude.collect({}, f.deps())
+        f.t += claude.MIN_FETCH
+        claude.collect(s, f.deps())
+        self.assertEqual(s["error"]["code"], "bad_response")
+        self.assertEqual(s["reading"]["measured_at"], NOW)
+        self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 54)
+
+    def test_fetch_floor(self):
+        f = Fake(responses=[ok(), ok(), ok()])
+        s = claude.collect({}, f.deps())
+        f.t += 40
+        claude.collect(s, f.deps())
+        self.assertEqual(len(f.http_calls), 1)
+        claude.collect(s, f.deps(), force=True)
+        self.assertEqual(len(f.http_calls), 2)
+
+    def test_window_reset_passed_hides_old_percent(self):
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        v = claude.view(s, parse_iso("2026-11-17T03:00:00+00:00"))  # the session reset at 02:50
+        session = v["windows"][0]
+        self.assertIsNone(session["percent"])
+        self.assertTrue(session["reset_passed"])
+        self.assertEqual(v["windows"][1]["percent"], 16)
+
+    def test_store_never_contains_token(self):
+        f = Fake(creds={"token": "SECRET-old", "expires_at": NOW - HOUR},
+                 renew_to={"token": "SECRET-new", "expires_at": NOW + 8 * HOUR}, responses=[ok()])
+        s = claude.collect({}, f.deps())
+        self.assertNotIn("SECRET", json.dumps(s))
+        self.assertNotIn("SECRET", json.dumps(claude.view(s, NOW)))
+
+
+class ObservationTests(unittest.TestCase):
+    def obs(self, t, five=None, seven=None, five_reset=None):
+        out = {"measured_at": t}
+        if five is not None:
+            out["session"] = (five, five_reset)
+        if seven is not None:
+            out["weekly"] = (seven, None)
+        return out
+
+    def test_newer_statusline_overrides_api_keeps_scoped_window(self):
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        f.t += 40
+        f.obs = self.obs(f.t - 5, five=61.0, seven=17.0, five_reset=parse_iso("2026-11-17T02:50:00+00:00"))
+        claude.collect(s, f.deps())        # rate limit: no API call, the observation is merged
+        self.assertEqual(len(f.http_calls), 1)
+        v = claude.view(s, f.t)
+        ws = {w["id"]: w for w in v["windows"]}
+        self.assertEqual((ws["session"]["percent"], ws["session"]["source"]), (61.0, "statusline"))
+        self.assertEqual((ws["weekly"]["percent"], ws["weekly"]["source"]), (17.0, "statusline"))
+        self.assertEqual((ws["weekly:Fable"]["percent"], ws["weekly:Fable"]["source"]), (12, "api"))
+        self.assertEqual(v["status"], "ok")
+
+    def test_idle_session_stale_value_does_not_flip(self):
+        # An idle session writes its old quota (39) with the current time every 5 s
+        reset = parse_iso("2026-11-17T02:50:00+00:00")
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        f.t += 5
+        f.obs = self.obs(f.t, five=60.0, seven=17.0, five_reset=reset)
+        claude.collect(s, f.deps())
+        for i, (pct, expect) in enumerate([(55.0, 60.0), (61.0, 61.0), (55.0, 61.0)]):
+            f.t += 5
+            f.obs = self.obs(f.t, five=pct, seven=17.0, five_reset=reset + 1)
+            claude.collect(s, f.deps())
+            self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], expect, i)
+
+    def test_new_window_resets_monotonic_guard(self):
+        reset = parse_iso("2026-11-17T02:50:00+00:00")
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        f.t += 5
+        f.obs = self.obs(f.t, five=80.0, seven=17.0, five_reset=reset)
+        claude.collect(s, f.deps())
+        f.t += 5
+        f.obs = self.obs(f.t, five=3.0, seven=17.0, five_reset=reset + 5 * HOUR)   # new window
+        claude.collect(s, f.deps())
+        self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
+        f.t += 5
+        f.obs = self.obs(f.t, five=80.0, seven=17.0, five_reset=reset)              # left over from the old window
+        claude.collect(s, f.deps())
+        self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
+
+    def test_older_statusline_ignored(self):
+        f = Fake(responses=[ok()])
+        f.obs = self.obs(NOW - 600, five=99.0, seven=99.0)
+        s = claude.collect({}, f.deps())
+        self.assertEqual(claude.view(s, NOW)["windows"][0]["percent"], 54)
+
+    def test_statusline_works_while_token_expired(self):
+        f = Fake(creds={"token": "old", "expires_at": NOW - HOUR})
+        f.obs = self.obs(NOW - 10, five=70.0, seven=20.0)
+        s = claude.collect({}, f.deps())
+        self.assertEqual(f.http_calls, [])
+        v = claude.view(s, NOW)
+        self.assertEqual(v["windows"][0]["percent"], 70.0)
+        self.assertEqual(v["error"]["code"], "token_expired")
+
+    def test_read_observation_file(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump({"five": 54.0, "seven": 16.0, "five_reset": 1794883800, "seven_reset": 1794906000,
+                       "epoch": 1794875494}, fh)
+        try:
+            o = claude.read_observation(fh.name)
+            self.assertEqual(o, {"measured_at": 1794875494, "session": (54.0, 1794883800),
+                                 "weekly": (16.0, 1794906000)})
+            with open(fh.name, "w") as w:
+                json.dump({"five": 0, "seven": 0, "epoch": 1}, w)
+            self.assertIsNone(claude.read_observation(fh.name))  # all zeros = not measured
+            with open(fh.name, "w") as w:
+                w.write("{bozuk")
+            self.assertIsNone(claude.read_observation(fh.name))
+        finally:
+            os.unlink(fh.name)
+
+
+class DueTests(unittest.TestCase):
+    def test_due_rules(self):
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(claude.due(s, NOW + 10), (False, False))
+        self.assertEqual(claude.due(s, NOW + claude.MIN_FETCH), (True, False))
+        # forced query when the session window resets at 02:50
+        reset = parse_iso("2026-11-17T02:50:00.495460+00:00")
+        s["last_fetch"] = reset - 100
+        self.assertEqual(claude.due(s, reset + 1), (True, True))
+
+    def test_due_network_retry_fast(self):
+        f = Fake(responses=[(None, {}, None)])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(claude.due(s, NOW + claude.NETWORK_RETRY), (True, False))
+
+    def test_due_renewal_on_time(self):
+        f = Fake(creds={"token": "t", "expires_at": NOW + 2 * HOUR}, responses=[ok()])
+        s = claude.collect({}, f.deps())
+        exp = NOW + 2 * HOUR
+        self.assertEqual(claude.due(s, exp - claude.RENEW_MARGIN + 1), (True, False))
+
+    def test_due_in_backoff(self):
+        f = Fake(responses=[(429, {"Retry-After": "600"}, None)])
+        s = claude.collect({}, f.deps())
+        self.assertEqual(claude.due(s, NOW + 300), (False, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

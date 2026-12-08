@@ -1,0 +1,97 @@
+import QtQuick
+import Quickshell.Io
+import qs.Services
+
+// One instance per shell. Keeps the helper watcher (`helper/kotabar.py watch`) running and
+// shares each stdout line (the full state JSON) with every bar instance through a global var.
+// Data collection, validation and polling decisions all live in the helper; no logic here.
+Item {
+    id: root
+
+    property var pluginService: null
+    property string pluginId: "kotaBar"
+
+    readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
+    property int restarts: 0
+    property bool reconfiguring: false
+
+    // Settings → Plugins → kotabar: a disabled provider is passed to the helper with `--disable`
+    // (neither queried nor shown). When the setting changes the helper restarts with it.
+    property string disabled: readDisabled()
+
+    function setting(key) {
+        const svc = pluginService || PluginService;
+        return svc.loadPluginData(pluginId, key, true) !== false;
+    }
+
+    function readDisabled() {
+        const off = [];
+        if (!setting("claudeEnabled"))
+            off.push("claude");
+        if (!setting("codexEnabled"))
+            off.push("codex");
+        return off.join(",");
+    }
+
+    Connections {
+        target: root.pluginService || PluginService
+        function onPluginDataChanged(changedId) {
+            if (changedId !== root.pluginId)
+                return;
+            const next = root.readDisabled();
+            if (next === root.disabled)
+                return;
+            root.disabled = next;
+            if (watcher.running) {
+                root.reconfiguring = true;
+                watcher.running = false;   // onExited starts it again right away with the new command
+            } else {
+                restartTimer.stop();
+                watcher.running = true;
+            }
+        }
+    }
+
+    function publish(state) {
+        (pluginService || PluginService).setGlobalVar(pluginId, "state", state);
+    }
+
+    Process {
+        id: watcher
+        command: ["python3", "-I", root.helperPath, "watch", "--disable", root.disabled]
+        running: true
+
+        stdout: SplitParser {
+            onRead: line => {
+                try {
+                    root.publish(JSON.parse(line));
+                    root.restarts = 0;
+                } catch (e) {
+                    console.warn("kotaBar: could not parse helper line:", e);
+                }
+            }
+        }
+        stderr: SplitParser {
+            onRead: line => console.warn("kotaBar helper:", line)
+        }
+
+        // Restart the helper if it dies; back off when it keeps dying (at most 5 min).
+        onExited: (code, status) => {
+            if (root.reconfiguring) {
+                root.reconfiguring = false;
+                watcher.running = true;
+                return;
+            }
+            console.warn("kotaBar: watcher exited, code", code);
+            restartTimer.interval = Math.min(300000, 5000 * Math.pow(2, root.restarts));
+            root.restarts += 1;
+            restartTimer.start();
+        }
+    }
+
+    Timer {
+        id: restartTimer
+        repeat: false
+        onTriggered: watcher.running = true
+    }
+}
