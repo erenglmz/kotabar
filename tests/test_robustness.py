@@ -130,6 +130,32 @@ class PublishTests(Isolated):
         self.assertIn("kotabar: config: ConfigUnreadable", err)
         self.assertEqual(self.read_text(self.config), broken)
 
+    def run_watch_providers(self, disabled):
+        """Run watch() and return the accounts handed to the network loop."""
+        seen = []
+
+        def fake_loop(collectors, stop, interval, wake_gap, after_round=None):
+            if after_round is None:
+                seen.append(sorted(collectors))
+            else:
+                after_round()
+        with mock.patch.object(kotabar, "_loop", fake_loop), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            kotabar.watch(disabled=disabled)
+        return seen
+
+    def test_disable_argument_picks_providers_when_config_is_unreadable_at_start(self):
+        self.write_text(self.config, '{"disabled": ["claude"], "acc')    # broken, no good copy in memory
+        self.assertEqual(self.run_watch_providers(["codex"]), [["claude"]])
+
+    def test_readable_config_still_decides_the_providers(self):
+        self.write_text(self.config, json.dumps({"disabled": ["claude"]}))
+        # set_config applies the argument to the file first, so the config and argument agree here.
+        self.assertEqual(self.run_watch_providers(["claude"]), [["codex"]])
+        self.write_text(self.config, json.dumps({"disabled": ["claude"]}))
+        with mock.patch.object(kotabar, "set_config"):       # the argument alone must not override it
+            self.assertEqual(self.run_watch_providers(["codex"]), [["codex"]])
+
     def test_follower_stops_quietly_when_the_reader_is_gone(self):
         with mock.patch.object(kotabar, "_lock", return_value=None), \
                 mock.patch.object(kotabar, "_follow", side_effect=BrokenPipeError):
@@ -242,7 +268,7 @@ class CodexAuthTests(Isolated):
         store = {"present": True, "reading": reading, "backoff_until": CODEX_NOW + 1800, "backoff_n": 2,
                  "last_fetch": CODEX_NOW - 60, "seen_resets": {"session": [CODEX_NOW + HOUR, CODEX_NOW - 60, True]},
                  "app_server_off_until": CODEX_NOW + 600}
-        before = json.dumps(store, sort_keys=True)
+        before = dict(store)
 
         def unreadable():
             raise codex.AuthUnreadable()
@@ -253,10 +279,35 @@ class CodexAuthTests(Isolated):
         deps = codex.Deps(now=lambda: CODEX_NOW, http=no_network, read_auth=unreadable,
                           cli=lambda: None, rollouts=lambda: [])
         codex.collect(store, deps)
-        self.assertEqual(json.dumps(store, sort_keys=True), before)
+        rest = {k: v for k, v in store.items() if k != "last_error"}
+        self.assertEqual(json.dumps(rest, sort_keys=True), json.dumps(before, sort_keys=True))
+        self.assertEqual(store["last_error"]["code"], "auth_unreadable")
         v = codex.view(store, CODEX_NOW)
         self.assertEqual(v["windows"][0]["percent"], 40.0)
         self.assertIsNotNone(v["retry_after"])
+        self.assertEqual(v["error"]["code"], "auth_unreadable")
+
+    def test_unreadable_login_error_drops_on_the_next_good_round(self):
+        store = {"present": True, "reading": None}
+        calls = []
+
+        def read_auth():
+            calls.append(1)
+            if len(calls) == 1:
+                raise codex.AuthUnreadable()
+            return {"token": "tok", "account_id": None}
+
+        usage = {"plan_type": "plus", "rate_limit": {"primary_window": {
+            "used_percent": 10, "limit_window_seconds": 5 * 3600, "reset_at": CODEX_NOW + HOUR}}}
+        deps = codex.Deps(now=lambda: CODEX_NOW + 60, http=lambda url, headers: (200, {}, usage),
+                          read_auth=read_auth, cli=lambda: None, rollouts=lambda: [])
+        codex.collect(store, deps)
+        self.assertEqual(codex.view(store, CODEX_NOW + 60)["error"]["code"], "auth_unreadable")
+        codex.collect(store, deps)
+        self.assertIsNone(store["last_error"])
+        v = codex.view(store, CODEX_NOW + 60)
+        self.assertIsNone(v["error"])
+        self.assertEqual(v["windows"][0]["percent"], 10.0)
 
 
 # ---------------------------------------------------------------- findings 4 and 5: timestamps

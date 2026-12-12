@@ -48,6 +48,7 @@ ERRORS = {
     "rate_limited": "The Codex usage server is rate limiting requests; waiting.",
     "network": "Could not reach the Codex usage server.",
     "bad_response": "Could not parse the Codex usage response.",
+    "auth_unreadable": "Codex login file could not be read.",
 }
 
 
@@ -473,12 +474,17 @@ def collect(store, deps=None, force=False):
     except AuthUnreadable:
         # The login file is there but unreadable right now (permission, half written): skip the round.
         # The reading, backoff and seen resets stay; the reading ages and shows as stale on its own.
+        # Only last_error is written (same shape _set_error uses; "error" is left alone), so the
+        # view can say why the numbers are not moving.
+        store["last_error"] = {"code": "auth_unreadable", "at": now, "detail": None}
         return store
     if auth is None:
         # No login, no provider; old log files must not show an account that has logged out.
         store.clear()
         store["present"] = False
         return store
+    if (store.get("last_error") or {}).get("code") == "auth_unreadable":
+        store["last_error"] = None   # the login reads again, so the cause is gone
     cap_backoff(store, now)
     rollout = _newest_rollout(deps, now)
     if rollout:

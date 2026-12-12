@@ -49,6 +49,8 @@ PluginSettings {
             return I18n.trFor("kotaBar", "There is no Claude Code or Codex login in this folder.");
         case "already_followed":
             return I18n.trFor("kotaBar", "This folder is already followed.");
+        case "config_unreadable":
+            return I18n.trFor("kotaBar", "The settings file could not be read; fix or remove it and try again.");
         default:
             return I18n.trFor("kotaBar", "The account list could not be changed.");
         }

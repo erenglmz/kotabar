@@ -59,6 +59,9 @@
     "Claude login is invalid. Run `claude` in a terminal and log in once.": {
         "Claude login is invalid. Run `claude` in a terminal and log in once.": "Claude girişi geçersiz. Terminalde `claude` ile bir kez giriş yap."
     },
+    "Codex login file could not be read.": {
+        "Codex login file could not be read.": "Codex giriş dosyası okunamadı."
+    },
     "Codex login is invalid. Run `codex` in a terminal and log in once.": {
         "Codex login is invalid. Run `codex` in a terminal and log in once.": "Codex girişi geçersiz. Terminalde `codex` ile bir kez giriş yap."
     },
@@ -172,6 +175,9 @@
     },
     "This folder is already followed.": {
         "This folder is already followed.": "Bu klasör zaten takip ediliyor."
+    },
+    "The settings file could not be read; fix or remove it and try again.": {
+        "The settings file could not be read; fix or remove it and try again.": "Ayar dosyası okunamadı; düzeltip ya da silip yeniden deneyin."
     },
     "The account list could not be changed.": {
         "The account list could not be changed.": "Hesap listesi değiştirilemedi."

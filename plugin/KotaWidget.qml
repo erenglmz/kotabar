@@ -360,6 +360,8 @@ PluginComponent {
             return claude ? I18n.trFor("kotaBar", "Could not reach the Claude usage server.") : I18n.trFor("kotaBar", "Could not reach the Codex usage server.");
         case "bad_response":
             return claude ? I18n.trFor("kotaBar", "Could not parse the Claude usage response.") : I18n.trFor("kotaBar", "Could not parse the Codex usage response.");
+        case "auth_unreadable":
+            return I18n.trFor("kotaBar", "Codex login file could not be read.");
         default:
             return e.message || "";
         }

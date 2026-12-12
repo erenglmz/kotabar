@@ -142,9 +142,10 @@ class Source:
         return v
 
 
-def enabled_providers():
-    """Followed accounts of the providers that are not disabled → {account id: Source}."""
-    off = disabled_providers()
+def enabled_providers(disabled=None):
+    """Followed accounts of the providers that are not disabled → {account id: Source}.
+    `disabled` overrides the config's list (watcher start with an unreadable config.json)."""
+    off = disabled_providers() if disabled is None else disabled
     return {a["id"]: Source(a) for a in account_list() if a["enabled"] and a["provider"] not in off}
 
 
@@ -382,7 +383,12 @@ def watch(wake_gap=30.0, disabled=None):
         return True
 
     restart = [False]
-    net = threading.Thread(target=_loop, args=(enabled_providers(), stop, interval, wake_gap),
+    # config.json unreadable at startup with no good copy in memory: the --disable argument is all we
+    # know, so a disabled provider is not queried. A readable config keeps deciding as before.
+    fallback = None
+    if disabled is not None and accts.read_config() is None:
+        fallback = {n for n in disabled if n in PROVIDERS}
+    net = threading.Thread(target=_loop, args=(enabled_providers(fallback), stop, interval, wake_gap),
                            name="kotabar-net", daemon=True)
     net.start()
     try:
