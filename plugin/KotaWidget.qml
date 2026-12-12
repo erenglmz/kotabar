@@ -717,12 +717,12 @@ PluginComponent {
         syncFresh();
     }
 
-    // Level brightness follows GitHub: in its dark theme the squares rise in perceived lightness
-    // (CIE L*) by +15, +30, +50, +65 over an empty day (empty 10 → 25 → 40 → 60 → 75). On the card
-    // these opacities of the primary color give the same steps (measured on a sample theme: L* 20 →
-    // 33 → 48 → 68 → 83; evenly spaced on a yellow theme too). Even the brightest square is not the
-    // full primary color: GitHub's top level is not neon either. Empty days use Dux's state layer opacity.
-    readonly property var gridLevelAlpha: [0, 0.24, 0.42, 0.69, 0.9]
+    // A used day's brightness is proportional to its share of the period's busiest day (`share` 0–1):
+    // the opacity of the primary color runs from gridAlphaMin (the least used day stays visible next
+    // to an empty one) to gridAlphaMax (the busiest; not the full primary color, as GitHub's top level
+    // is not neon either). Empty days use Dux's state layer opacity.
+    readonly property real gridAlphaMin: 0.2
+    readonly property real gridAlphaMax: 0.9
 
     // Not used (including days without a subscription) = empty square; no record and future are dimmer.
     function gridFill(c) {
@@ -730,7 +730,7 @@ PluginComponent {
             return "transparent";
         switch (c.state) {
         case "used":
-            return Theme.withAlpha(Theme.primary, gridLevelAlpha[Math.max(1, Math.min(4, c.level))]);
+            return Theme.withAlpha(Theme.primary, gridAlphaMin + (gridAlphaMax - gridAlphaMin) * Math.max(0, Math.min(1, c.share || 0)));
         case "idle":
             return Theme.withAlpha(Theme.surfaceText, Theme.stateLayerHover);
         default:            // norecord, future

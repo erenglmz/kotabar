@@ -17,24 +17,23 @@ Set up once, no manual settings.
 - Square state (`state`): `used` (has tokens), `idle` (not used; days without a subscription
   land here too), `norecord` (before the coverage: logs may have been deleted, not counted as
   "0"), `future`.
-- Color level (`level` 1–4, `used` only): quartiles of your own days as on GitHub (all stored
-  days). No absolute threshold: Anthropic gives no token→quota ratio. The busiest day is always 4.
+- Color strength (`share` 0–1, `used` only): the day's tokens over the page's busiest day in the
+  period (`peak_tokens`), so a square's brightness is proportional to what was used: a 6.7M day is
+  clearly brighter than a 1.1M one. (Quartile levels made such days look almost the same.) No
+  absolute threshold: Anthropic gives no token→quota ratio.
 """
-import bisect
 import calendar
 import datetime as dt
 import json
-import math
 import os
 import time
 
 
-def level(tokens, ranked):
-    """`ranked`: sorted token list of days with tokens. → 0 (none) or 1–4 (quartile)."""
-    if not tokens or tokens <= 0 or not ranked:
+def share(tokens, peak):
+    """→ the day's tokens as a share of the page's busiest day: 0 (none) … 1 (the busiest day)."""
+    if not tokens or tokens <= 0 or not peak or peak <= 0:
         return 0
-    frac = bisect.bisect_right(ranked, tokens) / len(ranked)  # share of days less than or equal to this one
-    return max(1, min(4, math.ceil(frac * 4)))                # the busiest day is always 4
+    return round(min(1.0, tokens / peak), 3)
 
 
 def _clamped(year, month, day):
@@ -105,7 +104,7 @@ def renewal_day(activity, profile_day=profile_renewal_day):
     return 1, "default"
 
 
-def _cell(d, today, days, since, ranked, in_period):
+def _cell(d, today, days, since, peak, in_period):
     key = d.isoformat()
     tokens = (days.get(key) or {}).get("tokens", 0)
     if d > today:
@@ -120,7 +119,7 @@ def _cell(d, today, days, since, ranked, in_period):
         "date": key,
         "state": state,
         "tokens": tokens if state == "used" else None,
-        "level": level(tokens, ranked) if state == "used" else 0,
+        "share": share(tokens, peak) if state == "used" else 0,
         "partial": state == "used" and key < since,   # before the coverage: "at least"
         "by_account": (days.get(key) or {}).get("by_account") if state == "used" else None,
         "responses": (days.get(key) or {}).get("responses") if state == "used" else None,
@@ -138,7 +137,6 @@ def build(activity, now, profile_day=profile_renewal_day):
     rday, rsrc = renewal_day(activity, profile_day)
     cur_start, cur_end = period(rday, today)
     since = activity.get("since") or min(days)
-    ranked = sorted(r.get("tokens", 0) for r in days.values() if r.get("tokens", 0) > 0)
 
     # Periods: from the one containing since up to the next period (at most MAX_PAGES).
     spans = []
@@ -150,9 +148,12 @@ def build(activity, now, profile_day=profile_renewal_day):
 
     pages = []
     for start, end in spans:
-        cells = [_cell(start + dt.timedelta(days=i), today, days, since, ranked,
-                       start + dt.timedelta(days=i) < end) for i in range(PAGE_DAYS)]
-        pages.append({"start": start.isoformat(), "end": end.isoformat(), "cells": cells})
+        dates = [start + dt.timedelta(days=i) for i in range(PAGE_DAYS)]
+        # The peak is taken over the period's own days, not the next period's dimmed tail
+        peak = max([(days.get(d.isoformat()) or {}).get("tokens", 0) for d in dates if d < end and d <= today] or [0])
+        cells = [_cell(d, today, days, since, peak, d < end) for d in dates]
+        pages.append({"start": start.isoformat(), "end": end.isoformat(), "peak_tokens": peak or None,
+                      "cells": cells})
     current = next((i for i, (s, _) in enumerate(spans) if s == cur_start), max(0, len(spans) - 2))
     return {
         "period_start": cur_start.isoformat(),

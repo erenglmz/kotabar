@@ -47,16 +47,17 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual((e - s).days, 31)   # 23 October → 23 November
 
 
-class LevelTest(unittest.TestCase):
-    def test_quartiles_of_own_days(self):
-        ranked = [100, 200, 300, 400, 500, 600, 700, 800]
-        self.assertEqual([grid.level(x, ranked) for x in (None, 0, 100, 200, 300, 400, 500, 700, 800, 9000)],
-                         [0, 0, 1, 1, 2, 2, 3, 4, 4, 4])
+class ShareTest(unittest.TestCase):
+    def test_proportional_to_the_busiest_day(self):
+        # A 1.1M day next to a 6.7M peak must look clearly weaker (quartile levels hid this)
+        self.assertEqual(grid.share(6_700_000, 6_700_000), 1)
+        self.assertAlmostEqual(grid.share(1_100_000, 6_700_000), 0.164, places=3)
+        self.assertEqual([grid.share(x, 800) for x in (None, 0, -5)], [0, 0, 0])
 
-    def test_no_history(self):
-        self.assertEqual(grid.level(50, []), 0)
-        self.assertEqual(grid.level(50, [50]), 4)
-        self.assertEqual(grid.level(10, [50, 60]), 1)          # below the minimum: still 1
+    def test_no_peak_and_clamp(self):
+        self.assertEqual(grid.share(50, 0), 0)
+        self.assertEqual(grid.share(50, None), 0)
+        self.assertEqual(grid.share(900, 300), 1)               # a tail day above the period's peak
 
 
 def ts(y, m, d, hh=12, mm=0):
@@ -101,7 +102,8 @@ class BuildTest(TZ):
         for d in ("2026-11-25", "2026-11-26", "2026-11-29"):
             self.assertEqual(c[d]["state"], "idle", d)                 # no subscription = not used
         self.assertEqual((c["2026-11-30"]["state"], c["2026-11-30"]["partial"]), ("used", False))
-        self.assertEqual(c["2026-12-01"]["level"], 4)                   # busiest day
+        self.assertEqual(c["2026-12-01"]["share"], 1)                   # busiest day
+        self.assertAlmostEqual(c["2026-11-30"]["share"], 0.333, places=3)
         self.assertEqual(c["2026-12-02"]["state"], "idle")
         self.assertTrue(c["2026-12-03"]["today"])
         self.assertEqual(c["2026-12-04"]["state"], "future")
