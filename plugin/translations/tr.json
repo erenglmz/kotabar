@@ -304,5 +304,26 @@
     },
     "Chart": {
         "Chart": "Grafik"
+    },
+    "Edit dashboard": {
+        "Edit dashboard": "Panoyu düzenle"
+    },
+    "Edit limits": {
+        "Edit limits": "Limitleri düzenle"
+    },
+    "Reset to default": {
+        "Reset to default": "Varsayılana dön"
+    },
+    "Finish": {
+        "Finish": "Bitti"
+    },
+    "Hide": {
+        "Hide": "Gizle"
+    },
+    "Previous account": {
+        "Previous account": "Önceki hesap"
+    },
+    "Next account": {
+        "Next account": "Sonraki hesap"
     }
 }
