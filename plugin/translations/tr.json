@@ -208,5 +208,11 @@
     },
     "Show the version and the GitHub link in the panel": {
         "Show the version and the GitHub link in the panel": "Panelde sürümü ve GitHub bağlantısını göster"
+    },
+    "No agents running": {
+        "No agents running": "Çalışan agent yok"
+    },
+    "+%1 more in the Agent tab": {
+        "+%1 more in the Agent tab": "+%1 tane daha, Agent sekmesinde"
     }
 }

@@ -56,10 +56,15 @@ PluginComponent {
     readonly property real columnWidth: Theme.listItemHeight * 7
     readonly property real cardWidth: columnWidth - PopoutMetrics.contentPadding * 2
     popoutWidth: columnWidth + cardWidth + Theme.spacingM
-    // Pano tiles in order: the accounts, the usage grid, the agents. They alternate between the two
-    // columns (0, 1, 0, 1...), which keeps the columns close in height.
-    readonly property int usageTile: providers.length
-    readonly property int agentTile: providers.length + (claudeGrid !== null ? 1 : 0)
+    // Every tab has the Pano's size: at least this tall, taller only if the Pano's left column needs it
+    readonly property real minPageHeight: Theme.listItemHeight * 7
+    // The Pano shows one account's limits for now: the Claude account in the default folder (else the
+    // first one shown). Choosing it belongs to the coming Pano customization.
+    readonly property var panoProvider: {
+        const ps = providers || [];
+        return ps.find(p => p.id === "claude" && p.account && p.account.default)
+            || ps.find(p => p.id === "claude") || ps[0] || null;
+    }
     popoutHeight: Theme.listItemHeight * 9      // until the content is built; then it follows the content
 
     // Tick every second while an agent runs (duration counts "9 s, 10 s…"); 15 s is enough otherwise
@@ -1027,17 +1032,37 @@ PluginComponent {
         color: Theme.surfaceVariantText
     }
 
-    // Grows as tall as the left column (minHeight); running at the top, recently finished at the bottom
+    // Pano's agent card: its height is set by the Pano. It shows as many agents as fit (running first,
+    // then recently finished) and counts the rest, so a row is never cut off and nothing scrolls.
     component AgentCard: StyledRect {
-        property real minHeight: 0
+        id: agc
+        readonly property var runRows: root.flatten(root.agTree, 0)
+        readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
+        readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
+        readonly property int capacity: Math.max(0, Math.floor(room / rowStep))
+        readonly property int runShown: Math.min(runRows.length, capacity)
+        // the "Recently finished" label takes a row's place when it is shown under running agents
+        readonly property int doneShown: Math.min(root.agFresh.length,
+            Math.max(0, capacity - runShown - (runShown > 0 ? 1 : 0)))
+        readonly property int hidden: runRows.length - runShown + root.agFresh.length - doneShown
 
         width: parent ? parent.width : 0
-        height: Math.max(minHeight, agCol.implicitHeight + (doneCol.visible ? Theme.spacingL + doneCol.implicitHeight : 0) + Theme.spacingM * 2)
         radius: Theme.cornerRadius
         color: Theme.chipSurface
+        clip: true
+
+        // Measures one row (rows of the same kind have the same height)
+        Loader {
+            id: probe
+            active: agc.runRows.length + root.agFresh.length > 0
+            visible: false
+            width: parent.width - Theme.spacingM * 2
+            sourceComponent: AgentRow {
+                node: agc.runRows.length > 0 ? agc.runRows[0].node : root.agFresh[0]
+            }
+        }
 
         Column {
-            id: agCol
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -1045,6 +1070,7 @@ PluginComponent {
             spacing: Theme.spacingS
 
             Row {
+                id: head
                 spacing: Theme.spacingS
                 DIcon {
                     name: "smart_toy"
@@ -1061,35 +1087,44 @@ PluginComponent {
                 }
             }
 
+            StyledText {
+                visible: agc.runRows.length + root.agFresh.length === 0
+                text: I18n.trFor("kotaBar", "No agents running")
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+            }
+
             Repeater {
-                model: root.flatten(root.agTree, 0)
+                model: agc.runRows.slice(0, agc.runShown)
                 AgentRow {
                     required property var modelData
                     node: modelData.node
                     depth: modelData.depth
                 }
             }
-        }
-
-        Column {
-            id: doneCol
-            visible: root.agFresh.length > 0
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: Theme.spacingM
-            spacing: Theme.spacingS
 
             SectionLabel {
+                visible: agc.doneShown > 0
                 text: I18n.trFor("kotaBar", "Recently finished")
             }
             Repeater {
-                model: root.agFresh
+                model: root.agFresh.slice(0, agc.doneShown)
                 AgentRow {
                     required property var modelData
                     node: modelData
                 }
             }
+        }
+
+        StyledText {
+            id: more
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.margins: Theme.spacingM
+            opacity: agc.hidden > 0 ? 1 : 0
+            text: I18n.trFor("kotaBar", "+%1 more in the Agent tab").arg(agc.hidden)
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceVariantText
         }
     }
 
@@ -1128,18 +1163,16 @@ PluginComponent {
     readonly property string pluginVersion: ((pluginService || PluginService).availablePlugins[pluginId] || {}).version || ""
     readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
 
-    // A tab other than the Pano: same size as the Pano (no resize when switching), scrolls if longer
-    component TabPage: DFlickable {
+    // A tab other than the Pano: exactly the Pano's size (no resize when switching). It never scrolls;
+    // its content is laid out to fit the box.
+    component TabPage: Item {
         property string tabId
         default property alias content: pageCol.data
         anchors.fill: parent
         visible: root.currentTab === tabId
-        contentHeight: pageCol.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
         Column {
             id: pageCol
-            width: parent.width
+            anchors.fill: parent
             spacing: Theme.spacingM
         }
     }
@@ -1176,11 +1209,11 @@ PluginComponent {
             }
             Component.onCompleted: root.settleLayout(pop)
 
-            // Height follows the Pano's content in every tab; scrolls if it exceeds 80% of the screen
+            // Every tab has the Pano's height (at least minPageHeight); capped at 80% of the screen
             Binding {
                 target: root
                 property: "popoutHeight"
-                value: Math.min(Screen.height * 0.8, body.implicitHeight + nav.height + Theme.spacingM + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
+                value: Math.min(Screen.height * 0.8, Math.max(root.minPageHeight, body.implicitHeight) + nav.height + Theme.spacingM + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
             }
 
             DNavigationBar {
@@ -1201,43 +1234,35 @@ PluginComponent {
                 height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - nav.height - Theme.spacingM - Theme.spacingXL
 
                 // Pano. Hidden with opacity, not `visible`: its height sizes the panel in every tab and
-                // a hidden Row/Column would collapse to nothing.
-                DFlickable {
+                // a hidden Row/Column would collapse to nothing. Nothing scrolls: every tab fits this box.
+                Item {
                     anchors.fill: parent
                     opacity: root.currentTab === "pano" ? 1 : 0
                     enabled: root.currentTab === "pano"
-                    contentHeight: body.implicitHeight
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
 
+                    // Left: the account's limits and the usage grid; right: the agents, as tall as the page
                     Row {
                         id: body
                         width: parent.width
                         spacing: Theme.spacingM
 
-                        Repeater {
-                            model: 2
-                            Column {
-                                id: side
-                                required property int index
-                                width: root.cardWidth
-                                spacing: Theme.spacingM
+                        Column {
+                            id: leftCol
+                            width: root.cardWidth
+                            spacing: Theme.spacingM
 
-                                Repeater {
-                                    model: root.providers.length     // count: cards update in place
-                                    ProviderCard {
-                                        required property int index
-                                        visible: index % 2 === side.index
-                                        p: root.providers[index] || ({ id: "", name: "", windows: [] })
-                                    }
-                                }
-                                UsageCard {
-                                    visible: root.claudeGrid !== null && root.usageTile % 2 === side.index
-                                }
-                                AgentCard {
-                                    visible: root.hasAgents && root.agentTile % 2 === side.index
-                                }
+                            ProviderCard {
+                                visible: root.panoProvider !== null
+                                p: root.panoProvider || ({ id: "", name: "", windows: [] })
                             }
+                            UsageCard {
+                                visible: root.claudeGrid !== null
+                            }
+                        }
+
+                        AgentCard {
+                            width: root.cardWidth
+                            height: Math.max(root.minPageHeight, leftCol.implicitHeight)
                         }
                     }
                 }
