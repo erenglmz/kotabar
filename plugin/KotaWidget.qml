@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Shapes
 import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
@@ -1163,6 +1164,376 @@ PluginComponent {
     readonly property string pluginVersion: ((pluginService || PluginService).availablePlugins[pluginId] || {}).version || ""
     readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
 
+    // Limit chart: each account's measured window percentage over time (kotaBar's own log, history.py).
+    // Drawn like Dux's own charts (Shape + PathSvg, theme colors). Honest about gaps: a line is only drawn
+    // between two measurements of the same window that are close in time, or that hold the same value
+    // (inside a window usage only grows, so an equal reading means it held). Anything else stays empty.
+    component LimitChart: Item {
+        id: chart
+
+        // [{ id, name, color, points: [[t, percent, resets_at, source], ...] }], times in epoch seconds
+        property var lines: []
+        property string focusId: ""
+        property real t0: 0
+        property real t1: 1
+        property real now: Date.now() / 1000
+        property real gapSeconds: 900
+        property var pace: null              // { start, end, color }: the sustainable-pace diagonal
+
+        signal viewRequested(real start, real end)
+        signal resetRequested
+
+        readonly property real axisWidth: axisProbe.implicitWidth + Theme.spacingS
+        readonly property real axisHeight: Theme.fontSizeSmall + Theme.spacingS
+        readonly property real span: Math.max(1, t1 - t0)
+
+        function xOf(t) {
+            return (t - t0) / span * plot.width;
+        }
+        function yOf(p) {
+            return plot.height * (1 - Math.max(0, Math.min(100, p)) / 100);
+        }
+        function timeAt(x) {
+            return t0 + x / Math.max(1, plot.width) * span;
+        }
+        // Same window: reset times within a few minutes (sources round the reset differently)
+        function sameWindow(a, b) {
+            return a[2] === b[2] || (a[2] !== null && b[2] !== null && Math.abs(a[2] - b[2]) <= 300);
+        }
+        function joined(a, b) {
+            return sameWindow(a, b) && (b[0] - a[0] <= gapSeconds || a[1] === b[1]);
+        }
+
+        StyledText {
+            id: axisProbe
+            visible: false
+            text: "100%"
+            font.pixelSize: Theme.fontSizeSmall
+        }
+
+        // SVG path of one account: a subpath per continuous stretch; a lone measurement becomes a dot
+        function pathFor(points) {
+            let d = "";
+            let lastX = -1e9, open = false;
+            const n = points ? points.length : 0;
+            for (let i = 0; i < n; i++) {
+                const pt = points[i];
+                const next = i + 1 < n ? points[i + 1] : null;
+                const prev = i > 0 ? points[i - 1] : null;
+                if (next && next[0] < t0 && joined(pt, next))
+                    continue;                        // entirely left of the view
+                if (prev && prev[0] > t1 && !open)
+                    break;
+                const x = xOf(pt[0]), y = yOf(pt[1]);
+                const starts = !prev || !joined(prev, pt) || !open;
+                if (starts) {
+                    d += " M " + x.toFixed(1) + " " + y.toFixed(1);
+                    open = true;
+                    if (!next || !joined(pt, next))
+                        d += " L " + (x + 0.01).toFixed(2) + " " + y.toFixed(1);
+                } else if (x - lastX >= 0.75 || !next || !joined(pt, next) || pt[0] > t1) {
+                    d += " L " + x.toFixed(1) + " " + y.toFixed(1);
+                } else {
+                    continue;
+                }
+                lastX = x;
+                if (pt[0] > t1)
+                    open = false;
+            }
+            return d;
+        }
+
+        // The value an account had at time t, or null when it was not measured then
+        function valueAt(points, t) {
+            if (!points)
+                return null;
+            for (let i = points.length - 1; i >= 0; i--) {
+                const pt = points[i];
+                if (pt[0] > t)
+                    continue;
+                if (pt[0] === t)
+                    return pt[1];
+                const next = i + 1 < points.length ? points[i + 1] : null;
+                return next && joined(pt, next) ? pt[1] : (t - pt[0] <= 60 ? pt[1] : null);
+            }
+            return null;
+        }
+
+        // Ticks on local-time boundaries, about one per 90 px
+        readonly property var ticks: {
+            const steps = [900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+            const want = Math.max(2, plot.width / 90);
+            const step = steps.find(s => span / s <= want) || steps[steps.length - 1];
+            const off = -new Date(t0 * 1000).getTimezoneOffset() * 60;
+            const out = [];
+            let t = Math.ceil((t0 + off) / step) * step - off;
+            const day = step >= 86400;
+            for (; t <= t1 && out.length < 40; t += step) {
+                const date = new Date(t * 1000);
+                out.push({
+                    "t": t,
+                    "label": day ? date.toLocaleDateString(I18n.locale(), step >= 604800 ? "d MMM" : "ddd d")
+                                 : date.toLocaleTimeString(I18n.locale(), "HH:mm")
+                });
+            }
+            return out;
+        }
+
+        // y axis: 100 / 50 / 0 %
+        Repeater {
+            model: [100, 50, 0]
+            Item {
+                required property int modelData
+                x: 0
+                y: chart.yOf(modelData)
+                width: chart.width
+                StyledText {
+                    width: chart.axisWidth - Theme.spacingS
+                    y: -height / 2
+                    horizontalAlignment: Text.AlignRight
+                    text: modelData + "%"
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.onSurfaceVariant
+                }
+                Rectangle {
+                    x: chart.axisWidth
+                    width: plot.width
+                    height: Theme.dividerWidth
+                    color: Theme.outlineVariant
+                }
+            }
+        }
+
+        // x axis labels
+        Repeater {
+            model: chart.ticks
+            StyledText {
+                required property var modelData
+                x: chart.axisWidth + chart.xOf(modelData.t) - width / 2
+                y: plot.height + Theme.spacingXS
+                visible: x >= chart.axisWidth - width / 2 && x + width <= chart.width + width / 2
+                text: modelData.label
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.onSurfaceVariant
+            }
+        }
+
+        Item {
+            id: plot
+            x: chart.axisWidth
+            width: chart.width - chart.axisWidth
+            height: chart.height - chart.axisHeight
+            clip: true
+
+            // now (when the view reaches into the future, e.g. up to a window's reset)
+            Rectangle {
+                visible: chart.now > chart.t0 && chart.now < chart.t1
+                x: chart.xOf(chart.now)
+                width: Theme.dividerWidth
+                height: parent.height
+                color: Theme.outline
+                opacity: 0.6
+            }
+
+            // sustainable pace: from the window's start at 0% to its reset at 100%
+            Shape {
+                anchors.fill: parent
+                visible: chart.pace !== null
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: chart.pace ? Theme.withAlpha(chart.pace.color, 0.7) : "transparent"
+                    strokeWidth: Theme.outlineWidth
+                    strokeStyle: ShapePath.DashLine
+                    dashPattern: [4, 3]
+                    fillColor: "transparent"
+                    capStyle: ShapePath.FlatCap
+                    PathSvg {
+                        path: chart.pace ? "M " + chart.xOf(chart.pace.start) + " " + chart.yOf(0)
+                            + " L " + chart.xOf(chart.pace.end) + " " + chart.yOf(100) : ""
+                    }
+                }
+            }
+
+            Repeater {
+                model: chart.lines
+                Shape {
+                    required property var modelData
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    opacity: chart.focusId === "" || chart.focusId === modelData.id ? 1 : 0.35
+                    z: chart.focusId === modelData.id ? 1 : 0
+                    ShapePath {
+                        strokeColor: modelData.color
+                        strokeWidth: Theme.outlineWidthFocused
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathSvg {
+                            path: chart.pathFor(modelData.points)
+                        }
+                    }
+                }
+            }
+
+            // hover: a vertical line and the values at that moment
+            Rectangle {
+                id: cursorLine
+                visible: area.containsMouse && !area.pressed
+                x: area.mouseX
+                width: Theme.dividerWidth
+                height: parent.height
+                color: Theme.outline
+            }
+        }
+
+        StyledRect {
+            id: tip
+            readonly property real at: chart.timeAt(area.mouseX)
+            visible: cursorLine.visible
+            x: Math.min(chart.width - width, Math.max(chart.axisWidth, chart.axisWidth + area.mouseX + Theme.spacingS))
+            y: Theme.spacingXS
+            width: tipCol.implicitWidth + Theme.spacingS * 2
+            height: tipCol.implicitHeight + Theme.spacingXS * 2
+            radius: Theme.cornerRadiusSmall
+            color: Theme.surfaceContainerHigh
+            z: 2
+
+            Column {
+                id: tipCol
+                x: Theme.spacingS
+                y: Theme.spacingXS
+                StyledText {
+                    text: new Date(tip.at * 1000).toLocaleString(I18n.locale(), chart.span > 172800 ? "ddd d MMM HH:mm" : "HH:mm")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.onSurfaceVariant
+                }
+                Repeater {
+                    model: tip.visible ? chart.lines : []
+                    StyledText {
+                        required property var modelData
+                        readonly property var v: chart.valueAt(modelData.points, tip.at)
+                        text: modelData.name + "  " + (v === null ? "—" : Math.round(v) + "%")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: modelData.color
+                    }
+                }
+            }
+        }
+
+        // wheel zooms around the pointer, dragging pans
+        MouseArea {
+            id: area
+            x: plot.x
+            width: plot.width
+            height: plot.height
+            hoverEnabled: true
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.CrossCursor
+            property real pressX: 0
+            property real pressT0: 0
+            onPressed: mouse => {
+                pressX = mouse.x;
+                pressT0 = chart.t0;
+            }
+            onPositionChanged: mouse => {
+                if (!pressed)
+                    return;
+                const dt = -(mouse.x - pressX) / Math.max(1, plot.width) * chart.span;
+                chart.viewRequested(pressT0 + dt, pressT0 + dt + chart.span);
+            }
+            onDoubleClicked: chart.resetRequested()
+            onWheel: wheel => {
+                const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
+                if (steps === 0)
+                    return;
+                const anchor = chart.timeAt(wheel.x);
+                const f = Math.pow(1.25, -steps);
+                chart.viewRequested(anchor - (anchor - chart.t0) * f, anchor + (chart.t1 - anchor) * f);
+            }
+        }
+    }
+
+    // ---------- Limit tab ----------
+    // kotaBar's measurement log (history.py), read while the Limit tab is open
+    property var limitHistory: null
+    property int limitViewIndex: 0          // 0: 5 hours, 1: 1 week, 2: 1 month
+    property string limitFocus: ""          // highlighted account; "" = the Pano's account
+    property real limitT0: 0                // zoomed/panned view; 0 = the view's default range
+    property real limitT1: 0
+    readonly property real maxHistorySpan: 35 * 86400
+    function loadHistory() {
+        Proc.runCommand("kotaBar.history", ["python3", "-I", helperPath, "history", "--since", String(maxHistorySpan)],
+            (out, code) => {
+                if (code !== 0)
+                    return;
+                try {
+                    root.limitHistory = JSON.parse(out).accounts || {};
+                } catch (e) {}
+            }, 0, 20000, root);
+    }
+    Timer {
+        interval: 60000
+        repeat: true
+        triggeredOnStart: true
+        running: root.panelShown && root.currentTab === "limit"
+        onTriggered: root.loadHistory()
+    }
+    // Leaving the tab forgets the selection (view, zoom, highlighted account)
+    onCurrentTabChanged: if (currentTab !== "limit") {
+        limitViewIndex = 0;
+        limitT0 = 0;
+        limitT1 = 0;
+        limitFocus = "";
+    }
+    readonly property string limitWindowId: limitViewIndex === 0 ? "session" : "weekly"
+    readonly property string limitFocusId: limitFocus || accountId(panoProvider)
+    function accountColor(p) {
+        return accent(p.account ? p.account.color : (p.id === "codex" ? "teal" : "orange"));
+    }
+    function windowOf(p, wid) {
+        return p && p.windows ? (p.windows.find(w => w.id === wid) || null) : null;
+    }
+    // A window's span in epoch seconds, or null when its reset time is not known
+    function windowSpan(w) {
+        if (!w || !w.resets_at || !w.window_seconds)
+            return null;
+        const end = Date.parse(w.resets_at) / 1000;
+        return isNaN(end) ? null : { "start": end - w.window_seconds, "end": end };
+    }
+    // used % minus the elapsed share of the window: > 0 means faster than a pace that lasts to the reset
+    function paceDelta(w) {
+        const sp = windowSpan(w);
+        if (!sp || w.percent === null || w.percent === undefined)
+            return null;
+        const elapsed = Math.max(0, Math.min(1, (now / 1000 - sp.start) / (sp.end - sp.start))) * 100;
+        return w.percent - elapsed;
+    }
+    readonly property var limitDefault: {
+        const t = now / 1000;
+        const fp = providers.find(p => accountId(p) === limitFocusId) || panoProvider;
+        const sp = limitViewIndex < 2 ? windowSpan(windowOf(fp, limitWindowId)) : null;
+        if (sp)
+            return [sp.start, sp.end];
+        return [t - [5 * 3600, 7 * 86400, 30 * 86400][limitViewIndex], t];
+    }
+    function requestLimitView(a, b) {
+        const t = now / 1000;
+        let span = Math.max(900, Math.min(maxHistorySpan, b - a));
+        const latest = Math.max(t, limitDefault[1]);
+        let start = Math.max(t - maxHistorySpan, Math.min(a, latest - span));
+        limitT0 = start;
+        limitT1 = start + span;
+    }
+    readonly property var limitLines: providers.map(p => {
+        const id = accountId(p);
+        const h = limitHistory && limitHistory[id] ? limitHistory[id][limitWindowId] : null;
+        return {
+            "id": id,
+            "name": p.account ? p.account.name : p.name,
+            "color": accountColor(p),
+            "points": h || []
+        };
+    })
+
     // A tab other than the Pano: exactly the Pano's size (no resize when switching). It never scrolls;
     // its content is laid out to fit the box.
     component TabPage: Item {
@@ -1267,16 +1638,108 @@ PluginComponent {
                     }
                 }
 
-                // Limit: every account's windows for now; the chart of recorded measurements comes here
+                // Limit: every account's window percentage over time, from kotaBar's own measurements
                 TabPage {
                     tabId: "limit"
-                    Repeater {
-                        model: root.currentTab === "limit" ? root.providers.length : 0
-                        ProviderCard {
-                            required property int index
-                            width: parent ? parent.width : 0
-                            p: root.providers[index] || ({ id: "", name: "", windows: [] })
+
+                    Item {
+                        id: limitTop
+                        width: parent.width
+                        height: Math.max(viewPick.height, legend.height)
+
+                        DButtonGroup {
+                            id: viewPick
+                            size: "small"
+                            model: [I18n.trFor("kotaBar", "5 hours"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
+                            currentIndex: root.limitViewIndex
+                            onSelectionChanged: (index, selected) => {
+                                if (!selected)
+                                    return;
+                                root.limitViewIndex = index;
+                                root.limitT0 = 0;
+                                root.limitT1 = 0;
+                            }
                         }
+
+                        // One chip per account: its color, current value and pace; click to highlight it
+                        Row {
+                            id: legend
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacingXS
+                            Repeater {
+                                model: root.providers
+                                StyledRect {
+                                    id: chip
+                                    required property var modelData
+                                    readonly property string aid: root.accountId(modelData)
+                                    readonly property var w: root.windowOf(modelData, root.limitWindowId)
+                                    readonly property var pace: root.paceDelta(w)
+                                    readonly property bool focused: root.limitFocusId === aid
+                                    width: chipRow.implicitWidth + Theme.spacingS * 2
+                                    height: Theme.buttonHeightXS
+                                    radius: Theme.cornerRadiusSmall
+                                    color: focused ? Theme.withAlpha(root.accountColor(modelData), 0.18) : "transparent"
+                                    Row {
+                                        id: chipRow
+                                        anchors.centerIn: parent
+                                        spacing: Theme.spacingXS
+                                        Rectangle {
+                                            width: Theme.spacingS
+                                            height: width
+                                            radius: width / 2
+                                            color: root.accountColor(chip.modelData)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        StyledText {
+                                            text: (chip.modelData.account ? chip.modelData.account.name : chip.modelData.name)
+                                                + "  " + (chip.w && chip.w.percent !== null && chip.w.percent !== undefined ? Math.round(chip.w.percent) + "%" : "—")
+                                                + (chip.pace !== null && chip.pace >= 10 ? "  ⇡" + Math.round(chip.pace) : "")
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            color: chip.focused ? Theme.surfaceText : Theme.onSurfaceVariant
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.limitFocus = chip.aid
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    LimitChart {
+                        width: parent.width
+                        height: parent.height - limitTop.height - limitNote.height - Theme.spacingM * 2
+                        lines: root.limitLines
+                        focusId: root.limitFocusId
+                        now: root.now / 1000
+                        gapSeconds: 1800
+                        t0: root.limitT1 > 0 ? root.limitT0 : root.limitDefault[0]
+                        t1: root.limitT1 > 0 ? root.limitT1 : root.limitDefault[1]
+                        pace: {
+                            if (root.limitViewIndex === 2)
+                                return null;
+                            const fp = root.providers.find(p => root.accountId(p) === root.limitFocusId);
+                            const sp = root.windowSpan(root.windowOf(fp, root.limitWindowId));
+                            return sp ? { "start": sp.start, "end": sp.end, "color": root.accountColor(fp) } : null;
+                        }
+                        onViewRequested: (a, b) => root.requestLimitView(a, b)
+                        onResetRequested: {
+                            root.limitT0 = 0;
+                            root.limitT1 = 0;
+                        }
+                    }
+
+                    StyledText {
+                        id: limitNote
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: I18n.trFor("kotaBar", "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
                     }
                 }
 

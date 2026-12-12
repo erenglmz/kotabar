@@ -49,6 +49,13 @@ class PointsTest(unittest.TestCase):
         history.add_point(pts, T0 + 120, 0.0, RESET + 18000, "api")
         self.assertEqual([p[2] for p in pts], [RESET, RESET, RESET + 18000])
 
+    def test_reset_times_a_little_apart_are_one_window(self):
+        pts = []
+        history.add_point(pts, T0, 10.0, RESET, "api")
+        history.add_point(pts, T0 + 60, 10.0, RESET - 1, "statusline")
+        history.add_point(pts, T0 + 120, 10.0, RESET + 2, "api")
+        self.assertEqual([p[2] for p in pts], [RESET, RESET])
+
     def test_old_or_repeated_readings_change_nothing(self):
         pts = []
         history.add_point(pts, T0, 10.0, RESET, "api")

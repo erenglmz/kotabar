@@ -214,5 +214,17 @@
     },
     "+%1 more in the Agent tab": {
         "+%1 more in the Agent tab": "+%1 tane daha, Agent sekmesinde"
+    },
+    "5 hours": {
+        "5 hours": "5 saat"
+    },
+    "1 week": {
+        "1 week": "1 hafta"
+    },
+    "1 month": {
+        "1 month": "1 ay"
+    },
+    "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": {
+        "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": "kotaBar'ın kendi ölçümleri; boş kalan aralıklar ölçülmedi. Tekerlek yakınlaştırır, sürükle kaydırır, çift tık sıfırlar."
     }
 }

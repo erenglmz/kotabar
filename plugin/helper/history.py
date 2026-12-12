@@ -21,7 +21,8 @@ from common import num, parse_iso, read_json, state_dir, write_json
 VERSION = 1
 RETAIN_DAYS = 35            # the longest view is one month
 MAX_POINTS = 12000          # per window; a busy day changes the 5-hour value a few hundred times
-WRITE_EVERY = 60.0          # a run that only gets longer is written at most this often (s)
+WRITE_EVERY = 60.0
+SAME_RESET = 300            # reset times this close (s) belong to the same window          # a run that only gets longer is written at most this often (s)
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 
@@ -71,6 +72,8 @@ def add_point(points, t, pct, reset, source):
     longer), or None (not newer than the last point, so nothing changed)."""
     if points and t <= points[-1][0]:
         return None
+    if points and reset is not None and points[-1][2] is not None and abs(reset - points[-1][2]) <= SAME_RESET:
+        reset = points[-1][2]        # one window: sources round its reset time differently
     same = lambda p: p[1] == pct and p[2] == reset
     if len(points) >= 2 and same(points[-1]) and same(points[-2]):
         points[-1] = [t, pct, reset, source]
