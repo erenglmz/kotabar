@@ -2251,33 +2251,42 @@ PluginComponent {
 
     // ---------- Agent tab ----------
     property string agentSel: ""            // the node whose details are open
-    // Tidy tree: leaves take consecutive columns, a parent sits over its children; recently finished
-    // agents follow as their own small trees. Units: columns and depth levels.
+    // Leaves take consecutive columns and parents sit over their children. A child of a hidden
+    // agent starts a new tree. Units: columns and depth levels.
     readonly property var agentLayout: {
-        const nodes = [], edges = [];
+        const roots = [], nodes = [], branches = [];
         let next = 0, depth = 0;
-        // A recently finished agent hangs under its parent when the parent is still shown
-        const ids = new Set(flatten(agTree, 0).map(r => r.node.id));
-        const doneKids = n => agFresh.filter(f => f.parent === n.id).map(f => Object.assign({}, f, { "children": [] }));
-        const loose = agFresh.filter(f => !f.parent || !ids.has(f.parent));
-        function place(n, d) {
-            const kids = (n.children || []).concat(n.status === "done" ? [] : doneKids(n)).map(k => place(k, d + 1));
-            const me = { "node": n, "col": kids.length ? (kids[0].col + kids[kids.length - 1].col) / 2 : next++, "depth": d };
+        function collect(children, siblings) {
+            for (const n of children || []) {
+                if (n.status === "running" || n.status === "waiting") {
+                    const entry = { "node": n, "children": [] };
+                    siblings.push(entry);
+                    collect(n.children, entry.children);
+                } else {
+                    collect(n.children, roots);
+                }
+            }
+        }
+        function place(entry, d) {
+            const kids = entry.children.map(k => place(k, d + 1));
+            const me = { "node": entry.node, "col": kids.length ? (kids[0].col + kids[kids.length - 1].col) / 2 : next++, "depth": d };
             depth = Math.max(depth, d + 1);
             nodes.push(me);
-            for (const k of kids)
-                edges.push({ "a": me, "b": k });
+            if (kids.length)
+                branches.push({ "parent": me, "children": kids });
             return me;
         }
-        for (const r of agTree)
+        collect(agTree, roots);
+        for (const r of roots)
             place(r, 0);
-        for (const n of loose)
-            place(Object.assign({}, n, { "children": [] }), 0);
-        return { "nodes": nodes, "edges": edges, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
+        return { "nodes": nodes, "branches": branches, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
     }
     readonly property var agentSelNode: {
-        const hit = agentLayout.nodes.find(m => m.node.id === agentSel);
-        return hit ? hit.node : null;
+        if (!agentSel)
+            return null;
+        // The list can also select idle and recently finished agents.
+        const hit = flatten(agTree, 0).find(r => r.node.id === agentSel);
+        return hit ? hit.node : agFresh.find(n => n.id === agentSel) || null;
     }
     function nodeColor(n) {
         if (n.status === "done")
@@ -2298,6 +2307,14 @@ PluginComponent {
              : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session")
              : n.parent ? I18n.trFor("kotaBar", "Claude Code worker") : I18n.trFor("kotaBar", "Claude Code session");
     }
+    function modelTier(n) {
+        const model = ((n.model || "") + " " + (n.model_label || "")).toLowerCase();
+        if (/fable|astra/.test(model))
+            return 0;
+        if (/opus|terra|(^|[^a-z])sol([^a-z]|$)/.test(model))
+            return 1;
+        return 2;
+    }
     // An idle Claude session is in the tree only as the parent of a running worker: it says so
     function statusLabel(n) {
         return n.status === "done" ? I18n.trFor("kotaBar", "finished")
@@ -2305,63 +2322,51 @@ PluginComponent {
              : n.status === "idle" ? I18n.trFor("kotaBar", "idle") : I18n.trFor("kotaBar", "running");
     }
 
-    // One node: the shape tells the kind (session: circle, subagent: square, Codex: diamond), the color
-    // the account; a running node breathes slowly.
+    // Shape shows the model tier and color shows the account.
     component AgentNode: Item {
         id: an
-        property var node
-        property real size: Theme.iconSizeLarge + Theme.spacingS
-        readonly property bool running: node.status === "running" || node.status === "waiting"
+        required property var node
+        required property real size
+        readonly property int tier: root.modelTier(node)
         readonly property color tint: root.nodeColor(node)
-        readonly property bool selected: root.agentSel === node.id
+        readonly property real stroke: root.agentSel === node.id ? Theme.outlineWidthFocused : Theme.outlineWidth
+        readonly property real triangleInset: Theme.outlineWidthFocused
+        readonly property real triangleWidth: size - triangleInset * 2
+        readonly property real triangleHeight: triangleWidth * Math.sqrt(3) / 2
         width: size
         height: size
 
-        Rectangle {
-            id: halo
-            anchors.centerIn: shapeBox
-            width: shapeBox.width + Theme.spacingS * 2
-            height: width
-            radius: an.node.kind === "claude" ? width / 2 : Theme.cornerRadius
-            rotation: an.node.kind === "codex" ? 45 : 0
-            color: "transparent"
-            border.width: Theme.outlineWidthFocused
-            border.color: an.tint
-            visible: an.running || an.selected
-            opacity: an.selected ? 0.9 : 0.5
-            SequentialAnimation on opacity {
-                running: an.running && !an.selected
-                loops: Animation.Infinite
-                onRunningChanged: if (!running) halo.opacity = an.selected ? 0.9 : 0.5
-                NumberAnimation {
-                    to: 0.1
-                    duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-                }
-                NumberAnimation {
-                    to: 0.5
-                    duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
+        Shape {
+            anchors.fill: parent
+            visible: an.tier === 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: an.tint
+                strokeWidth: an.stroke
+                fillColor: Theme.withAlpha(an.tint, 0.22)
+                PathSvg {
+                    path: {
+                        const top = (an.size - an.triangleHeight) / 2;
+                        const bottom = top + an.triangleHeight;
+                        return "M " + an.size / 2 + " " + top + " L " + (an.size - an.triangleInset) + " " + bottom
+                            + " L " + an.triangleInset + " " + bottom + " Z";
+                    }
                 }
             }
         }
         Rectangle {
-            id: shapeBox
-            anchors.centerIn: parent
-            width: an.node.kind === "codex" ? an.size * 0.72 : an.size
-            height: width
-            rotation: an.node.kind === "codex" ? 45 : 0
-            radius: an.node.kind === "claude" ? width / 2 : Theme.cornerRadiusSmall
+            anchors.fill: parent
+            visible: an.tier !== 0
+            radius: an.tier === 1 ? Theme.cornerRadiusSmall : width / 2
             color: Theme.withAlpha(an.tint, 0.22)
-            border.width: Theme.outlineWidth
+            border.width: an.stroke
             border.color: an.tint
         }
         DSVGIcon {
             anchors.centerIn: parent
+            anchors.verticalCenterOffset: an.tier === 0 ? an.triangleHeight / 6 : 0
             source: root.agentLogo(an.node)
-            size: Theme.iconSizeSmall
+            size: an.tier === 0 ? Math.min(Theme.iconSizeSmall, an.triangleHeight * 0.4) : Theme.iconSizeSmall
             colorOverride: an.tint
             asynchronous: false
         }
@@ -3151,8 +3156,7 @@ PluginComponent {
                     }
                 }
 
-                // Agent: on the left the agents as a list (pick a row), on the right a space to pan with every
-                // agent as a tree (click a node); either opens the node's details. Split like the Pano.
+                // The agent list and the pannable tree of active agents both open the details card.
                 TabPage {
                     tabId: "agent"
 
@@ -3176,10 +3180,11 @@ PluginComponent {
                             color: Theme.chipSurface
                             clip: true
 
-                            readonly property real colW: Theme.listItemHeight * 2
-                            // under a node: its label (up to two lines) and its account's name (one line)
-                            readonly property real labelH: Theme.fontSizeSmall * 4.2
-                            readonly property real rowH: Theme.listItemHeight * 2 + Theme.fontSizeSmall * 1.4
+                            readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
+                            readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
+                            readonly property real labelLineH: labelMeasure.implicitHeight
+                            readonly property real labelH: labelLineH * 3 + Theme.spacingXS * 2
+                            readonly property real rowH: nodeSize + Theme.spacingXS + labelH + Theme.spacingL * 2
                             readonly property real worldW: root.agentLayout.cols * colW
                             readonly property real worldH: root.agentLayout.levels * rowH
                             property real panX: 0
@@ -3203,10 +3208,14 @@ PluginComponent {
                                 Qt.callLater(fit);
                             }
 
-                            // Drawing-board grid behind the tree, faint. It moves with the pan: the lines cover the
-                            // space plus a cell on each side and shift by the pan modulo the cell, so it looks endless.
-                            // `clip` only cuts square corners, so the grid is masked by a rectangle with the
-                            // space's own radius (as Dux masks its avatars: layer + MultiEffect).
+                            StyledText {
+                                id: labelMeasure
+                                visible: false
+                                text: "M"
+                                font.pixelSize: Theme.fontSizeSmall
+                            }
+
+                            // The dot pattern follows the pan modulo one cell. The mask clips its rounded corners.
                             Rectangle {
                                 id: gridMask
                                 anchors.fill: parent
@@ -3226,23 +3235,23 @@ PluginComponent {
 
                                 Shape {
                                     id: grid
+                                    anchors.fill: parent
                                     readonly property real cell: Theme.spacingXL * 2
-                                    x: Math.round(((space.panX % cell) + cell) % cell) - cell
-                                    y: Math.round(((space.panY % cell) + cell) % cell) - cell
-                                    width: space.width + cell * 2
-                                    height: space.height + cell * 2
                                     ShapePath {
-                                        strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.125)
-                                        strokeWidth: Theme.outlineWidth
-                                        fillColor: "transparent"
+                                        strokeWidth: -1
+                                        fillColor: Theme.withAlpha(Theme.outlineVariant, 0.125)
                                         PathSvg {
                                             path: {
                                                 let d = "";
                                                 const c = grid.cell;
-                                                for (let gx = 0; gx <= grid.width; gx += c)
-                                                    d += " M " + gx + " 0 L " + gx + " " + grid.height;
-                                                for (let gy = 0; gy <= grid.height; gy += c)
-                                                    d += " M 0 " + gy + " L " + grid.width + " " + gy;
+                                                const r = Theme.outlineWidth;
+                                                const x = ((Math.round(space.panX) + r) % c + c) % c - r;
+                                                const y = ((Math.round(space.panY) + r) % c + c) % c - r;
+                                                const arc = " a " + r + " " + r + " 0 1 0 ";
+                                                for (let gy = y; gy <= grid.height + r; gy += c) {
+                                                    for (let gx = x; gx <= grid.width + r; gx += c)
+                                                        d += " M " + (gx - r) + " " + gy + arc + (2 * r) + " 0" + arc + (-2 * r) + " 0 Z";
+                                                }
                                                 return d;
                                             }
                                         }
@@ -3288,13 +3297,22 @@ PluginComponent {
                                         PathSvg {
                                             path: {
                                                 let d = "";
-                                                const cw = space.colW, rh = space.rowH, r = (Theme.iconSizeLarge + Theme.spacingS) / 2;
-                                                for (const e of root.agentLayout.edges) {
-                                                    // from under the parent's label and account name to the child's top
-                                                    const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + space.labelH;
-                                                    const bx = (e.b.col + 0.5) * cw, by = e.b.depth * rh - Theme.spacingXS;
-                                                    const my = (ay + by) / 2;
-                                                    d += " M " + ax + " " + ay + " C " + ax + " " + my + " " + bx + " " + my + " " + bx + " " + by;
+                                                const cw = space.colW, rh = space.rowH;
+                                                const centerX = n => (n.col + 0.5) * cw;
+                                                for (const branch of root.agentLayout.branches) {
+                                                    const p = branch.parent, kids = branch.children;
+                                                    const ax = centerX(p);
+                                                    const ay = p.depth * rh + space.nodeSize + space.labelH + Theme.spacingXS * 2;
+                                                    const by = kids[0].depth * rh - Theme.spacingXS;
+                                                    d += " M " + ax + " " + ay;
+                                                    if (kids.length === 1) {
+                                                        d += " V " + by;
+                                                        continue;
+                                                    }
+                                                    const barY = by - Theme.spacingM;
+                                                    d += " V " + barY + " M " + centerX(kids[0]) + " " + barY + " H " + centerX(kids[kids.length - 1]);
+                                                    for (const k of kids)
+                                                        d += " M " + centerX(k) + " " + barY + " V " + by;
                                                 }
                                                 return d;
                                             }
@@ -3307,6 +3325,7 @@ PluginComponent {
                                     Item {
                                         id: slot
                                         required property var modelData
+                                        readonly property var node: modelData.node
                                         x: modelData.col * space.colW
                                         y: modelData.depth * space.rowH
                                         width: space.colW
@@ -3315,39 +3334,56 @@ PluginComponent {
                                         AgentNode {
                                             id: dot
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            node: slot.modelData.node
-                                            opacity: slot.modelData.node.status === "done" ? 0.6 : 1
+                                            node: slot.node
+                                            size: space.nodeSize
                                         }
-                                        // label (up to two lines), then the account's name in its color
                                         Column {
                                             anchors.top: dot.bottom
                                             anchors.topMargin: Theme.spacingXS
                                             anchors.horizontalCenter: parent.horizontalCenter
-                                            width: parent.width - Theme.spacingS
+                                            width: parent.width - Theme.spacingM
+                                            spacing: Theme.spacingXS
                                             StyledText {
                                                 width: parent.width
+                                                height: space.labelLineH
                                                 horizontalAlignment: Text.AlignHCenter
                                                 elide: Text.ElideRight
-                                                maximumLineCount: 2
-                                                wrapMode: Text.Wrap
-                                                text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
+                                                maximumLineCount: 1
+                                                wrapMode: Text.NoWrap
+                                                textFormat: Text.PlainText
+                                                text: slot.node.name || root.kindLabel(slot.node)
                                                 font.pixelSize: Theme.fontSizeSmall
-                                                color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
+                                                color: Theme.surfaceText
                                             }
                                             StyledText {
                                                 width: parent.width
-                                                visible: text !== ""
+                                                height: space.labelLineH
                                                 horizontalAlignment: Text.AlignHCenter
                                                 elide: Text.ElideRight
-                                                text: root.nodeAccountName(slot.modelData.node)
+                                                maximumLineCount: 1
+                                                wrapMode: Text.NoWrap
+                                                textFormat: Text.PlainText
+                                                text: [slot.node.model_label || slot.node.model, slot.node.effort].filter(x => x).join(" · ")
                                                 font.pixelSize: Theme.fontSizeSmall
-                                                color: root.nodeColor(slot.modelData.node)
+                                                color: Theme.surfaceVariantText
+                                            }
+                                            StyledText {
+                                                width: parent.width
+                                                height: space.labelLineH
+                                                horizontalAlignment: Text.AlignHCenter
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                                wrapMode: Text.NoWrap
+                                                textFormat: Text.PlainText
+                                                text: root.nodeAccountName(slot.node)
+                                                font.pixelSize: Theme.fontSizeSmall
+                                                color: root.nodeColor(slot.node)
                                             }
                                         }
                                         MouseArea {
                                             anchors.fill: dot
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.agentSel = root.agentSel === slot.modelData.node.id ? "" : slot.modelData.node.id
+                                            onClicked: root.agentSel = root.agentSel === slot.node.id ? "" : slot.node.id
                                         }
                                     }
                                 }
@@ -3368,7 +3404,7 @@ PluginComponent {
                                 anchors.margins: Theme.spacingM
                                 wrapMode: Text.Wrap
                                 visible: root.agentLayout.nodes.length > 0 && !root.agentSelNode
-                                text: I18n.trFor("kotaBar", "Circle: session · square: subagent · diamond: Codex. Click a node for details.")
+                                text: I18n.trFor("kotaBar", "Triangle: Fable · Astra  ·  square: Opus · Sol  ·  circle: Sonnet · Haiku · Luna. Click a node for details.")
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceVariantText
                             }
