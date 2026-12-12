@@ -289,6 +289,10 @@ def combine(store, ids):
 
 
 def collect(store, deps=None, force=False):
+    if accounts.read_config() is None:
+        # config.json is unreadable and this process has no good copy of it: the account list is
+        # unknown, so this round is skipped; guessing could delete a followed account's totals below.
+        return store
     store.setdefault("version", VERSION)
     items = claude_accounts()
     _migrate(store, items)

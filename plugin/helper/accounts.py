@@ -98,10 +98,51 @@ def new_id(provider, name, taken):
     return aid
 
 
+class ConfigUnreadable(Exception):
+    """config.json exists but cannot be read or is not a JSON object (e.g. half saved by an editor).
+    Writers refuse instead of replacing it with only their own field; `code` is the CLI error code."""
+    code = "config_unreadable"
+
+
+_last_good = {}   # config.json path → its last successfully read content (JSON text), this process only
+
+
+def config_path():
+    return os.path.join(state_dir(), "config.json")
+
+
+def load_config():
+    """config.json → dict. A missing file is an empty config; a file that exists but cannot be read
+    or parsed raises ConfigUnreadable. For writers: they must never act on a guess."""
+    path = config_path()
+    try:
+        with open(path) as fh:
+            cfg = json.load(fh)
+    except FileNotFoundError:
+        cfg = {}
+    except (OSError, ValueError):
+        raise ConfigUnreadable() from None
+    if not isinstance(cfg, dict):
+        raise ConfigUnreadable()
+    _last_good[path] = json.dumps(cfg)
+    return cfg
+
+
+def read_config():
+    """For readers: config.json, or while it is unreadable the last good content this process read;
+    None when it is unreadable and nothing good was read yet (callers must not delete anything then)."""
+    try:
+        return load_config()
+    except ConfigUnreadable:
+        good = _last_good.get(config_path())
+        return json.loads(good) if good is not None else None
+
+
 def configured():
-    """The account list from config.json (the same file the helper's `accounts` command writes)."""
-    cfg = read_json(os.path.join(state_dir(), "config.json"), {})
-    return from_config(cfg if isinstance(cfg, dict) else {})
+    """The account list from config.json (the same file the helper's `accounts` command writes).
+    While config.json is unreadable: the last good list, or the default accounts if none is known."""
+    cfg = read_config()
+    return from_config(cfg if cfg is not None else {})
 
 
 def folders(provider, items=None):

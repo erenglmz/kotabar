@@ -25,7 +25,8 @@ import shutil
 import subprocess
 import time
 
-from common import apply_backoff, clear_backoff, http_get_json, iso, num, parse_iso, plugin_version
+from common import (FUTURE_SLACK, apply_backoff, cap_backoff, clear_backoff, epoch, http_get_json, iso, num,
+                    parse_iso, plugin_version)
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
@@ -57,13 +58,21 @@ def codex_home(home=None):
     return home or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 
 
+class AuthUnreadable(Exception):
+    """auth.json exists but cannot be read now (no permission, half written): not a logout."""
+    code = "auth_unreadable"
+
+
 def read_auth(home=None):
-    """→ None (no ChatGPT login) | {"token": str, "account_id": str|None}."""
+    """→ None (no ChatGPT login) | {"token": str, "account_id": str|None}.
+    Raises AuthUnreadable when the file is there but cannot be read or parsed."""
     try:
         with open(os.path.join(codex_home(home), "auth.json")) as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError):
+        raise AuthUnreadable() from None
     tokens = data.get("tokens") if isinstance(data, dict) else None
     if not isinstance(tokens, dict):
         return None
@@ -299,9 +308,9 @@ def parse_wham(body, now):
         pct, secs = num(w.get("used_percent")), num(w.get("limit_window_seconds"))
         if pct is None or not secs or secs <= 0:
             continue
-        reset = num(w.get("reset_at"))
+        reset = epoch(w.get("reset_at"))         # an implausible reset time counts as unknown
         if reset is None and num(w.get("reset_after_seconds")) is not None:
-            reset = now + num(w.get("reset_after_seconds"))
+            reset = epoch(now + num(w.get("reset_after_seconds")))
         windows.append(_window(secs, pct, reset, now))
     plan = body.get("plan_type") if isinstance(body.get("plan_type"), str) else None
     reached = rl.get("limit_reached") is True or bool(body.get("rate_limit_reached_type"))
@@ -330,7 +339,7 @@ def _parse_rl_block(rl, now, pct_key, mins_key, reset_key):
         pct, mins = num(w.get(pct_key)), num(w.get(mins_key))
         if pct is None or not mins or mins <= 0:
             continue
-        windows.append(_window(mins * 60, pct, num(w.get(reset_key)), now))
+        windows.append(_window(mins * 60, pct, epoch(w.get(reset_key)), now))
     return _sorted(windows)
 
 
@@ -367,6 +376,8 @@ def parse_rollout(text, now):
         payload = msg.get("payload") if isinstance(msg, dict) else None
         if ts is None or not isinstance(payload, dict):
             continue
+        if ts > now + FUTURE_SLACK:
+            continue  # a line stamped far ahead of the clock would never turn stale and would win every round
         if payload.get("type") == "task_complete":
             err = payload.get("error")
             if isinstance(err, dict) and err.get("codex_error_info") == "usage_limit_exceeded":
@@ -457,12 +468,18 @@ def _fetch_remote(store, deps, auth, now):
 def collect(store, deps=None, force=False):
     deps = deps or Deps()
     now = deps.now()
-    auth = deps.read_auth()
+    try:
+        auth = deps.read_auth()
+    except AuthUnreadable:
+        # The login file is there but unreadable right now (permission, half written): skip the round.
+        # The reading, backoff and seen resets stay; the reading ages and shows as stale on its own.
+        return store
     if auth is None:
         # No login, no provider; old log files must not show an account that has logged out.
         store.clear()
         store["present"] = False
         return store
+    cap_backoff(store, now)
     rollout = _newest_rollout(deps, now)
     if rollout:
         rollout["source"] = "rollout"

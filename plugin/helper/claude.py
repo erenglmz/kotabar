@@ -19,7 +19,8 @@ import shutil
 import subprocess
 import time
 
-from common import apply_backoff, cache_dir, clear_backoff, http_get_json, iso, num, parse_iso
+from common import (FUTURE_SLACK, apply_backoff, cache_dir, cap_backoff, clear_backoff, epoch,
+                    http_get_json, iso, num, parse_iso)
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 
@@ -125,14 +126,14 @@ def read_observation(path=None):
         return None
     if not isinstance(d, dict):
         return None
-    t = num(d.get("epoch"))
+    t = epoch(d.get("epoch"))
     if t is None:
-        return None
+        return None              # missing, or not epoch seconds (e.g. milliseconds from another writer)
     out = {"measured_at": t}
     for key, wid in (("five", "session"), ("seven", "weekly")):
         pct = num(d.get(key))
         if pct is not None and 0 <= pct <= 100:
-            out[wid] = (pct, num(d.get(f"{key}_reset")))
+            out[wid] = (pct, epoch(d.get(f"{key}_reset")))   # an implausible reset time counts as unknown
     if len(out) == 1 or all(out[k][0] == 0 for k in ("session", "weekly") if k in out):
         return None
     return out
@@ -312,7 +313,9 @@ def _verdict(old, new_pct, new_reset):
     and writes it to the file with the current time (seen live 2026-12-01: 3 sessions, value 44 ↔ 39)."""
     if not old or old.get("percent") is None:
         return "newer"
-    o_r = old.get("resets_at")
+    # An implausible stored reset (e.g. kept from a ms epoch) is not comparable; otherwise every
+    # later value would count as "an older window" and the bad one would stick.
+    o_r = epoch(old.get("resets_at"))
     if o_r is None or new_reset is None:
         return "newer"
     if abs(o_r - new_reset) <= RESET_MATCH:
@@ -339,13 +342,17 @@ def _monotonic_api(old_reading, windows, now):
     return windows
 
 
-def merge_observation(store, obs):
+def merge_observation(store, obs, now=None):
     """If the status line observation is newer than the API reading, it updates the 5 h / 7 d windows.
     Windows the observation does not give (e.g. a model-specific weekly) stay from the API, with their own times.
-    An observation lower than the known value in the same window is old and ignored (`_verdict`)."""
+    An observation lower than the known value in the same window is old and ignored (`_verdict`).
+    An observation measured more than FUTURE_SLACK ahead of `now` is ignored: it would never turn stale
+    and would override every later reading."""
     reading = store.get("reading") or {}
     base_t = reading.get("measured_at") or 0
     if not obs or obs["measured_at"] <= base_t:
+        return
+    if now is not None and obs["measured_at"] > now + FUTURE_SLACK:
         return
     windows = {}
     for w in reading.get("windows") or []:
@@ -379,8 +386,9 @@ def collect(store, deps=None, force=False):
         store["present"] = False
         return store
     store["present"] = True
+    cap_backoff(store, now)
     _api_round(store, deps, creds, now, force)
-    merge_observation(store, deps.observation())
+    merge_observation(store, deps.observation(), now)
     return store
 
 

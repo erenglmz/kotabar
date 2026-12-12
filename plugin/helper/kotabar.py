@@ -56,7 +56,7 @@ import codex  # noqa: E402
 import grid  # noqa: E402
 import history  # noqa: E402
 import activity  # noqa: E402
-from common import iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
+from common import epoch, iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
 
 PROVIDERS = {"claude": claude, "codex": codex}
 LOCAL = {"agents": agents, "activity": activity}   # local collectors that never touch the network
@@ -69,12 +69,13 @@ def store_path(name):
 
 
 def config_path():
-    return os.path.join(state_dir(), "config.json")
+    return accts.config_path()
 
 
 def read_config():
-    cfg = read_json(config_path(), {})
-    return cfg if isinstance(cfg, dict) else {}
+    """For readers: the config, the last good one while config.json is unreadable, else empty."""
+    cfg = accts.read_config()
+    return cfg if cfg is not None else {}
 
 
 def disabled_providers():
@@ -83,8 +84,9 @@ def disabled_providers():
 
 
 def set_config(disabled=None):
-    """The plugin setting is written at watcher startup; a field given as None stays as it is."""
-    cfg = read_config()
+    """The plugin setting is written at watcher startup; a field given as None stays as it is.
+    Raises accts.ConfigUnreadable (nothing written) when config.json exists but cannot be read."""
+    cfg = accts.load_config()
     new = dict(cfg)
     new.pop("renewal_day", None)     # old manual renewal day setting (the period is automatic now)
     if disabled is not None:
@@ -102,7 +104,9 @@ def account_list():
 
 
 def save_accounts(items):
-    cfg = read_config()
+    """Raises accts.ConfigUnreadable (nothing written) when config.json exists but cannot be read:
+    writing only "accounts" over it would lose the user's other settings."""
+    cfg = accts.load_config()
     cfg["accounts"] = items
     write_json(config_path(), cfg)
 
@@ -303,16 +307,26 @@ def watch(wake_gap=30.0, disabled=None):
     Both loops wake every BUSY_INTERVAL while an agent runs and every IDLE_INTERVAL otherwise."""
     parent = os.getppid()
     if disabled is not None:
-        set_config(disabled)         # plugin setting; applied on restart
+        try:
+            set_config(disabled)     # plugin setting; applied on restart
+        except accts.ConfigUnreadable as e:   # not overwritten; the watcher runs with what it can read
+            _log("config", e)
     lock_fh = _lock()
     if lock_fh is None:
-        lock_fh = _follow(parent)
+        try:
+            lock_fh = _follow(parent)
+        except BrokenPipeError:      # the reader is gone, as in the collector loop below
+            return 0
         if lock_fh is None:
             return 0
     tighten_state_dir()
     stop = threading.Event()
     initial = build_state(time.time())
-    _emit(initial)                   # let the bar show the last known value without waiting for the first round
+    try:
+        _emit(initial)               # let the bar show the last known value without waiting for the first round
+    except BrokenPipeError:
+        lock_fh.close()
+        return 0
     last = [_comparable(initial)]
     written = [None, 0.0]            # the (comparable) state last written to state.json, and when
     pace = [round_interval(initial)]
@@ -322,18 +336,22 @@ def watch(wake_gap=30.0, disabled=None):
 
     accounts_sig = [_accounts_key()]
     recorder = history.Recorder()
+    write_failing = [False]          # state.json could not be written last time (logged once per streak)
 
     def record(state, now, force=False):
         try:
+            # While config.json is unreadable and no good copy is known, no account counts as removed.
+            keep = {a["id"] for a in account_list()} if accts.read_config() is not None else None
             recorder.record(state, now)
-            recorder.flush(now, keep={a["id"] for a in account_list()}, force=force)
+            recorder.flush(now, keep=keep, force=force)
         except Exception as e:      # the log must never bring the watcher down
             _log("history", e)
 
     def publish():
         if os.getppid() != parent:
             return False             # the shell died; do not become an orphan
-        if _accounts_key() != accounts_sig[0]:
+        key = _accounts_key()
+        if key is not None and key != accounts_sig[0]:
             restart[0] = True        # the account list changed: start over with the new collectors
             return False
         now = time.time()
@@ -350,8 +368,17 @@ def watch(wake_gap=30.0, disabled=None):
             slow_changed = written[0] is None or any(
                 comp.get(k) != written[0].get(k) for k in comp if k != "agents")
             if slow_changed or now - written[1] >= STATE_WRITE_EVERY:
-                write_json(os.path.join(state_dir(), "state.json"), state)
-                written[0], written[1] = comp, now
+                try:
+                    write_json(os.path.join(state_dir(), "state.json"), state)
+                except OSError as e:
+                    # Disk full, read-only or no permission: the panel still gets every change on
+                    # stdout; `written` stays as it was, so the next round tries again.
+                    if not write_failing[0]:
+                        _log("state", e)
+                    write_failing[0] = True
+                else:
+                    written[0], written[1] = comp, now
+                    write_failing[0] = False
         return True
 
     restart = [False]
@@ -374,6 +401,10 @@ def watch(wake_gap=30.0, disabled=None):
 
 
 def _accounts_key():
+    """What the collectors are built from; None while config.json is unreadable and no good copy is
+    known (the watcher does not restart on a guess)."""
+    if accts.read_config() is None:
+        return None
     return json.dumps([a for a in account_list()], sort_keys=True) + json.dumps(sorted(disabled_providers()))
 
 
@@ -466,8 +497,10 @@ def statusline(argv):
         five, week = rl.get("five_hour") or {}, rl.get("seven_day") or {}
         c5, c7 = five.get("used_percentage"), week.get("used_percentage")
         if isinstance(c5, (int, float)) and isinstance(c7, (int, float)) and not (c5 == 0 and c7 == 0):
-            obs = {"five": float(c5), "seven": float(c7),
-                   "five_reset": five.get("resets_at"), "seven_reset": week.get("resets_at")}
+            def reset(block):     # a number that is not plausible epoch seconds (ms, year > 2100) → unknown
+                r = block.get("resets_at")
+                return None if num(r) is not None and epoch(r) is None else r
+            obs = {"five": float(c5), "seven": float(c7), "five_reset": reset(five), "seven_reset": reset(week)}
             path = claude.observation_path(_statusline_account())
             old = read_json(path, {}) or {}
             if not isinstance(old, dict):
@@ -601,7 +634,12 @@ def main(argv):
     if cmd == "statusline":
         return statusline(argv)
     if cmd == "accounts":
-        return accounts_cmd(argv[2:])
+        try:
+            return accounts_cmd(argv[2:])
+        except accts.ConfigUnreadable as e:
+            print(f"error: {e.code}: config.json cannot be read; fix or remove it ({config_path()})",
+                  file=sys.stderr)
+            return 1
     if cmd == "watch":
         disabled = None
         if "--disable" in argv[2:]:

@@ -207,7 +207,7 @@ class E2E(unittest.TestCase):
             self.assertLess(time.time() - t0, 9)    # idle round (6 s) + margin
         finally:
             p.terminate()
-            p.wait(timeout=5)
+            p.communicate(timeout=5)                # reaps the process and closes both pipes
 
     def test_statusline_wrapper(self):
         payload = json.dumps({"model": {"display_name": "Opus"}, "rate_limits": {
@@ -260,7 +260,7 @@ class E2E(unittest.TestCase):
             self.assertEqual([p["id"] for p in first["providers"]], ["codex"])
         finally:
             leader.terminate()
-            leader.wait(timeout=5)
+            leader.communicate(timeout=5)           # reaps the process and closes its pipe
 
 
 if __name__ == "__main__":
