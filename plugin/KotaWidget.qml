@@ -711,16 +711,39 @@ PluginComponent {
         readonly property real gap: Theme.spacingXS
         readonly property real pad: Theme.spacingXS     // keep the square that grows on hover from being clipped
         readonly property real navSize: Theme.buttonHeightXS
-        readonly property real cell: Math.min(Theme.iconSizeLarge, Math.floor(
-            (width - Theme.spacingM * 2 - (navSize + Theme.spacingS) * 2 - pad * 2 - gap * 6) / 7))
+        property real cellMax: Theme.iconSizeLarge
+        property real maxGridHeight: 1e6
+        // Usage tab: a day can be clicked; the chosen one gets a ring
+        property bool selectable: false
+        property string selectedDate: ""
+        signal daySelected(var cell)
+        readonly property int shownPage: pager.currentIndex
+        // Usage tab: the arrows sit above the grid with the period's dates, so the squares get the width
+        property bool navOnTop: false
+        readonly property real headHeight: navOnTop ? navSize + Theme.spacingS : 0
+        readonly property real sideNav: navOnTop ? 0 : (navSize + Theme.spacingS) * 2
+        readonly property real cell: Math.min(cellMax, Math.floor((maxGridHeight - headHeight - pad * 2 - gap * 4) / 5), Math.floor(
+            (width - Theme.spacingM * 2 - sideNav - pad * 2 - gap * 6) / 7))
         readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
         readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
         property bool ready: false
 
         width: parent ? parent.width : 0
-        height: pager.height + Theme.spacingM * 2
+        height: pager.height + headHeight + Theme.spacingM * 2
         radius: Theme.cornerRadius
         color: Theme.chipSurface
+
+        StyledText {
+            visible: uc.navOnTop
+            x: pager.x + uc.pad
+            y: Theme.spacingM + (uc.navSize - height) / 2
+            readonly property var pg: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages[pager.currentIndex] : null
+            readonly property var st: root.periodStats(pager.currentIndex)
+            text: st ? root.longDate(st.start, "d MMM") + " – " + root.longDate(st.end, "d MMM") : ""
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Font.Medium
+            color: Theme.surfaceText
+        }
 
         // On open (and when a new period starts) show the current period; the first move is not animated.
         function showCurrent() {
@@ -737,9 +760,8 @@ PluginComponent {
         onPageCountChanged: Qt.callLater(uc.showCurrent)
 
         DActionButton {
-            anchors.right: pager.left
-            anchors.rightMargin: Theme.spacingS
-            anchors.verticalCenter: pager.verticalCenter
+            x: uc.navOnTop ? pager.x + pager.width - uc.pad - uc.navSize * 2 - Theme.spacingXS : pager.x - Theme.spacingS - uc.navSize
+            y: uc.navOnTop ? Theme.spacingM : pager.y + (pager.height - uc.navSize) / 2
             buttonSize: uc.navSize
             iconSize: Theme.iconSizeSmall
             iconName: "chevron_left"
@@ -750,7 +772,8 @@ PluginComponent {
 
         DListView {
             id: pager
-            anchors.centerIn: parent
+            x: (uc.width - width) / 2
+            y: uc.headHeight + (uc.height - uc.headHeight - height) / 2
             width: uc.cell * 7 + uc.gap * 6 + uc.pad * 2
             height: uc.cell * 5 + uc.gap * 4 + uc.pad * 2
             orientation: ListView.Horizontal
@@ -810,12 +833,23 @@ PluginComponent {
                                 }
                             }
 
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -Theme.outlineWidthFocused * 2
+                                visible: uc.selectable && sq.c !== null && sq.c.date === uc.selectedDate
+                                radius: parent.radius + Theme.outlineWidthFocused * 2
+                                color: "transparent"
+                                border.width: Theme.outlineWidthFocused
+                                border.color: Theme.primary
+                            }
+
                             StateLayer {
                                 id: hover
                                 stateColor: Theme.surfaceText
-                                cursorShape: Qt.ArrowCursor
-                                tooltipText: root.gridTip(sq.c)
+                                cursorShape: uc.selectable && sq.c && sq.c.state !== "future" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                tooltipText: uc.selectable ? null : root.gridTip(sq.c)
                                 tooltipSide: "top"
+                                onClicked: if (uc.selectable && sq.c && sq.c.state !== "future") uc.daySelected(sq.c)
                             }
                         }
                     }
@@ -824,9 +858,8 @@ PluginComponent {
         }
 
         DActionButton {
-            anchors.left: pager.right
-            anchors.leftMargin: Theme.spacingS
-            anchors.verticalCenter: pager.verticalCenter
+            x: uc.navOnTop ? pager.x + pager.width - uc.pad - uc.navSize : pager.x + pager.width + Theme.spacingS
+            y: uc.navOnTop ? Theme.spacingM : pager.y + (pager.height - uc.navSize) / 2
             buttonSize: uc.navSize
             iconSize: Theme.iconSizeSmall
             iconName: "chevron_right"
@@ -1479,6 +1512,7 @@ PluginComponent {
     }
     // Leaving the tab forgets the selection (view, zoom, highlighted account)
     onCurrentTabChanged: if (currentTab !== "limit") {
+        usageDate = currentTab === "usage" ? usageDate : "";
         limitViewIndex = 0;
         limitT0 = 0;
         limitT1 = 0;
@@ -1533,6 +1567,83 @@ PluginComponent {
             "points": h || []
         };
     })
+
+    // ---------- Usage tab ----------
+    property string usageDate: ""           // the day clicked in the grid; "" = today
+    function gridCell(date) {
+        const pages = claudeGrid && claudeGrid.pages ? claudeGrid.pages : [];
+        for (const pg of pages)
+            for (const c of pg.cells || [])
+                if (date ? c.date === date : c.today)
+                    return c;
+        return null;
+    }
+    readonly property var usageCell: gridCell(usageDate)
+    function longDate(iso, fmt) {
+        if (!iso)
+            return "";
+        const p = iso.split("-");
+        return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(I18n.locale(), fmt);
+    }
+    function accountById(aid) {
+        return providers.find(p => accountId(p) === aid) || null;
+    }
+    // One day's tokens per account, largest first: [{ id, name, color, tokens }]
+    function dayAccounts(c) {
+        if (!c || c.state !== "used")
+            return [];
+        const by = c.by_account || null;
+        if (!by) {
+            const p = providers.find(q => q.id === "claude" && q.account && q.account.default) || providers.find(q => q.id === "claude");
+            return [{ "id": accountId(p), "name": p ? (p.account ? p.account.name : p.name) : "Claude",
+                      "color": p ? accountColor(p) : accent("orange"), "tokens": c.tokens }];
+        }
+        return Object.keys(by).map(aid => {
+            const p = accountById(aid);
+            return { "id": aid, "name": p ? (p.account ? p.account.name : p.name) : aid,
+                     "color": p ? accountColor(p) : Theme.outline, "tokens": by[aid] };
+        }).sort((a, b) => b.tokens - a.tokens);
+    }
+    // Totals of one grid page's billing period (the days that belong to it)
+    function periodStats(index) {
+        const pg = claudeGrid && claudeGrid.pages ? claudeGrid.pages[index] : null;
+        if (!pg)
+            return null;
+        const days = (pg.cells || []).filter(c => c.in_period);
+        const used = days.filter(c => c.state === "used");
+        let top = null, sum = 0;
+        for (const c of used) {
+            sum += c.tokens;
+            if (!top || c.tokens > top.tokens)
+                top = c;
+        }
+        const last = new Date(pg.end + "T12:00:00");      // pg.end is the next period's first day
+        last.setDate(last.getDate() - 1);
+        const lastIso = Qt.formatDate(last, "yyyy-MM-dd");
+        return { "start": pg.start, "end": lastIso, "tokens": sum, "active": used.length,
+                 "partial": used.some(c => c.partial), "top": top,
+                 "average": used.length ? Math.round(sum / used.length) : 0 };
+    }
+
+    component StatLine: Item {
+        property string label
+        property string value
+        width: parent ? parent.width : 0
+        height: Math.max(statLabel.implicitHeight, statValue.implicitHeight)
+        StyledText {
+            id: statLabel
+            text: parent.label
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceVariantText
+        }
+        StyledText {
+            id: statValue
+            anchors.right: parent.right
+            text: parent.value
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceText
+        }
+    }
 
     // A tab other than the Pano: exactly the Pano's size (no resize when switching). It never scrolls;
     // its content is laid out to fit the box.
@@ -1754,15 +1865,133 @@ PluginComponent {
                     }
                 }
 
+                // Usage: a large grid on the left (click a day), that day and the period on the right
                 TabPage {
                     tabId: "usage"
-                    Loader {
-                        active: root.currentTab === "usage" && root.claudeGrid !== null
-                        width: parent ? parent.width : 0
-                        sourceComponent: UsageCard {
-                            width: parent ? parent.width : 0
+
+                    Row {
+                        width: parent.width
+                        height: parent.height
+                        spacing: Theme.spacingM
+                        visible: root.claudeGrid !== null
+
+                        UsageCard {
+                            id: usageBig
+                            width: Math.round((parent.width - Theme.spacingM) * 0.6)
+                            height: parent.height
+                            cellMax: Theme.iconSizeLarge * 2
+                            maxGridHeight: parent.height - Theme.spacingM * 2
+                            selectable: true
+                            navOnTop: true
+                            selectedDate: root.usageCell ? root.usageCell.date : ""
+                            onDaySelected: c => root.usageDate = c.date
+                        }
+
+                        Column {
+                            id: usageSide
+                            width: parent.width - usageBig.width - Theme.spacingM
+                            spacing: Theme.spacingM
+
+                            // The chosen day
+                            StyledRect {
+                                width: parent.width
+                                height: dayCol.implicitHeight + Theme.spacingM * 2
+                                radius: Theme.cornerRadius
+                                color: Theme.chipSurface
+
+                                Column {
+                                    id: dayCol
+                                    x: Theme.spacingM
+                                    y: Theme.spacingM
+                                    width: parent.width - Theme.spacingM * 2
+                                    spacing: Theme.spacingS
+
+                                    StyledText {
+                                        text: root.longDate(root.usageCell ? root.usageCell.date : "", I18n.trFor("kotaBar", "dddd, MMMM d"))
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        font.weight: Font.Medium
+                                        color: Theme.surfaceText
+                                    }
+                                    StyledText {
+                                        readonly property var c: root.usageCell
+                                        text: !c ? "" : c.state === "used"
+                                            ? (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(root.fmtTokens(c.tokens)) : root.fmtTokens(c.tokens))
+                                              + (c.responses ? "  ·  " + I18n.trFor("kotaBar", "%1 replies").arg(c.responses) : "")
+                                            : c.state === "norecord" ? I18n.trFor("kotaBar", "no record") : I18n.trFor("kotaBar", "not used")
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        color: Theme.surfaceVariantText
+                                    }
+                                    Repeater {
+                                        model: root.dayAccounts(root.usageCell)
+                                        Column {
+                                            required property var modelData
+                                            width: dayCol.width
+                                            spacing: Theme.spacingXS
+                                            StatLine {
+                                                label: modelData.name
+                                                value: root.fmtTokens(modelData.tokens)
+                                            }
+                                            Rectangle {
+                                                width: parent.width
+                                                height: Theme.spacingXS
+                                                radius: height / 2
+                                                color: Theme.withAlpha(modelData.color, 0.2)
+                                                Rectangle {
+                                                    width: root.usageCell && root.usageCell.tokens > 0 ? parent.width * modelData.tokens / root.usageCell.tokens : 0
+                                                    height: parent.height
+                                                    radius: parent.radius
+                                                    color: modelData.color
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // The billing period shown in the grid
+                            StyledRect {
+                                readonly property var st: root.periodStats(usageBig.shownPage)
+                                width: parent.width
+                                height: periodCol.implicitHeight + Theme.spacingM * 2
+                                radius: Theme.cornerRadius
+                                color: Theme.chipSurface
+                                visible: st !== null
+
+                                Column {
+                                    id: periodCol
+                                    readonly property var st: parent.st
+                                    x: Theme.spacingM
+                                    y: Theme.spacingM
+                                    width: parent.width - Theme.spacingM * 2
+                                    spacing: Theme.spacingS
+
+                                    StyledText {
+                                        text: I18n.trFor("kotaBar", "Period summary")
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        font.weight: Font.Medium
+                                        color: Theme.surfaceText
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Total")
+                                        value: periodCol.st ? (periodCol.st.partial ? I18n.trFor("kotaBar", "at least %1").arg(root.fmtTokens(periodCol.st.tokens)) : root.fmtTokens(periodCol.st.tokens)) : ""
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Active days")
+                                        value: periodCol.st ? String(periodCol.st.active) : ""
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Daily average")
+                                        value: periodCol.st && periodCol.st.active ? root.fmtTokens(periodCol.st.average) : "—"
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Busiest day")
+                                        value: periodCol.st && periodCol.st.top ? root.longDate(periodCol.st.top.date, "d MMM") + "  ·  " + root.fmtTokens(periodCol.st.top.tokens) : "—"
+                                    }
+                                }
+                            }
                         }
                     }
+
                     StyledText {
                         visible: root.claudeGrid === null
                         width: parent ? parent.width : 0

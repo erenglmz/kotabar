@@ -226,5 +226,23 @@
     },
     "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": {
         "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": "kotaBar'ın kendi ölçümleri; boş kalan aralıklar ölçülmedi. Tekerlek yakınlaştırır, sürükle kaydırır, çift tık sıfırlar."
+    },
+    "%1 replies": {
+        "%1 replies": "%1 yanıt"
+    },
+    "Total": {
+        "Total": "Toplam"
+    },
+    "Active days": {
+        "Active days": "Aktif gün"
+    },
+    "Daily average": {
+        "Daily average": "Günlük ortalama"
+    },
+    "Busiest day": {
+        "Busiest day": "En yoğun gün"
+    },
+    "Period summary": {
+        "Period summary": "Dönem özeti"
     }
 }

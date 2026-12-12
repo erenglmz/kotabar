@@ -123,6 +123,7 @@ def _cell(d, today, days, since, ranked, in_period):
         "level": level(tokens, ranked) if state == "used" else 0,
         "partial": state == "used" and key < since,   # before the coverage: "at least"
         "by_account": (days.get(key) or {}).get("by_account") if state == "used" else None,
+        "responses": (days.get(key) or {}).get("responses") if state == "used" else None,
         "today": d == today,
         "in_period": in_period,
     }
