@@ -580,7 +580,10 @@ PluginComponent {
         id: wr
         property var provider
         property var win
+        property bool showPace: false       // the Limit tab: ⇡ when well ahead of a pace that lasts to the reset
+        property bool compact: false        // no detail line (many accounts)
         readonly property bool known: win && win.percent !== null && win.percent !== undefined
+        readonly property var pace: showPace && known && !(provider && provider.stale) && !win.stale ? root.paceDelta(win) : null
 
         width: parent ? parent.width : 0
         spacing: Theme.spacingXS
@@ -594,6 +597,15 @@ PluginComponent {
                 font.pixelSize: Theme.fontSizeMedium
                 color: Theme.surfaceText
                 anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            StyledText {
+                visible: wr.pace !== null && wr.pace >= 10
+                text: "⇡" + Math.round(wr.pace || 0)
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.warning
+                anchors.right: value.left
+                anchors.rightMargin: Theme.spacingS
                 anchors.verticalCenter: parent.verticalCenter
             }
             Pct {
@@ -633,7 +645,7 @@ PluginComponent {
         }
 
         StyledText {
-            visible: text !== ""
+            visible: text !== "" && !wr.compact
             text: root.windowDetail(wr.win, wr.provider)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
@@ -1484,9 +1496,106 @@ PluginComponent {
         }
     }
 
+    // One account on the Limit tab: name on the left, its windows side by side; click opens the chart
+    // with this account highlighted
+    component LimitAccountRow: StyledRect {
+        id: lar
+        property var p
+        property bool compact: false
+        radius: Theme.cornerRadius
+        color: Theme.chipSurface
+
+        Item {
+            id: larHead
+            x: Theme.spacingM
+            width: Theme.listItemHeight * 2.4
+            height: parent.height
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width
+                spacing: Theme.spacingXS
+                Row {
+                    spacing: Theme.spacingS
+                    DSVGIcon {
+                        source: root.logoFor(lar.p.id)
+                        size: Theme.iconSizeSmall
+                        colorOverride: root.accountColor(lar.p)
+                        asynchronous: false
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    StyledText {
+                        width: larHead.width - Theme.iconSizeSmall - Theme.spacingS
+                        elide: Text.ElideRight
+                        text: lar.p.account ? lar.p.account.name : lar.p.name
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Medium
+                        color: Theme.surfaceText
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                StyledText {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: [lar.p.plan, root.ageText(lar.p)].filter(x => x).join(" · ")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: lar.p.stale ? Theme.warning : Theme.surfaceVariantText
+                }
+            }
+        }
+
+        Row {
+            id: larWins
+            anchors.left: larHead.right
+            anchors.leftMargin: Theme.spacingL
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacingM
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spacingL
+            readonly property int count: lar.p.windows ? lar.p.windows.length : 0
+            visible: count > 0
+            Repeater {
+                model: larWins.count
+                WindowRow {
+                    required property int index
+                    width: (larWins.width - larWins.spacing * Math.max(0, larWins.count - 1)) / Math.max(1, larWins.count)
+                    provider: lar.p
+                    win: (lar.p.windows && lar.p.windows[index]) || ({})
+                    showPace: true
+                    compact: lar.compact
+                }
+            }
+        }
+        StyledText {
+            visible: !larWins.visible
+            anchors.left: larHead.right
+            anchors.leftMargin: Theme.spacingL
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacingM
+            anchors.verticalCenter: parent.verticalCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            text: root.errorText(lar.p) || "—"
+            font.pixelSize: Theme.fontSizeSmall
+            color: Theme.surfaceVariantText
+        }
+
+        StateLayer {
+            anchors.fill: parent
+            cornerRadius: lar.radius
+            stateColor: Theme.surfaceText
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                root.limitFocus = root.accountId(lar.p);
+                root.limitChart = true;
+            }
+        }
+    }
+
     // ---------- Limit tab ----------
     // kotaBar's measurement log (history.py), read while the Limit tab is open
     property var limitHistory: null
+    property bool limitChart: false         // false: every account's bars; true: the chart
     property int limitViewIndex: 0          // 0: 5 hours, 1: 1 week, 2: 1 month
     property string limitFocus: ""          // highlighted account; "" = the Pano's account
     property real limitT0: 0                // zoomed/panned view; 0 = the view's default range
@@ -1512,6 +1621,7 @@ PluginComponent {
     // Leaving the tab forgets the selection (view, zoom, highlighted account)
     onCurrentTabChanged: if (currentTab !== "limit") {
         usageDate = currentTab === "usage" ? usageDate : "";
+        limitChart = false;
         limitViewIndex = 0;
         limitT0 = 0;
         limitT1 = 0;
@@ -1548,9 +1658,15 @@ PluginComponent {
             return [sp.start, sp.end];
         return [t - [5 * 3600, 7 * 86400, 30 * 86400][limitViewIndex], t];
     }
+    // The wheel never changes the chosen view: each view zooms within its own bounds
+    // (5 hours: 1 hour – 1 day, 1 week: 6 hours – 2 weeks, 1 month: 1 day – 35 days)
+    readonly property var limitZoomBounds: [[3600, 86400], [6 * 3600, 14 * 86400], [86400, maxHistorySpan]]
     function requestLimitView(a, b) {
         const t = now / 1000;
-        let span = Math.max(900, Math.min(maxHistorySpan, b - a));
+        const zb = limitZoomBounds[limitViewIndex];
+        const span = Math.max(zb[0], Math.min(zb[1], b - a));
+        if (span !== b - a)         // at a bound: keep the asked range's middle so the view does not drift
+            a = (a + b - span) / 2;
         const latest = Math.max(t, limitDefault[1]);
         let start = Math.max(t - maxHistorySpan, Math.min(a, latest - span));
         limitT0 = start;
@@ -1872,7 +1988,21 @@ PluginComponent {
                         height: Math.max(viewPick.height, legend.height)
 
                         DButtonGroup {
+                            id: modePick
+                            size: "small"
+                            model: [I18n.trFor("kotaBar", "Limits"), I18n.trFor("kotaBar", "Chart")]
+                            currentIndex: root.limitChart ? 1 : 0
+                            onSelectionChanged: (index, selected) => {
+                                if (selected)
+                                    root.limitChart = index === 1;
+                            }
+                        }
+
+                        DButtonGroup {
                             id: viewPick
+                            visible: root.limitChart
+                            anchors.left: modePick.right
+                            anchors.leftMargin: Theme.spacingM
                             size: "small"
                             model: [I18n.trFor("kotaBar", "5 hours"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
                             currentIndex: root.limitViewIndex
@@ -1888,6 +2018,7 @@ PluginComponent {
                         // One chip per account: its color, current value and pace; click to highlight it
                         Row {
                             id: legend
+                            visible: root.limitChart
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingXS
@@ -1938,7 +2069,29 @@ PluginComponent {
                         }
                     }
 
+                    // Limits: every account as a row, all at the same scale; rows share the height (capped)
+                    Column {
+                        id: limitRows
+                        visible: !root.limitChart
+                        width: parent.width
+                        spacing: Theme.spacingS
+                        readonly property int n: Math.max(1, root.providers.length)
+                        readonly property real room: parent.height - limitTop.height - Theme.spacingM
+                        readonly property real rowH: Math.min(Theme.listItemHeight * 2, (room - spacing * (n - 1)) / n)
+                        Repeater {
+                            model: root.providers
+                            LimitAccountRow {
+                                required property var modelData
+                                width: limitRows.width
+                                height: limitRows.rowH
+                                p: modelData
+                                compact: limitRows.rowH < Theme.listItemHeight * 1.5
+                            }
+                        }
+                    }
+
                     LimitChart {
+                        visible: root.limitChart
                         width: parent.width
                         height: parent.height - limitTop.height - limitNote.height - Theme.spacingM * 2
                         lines: root.limitLines
@@ -1963,6 +2116,7 @@ PluginComponent {
 
                     StyledText {
                         id: limitNote
+                        visible: root.limitChart
                         width: parent.width
                         elide: Text.ElideRight
                         text: I18n.trFor("kotaBar", "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.")

@@ -286,5 +286,11 @@
     },
     "%1 more accounts": {
         "%1 more accounts": "%1 hesap daha"
+    },
+    "Limits": {
+        "Limits": "Limitler"
+    },
+    "Chart": {
+        "Chart": "Grafik"
     }
 }
