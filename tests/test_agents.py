@@ -218,6 +218,18 @@ class CollectTests(Tmp):
         self.f.subs.setdefault("S1", [])
         self.f.subs["S1"] = [s for s in self.f.subs["S1"] if s[0] != aid] + [(aid, meta, t, t + ".meta")]
 
+    def chain_sub(self, aid, parent=None, finished=False, quiet=0):
+        """A subagent with meta `parentAgentId` (nested Agent calls), its log last written `quiet` s ago."""
+        t = self.file(f"sub-{aid}.jsonl", jl(assistant(f"s-{aid}", "claude-sonnet-5-5", 10, 0, 20,
+                                                       ts="2026-11-17T15:59:00Z")))
+        meta = {"description": f"kat {aid}", "agentType": "general-purpose", "model": "sonnet"}
+        if parent:
+            meta["parentAgentId"] = parent
+        if finished:
+            meta["finished"] = True
+        self.f.mtimes[t] = self.f.t - quiet
+        self.f.subs.setdefault("S1", []).append((aid, meta, t, t + ".meta"))
+
     def codex(self, pid, parent_sid="S1", folder=""):
         r = self.file(os.path.join(folder, f"rollout-{pid}.jsonl"), jl(
             {"timestamp": "2026-11-17T15:59:30Z", "type": "session_meta",
@@ -244,6 +256,41 @@ class CollectTests(Tmp):
     def collect(self):
         agents.collect(self.store, self.f.deps())
         return self.view()
+
+    def test_nested_subagents_form_a_chain(self):
+        self.store = {}
+        self.session("busy")
+        self.chain_sub("a1")
+        self.chain_sub("a2", parent="a1")
+        self.chain_sub("a3", parent="a2")
+        agents.collect(self.store, self.f.deps())
+        run = self.store["running"]
+        self.assertEqual(run["claude-sub:a1"]["parent"], "claude:S1")
+        self.assertEqual(run["claude-sub:a2"]["parent"], "claude-sub:a1")
+        self.assertEqual(run["claude-sub:a3"]["parent"], "claude-sub:a2")
+
+    def test_stopped_chain_ends_with_its_starter(self):
+        """Stopping level 1 stops levels 2 and 3, which never write `finished`: they must not run forever."""
+        self.store = {}
+        self.session("busy")
+        self.chain_sub("a1", finished=True)
+        self.chain_sub("a2", parent="a1", quiet=agents.ORPHAN_QUIET + 10)
+        self.chain_sub("a3", parent="a2", quiet=agents.ORPHAN_QUIET + 10)
+        v = self.collect()
+        self.assertNotIn("claude-sub:a2", self.store["running"])
+        self.assertNotIn("claude-sub:a3", self.store["running"])
+        self.assertEqual(v["running_count"], 1)   # only the busy session itself
+
+    def test_child_still_writing_keeps_running_after_its_starter_ended(self):
+        self.store = {}
+        self.session("busy")
+        self.chain_sub("a1", finished=True)
+        self.chain_sub("a2", parent="a1", quiet=10)
+        agents.collect(self.store, self.f.deps())
+        self.assertEqual(self.store["running"]["claude-sub:a2"]["status"], "running")
+
+    def test_subagent_model_from_meta_before_its_log_names_it(self):
+        self.assertEqual(agents.model_label("sonnet"), "Sonnet")
 
     def test_idle_session_alone_is_hidden(self):
         self.store = {}

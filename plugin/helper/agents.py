@@ -36,6 +36,7 @@ import accounts
 from common import cache_dir, iso, num, parse_iso, read_json, state_dir
 
 SUBAGENT_STALE = 15 * 60     # unfinished subagent silent this long with its main session idle = stalled
+ORPHAN_QUIET = 2 * 60        # unfinished subagent silent this long after the agent that started it ended = stopped
 DONE_KEEP = 20               # finished agents kept
 FRESH_SHOW = 3               # newest finished agents shown in the panel (so they do not pile up)
 MISSING_ROUNDS = 2           # unseen this many rounds in a row = done (a one-round read error is not an end)
@@ -90,6 +91,8 @@ def model_label(model):
         name = parts[0].capitalize()
         ver = ".".join(p for p in parts[1:] if p.isdigit())
         return f"{name} {ver}".strip()
+    if m in ("fable", "opus", "sonnet", "haiku"):
+        return m.capitalize()    # a subagent's alias from its meta file, before its log names the model
     if m.startswith("gpt-"):
         parts = m.split("-")
         head = "GPT-" + (parts[1] if len(parts) > 1 else "")
@@ -678,24 +681,50 @@ def collect(store, deps=None, force=False):
             fin = _finish_turn(sid, old_root, info, since or now)
             if fin:
                 turns_done.append(fin)
-        for aid, meta, tpath, mpath in deps.subagents(sid):
+        subs = deps.subagents(sid)
+        by_aid = {aid: (meta, tpath, mpath) for aid, meta, tpath, mpath in subs}
+        ended = {}
+
+        def sub_ended(aid, seen=()):
+            """Has this subagent ended? Its own `finished` mark; a long silence with the main session
+            idle; or a silence after the agent that started it (`parentAgentId`) ended. A stopped
+            agent never writes `finished`, and stopping one stops the agents it started: without
+            the last rule a stopped chain showed as running for good."""
+            if aid in ended:
+                return ended[aid]
+            meta, tpath, mpath = by_aid[aid]
+            if meta.get("finished") is True:
+                ended[aid] = True
+                return True
+            mt = deps.mtime(tpath) or deps.mtime(mpath)
+            quiet = None if mt is None else now - mt
+            # A subagent waiting on a long command writes nothing for minutes; while the main session
+            # runs, silence is not an end. Only a long silence with the main session idle means "stalled".
+            res = status == "idle" and quiet is not None and quiet > SUBAGENT_STALE
+            parent = meta.get("parentAgentId")
+            if not res and parent in by_aid and by_aid[parent][0] is not None and parent not in seen \
+                    and quiet is not None and quiet > ORPHAN_QUIET:
+                res = sub_ended(parent, seen + (aid,))
+            ended[aid] = res
+            return res
+
+        for aid, meta, tpath, mpath in subs:
             if meta is None:
                 old = prev.get(f"claude-sub:{aid}")
                 if old is not None:
                     live[old["id"]] = old
                 continue
             sinfo = scan_claude_transcript(tpath, _cache("transcripts", tpath, now))
-            mt = deps.mtime(tpath) or deps.mtime(mpath)
-            finished = meta.get("finished") is True
-            # A subagent waiting on a long command writes nothing for minutes; while the main session runs,
-            # silence is not an end. Only a long silence with the main session idle means "stalled".
-            if not finished and status == "idle" and mt is not None and now - mt > SUBAGENT_STALE:
-                finished = True
+            finished = sub_ended(aid)
+            # Nested agents hang under the agent that started them (meta `parentAgentId`), not all
+            # under the session: a chain shows as a chain
+            parent_aid = meta.get("parentAgentId")
+            parent = f"claude-sub:{parent_aid}" if parent_aid in by_aid and parent_aid != aid else root["id"]
             node = _node("claude-sub", f"claude-sub:{aid}", name=meta.get("description"),
-                         model=sinfo.get("model") or None, effort=sinfo.get("effort"),
+                         model=sinfo.get("model") or meta.get("model") or None, effort=sinfo.get("effort"),
                          status="done" if finished else "running",
                          started_at=sinfo.get("first_ts"), tokens=sinfo.get("tokens"),
-                         parent=root["id"], agent_type=meta.get("agentType"), account=root.get("account"))
+                         parent=parent, agent_type=meta.get("agentType"), account=root.get("account"))
             if finished:
                 node["finished_at"] = deps.mtime(mpath) or now
             live[node["id"]] = node
