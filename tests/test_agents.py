@@ -18,6 +18,15 @@ def jl(*objs):
     return "".join(json.dumps(o) + "\n" for o in objs)
 
 
+def agents_flatten(nodes):
+    """Every node of a view tree, parents before children (as the panel lists them)."""
+    out = []
+    for n in nodes:
+        out.append(n)
+        out.extend(agents_flatten(n.get("children") or []))
+    return out
+
+
 def assistant(mid, model, inp, cache_w, out, ts="2026-11-17T15:50:00Z"):
     return {"type": "assistant", "timestamp": ts,
             "message": {"id": mid, "model": model,
@@ -157,12 +166,21 @@ class Fake:
                            mtime=lambda p: self.mtimes.get(p, self.t))
 
 
+ISOLATED_ENV = ("XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "HOME")
+
+
 class CollectTests(Tmp):
     def setUp(self):
         super().setUp()
         self.state = os.path.join(self.dir, "state")
-        self.old = os.environ.get("XDG_STATE_HOME")
-        os.environ["XDG_STATE_HOME"] = self.state
+        # Every folder the helper may look at is a temp one: a Codex worker's account is found by
+        # comparing its log path with the Codex folders (accounts.owner), which without CODEX_HOME
+        # resolved the real ~/.codex. HOME too, for any default path under "~".
+        self.codex_home = os.path.join(self.dir, "codex-home")
+        self.old = {k: os.environ.get(k) for k in ISOLATED_ENV}
+        os.environ.update({"XDG_STATE_HOME": self.state, "XDG_CACHE_HOME": os.path.join(self.dir, "cache"),
+                           "CODEX_HOME": self.codex_home, "CLAUDE_CONFIG_DIR": os.path.join(self.dir, "claude-home"),
+                           "HOME": os.path.join(self.dir, "home")})
         agents.reset()
         self.f = Fake(self)
         self.root_t = self.file("root.jsonl", jl(
@@ -178,10 +196,11 @@ class CollectTests(Tmp):
         self.f.transcripts["S1"] = self.root_t
 
     def tearDown(self):
-        if self.old is None:
-            os.environ.pop("XDG_STATE_HOME", None)
-        else:
-            os.environ["XDG_STATE_HOME"] = self.old
+        for k, v in self.old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         super().tearDown()
 
     def session(self, status):
@@ -195,8 +214,8 @@ class CollectTests(Tmp):
         self.f.subs.setdefault("S1", [])
         self.f.subs["S1"] = [s for s in self.f.subs["S1"] if s[0] != aid] + [(aid, meta, t, t + ".meta")]
 
-    def codex(self, pid, parent_sid="S1"):
-        r = self.file(f"rollout-{pid}.jsonl", jl(
+    def codex(self, pid, parent_sid="S1", folder=""):
+        r = self.file(os.path.join(folder, f"rollout-{pid}.jsonl"), jl(
             {"timestamp": "2026-11-17T15:59:30Z", "type": "session_meta",
              "payload": {"timestamp": "2026-11-17T15:59:30Z", "cwd": "/w"}},
             {"timestamp": "2026-11-17T15:59:30Z", "type": "turn_context", "payload": {"model": "gpt-6.1-sol", "effort": "high"}},
@@ -573,6 +592,90 @@ class CollectTests(Tmp):
         self.assertEqual(v["tree"], [])
         turn = v["fresh_done"][0]
         self.assertEqual((turn["kind"], turn["parent"], turn["tokens"]), ("claude", "claude:S1", 70))
+
+    # ---- review 2026-12-12 (inceleme2)
+
+    def test_unreadable_manager_keeps_worker_parent_and_finished_turn_parent(self):
+        # Finding 1: M → W; M's session file is unreadable for one scan. W stayed a second root and,
+        # closing meanwhile, its finished turn got parent None.
+        self.store = {}
+        self.session("busy")
+        self.worker("busy")
+        self.collect()
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] == "W1"]   # M unreadable
+        self.f.t = NOW + 2
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])        # W is not a root
+        self.assertEqual([(c["id"], c["parent"]) for c in v["tree"][0]["children"]], [("claude:W1", "claude:S1")])
+        self.f.sessions = []                                                  # W exits, M still unread
+        self.f.t = NOW + 4
+        self.collect()
+        self.f.t = NOW + 6
+        v = self.collect()
+        turns = {d["id"].split(":")[1]: d for d in v["fresh_done"] if d["kind"] == "claude"}
+        self.assertEqual(turns["W1"]["parent"], "claude:S1")
+
+    def test_unreadable_idle_manager_keeps_worker_under_it_then_lets_go(self):
+        # An idle manager kept only as context: one unreadable scan does not make its worker a root;
+        # gone for good, the worker becomes a root
+        self.store = {}
+        self.session("idle")
+        self.worker("busy")
+        self.collect()
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] == "W1"]
+        self.f.t = NOW + 2
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])
+        self.assertEqual([c["id"] for c in v["tree"][0]["children"]], ["claude:W1"])
+        self.assertEqual(v["running_count"], 1)
+        self.f.t = NOW + 4
+        v = self.collect()
+        self.assertEqual([(n["id"], n["parent"]) for n in v["tree"]], [("claude:W1", None)])
+        self.assertEqual(self.store["running"]["claude:W1"]["parent"], None)
+
+    def test_claude_worker_hangs_under_codex_between(self):
+        # Finding 5: Claude M → codex exec C → Claude worker W: W is C's child, C is M's
+        self.store = {}
+        self.session("busy")
+        self.codex(9010)                                   # ancestors: shell 9009 → claude 7182
+        self.worker("busy", ancestors=(8099, 9010, 9009, 7182))
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])
+        codex = v["tree"][0]["children"]
+        self.assertEqual([(c["id"], c["parent"]) for c in codex], [("codex:9010@42", "claude:S1")])
+        self.assertEqual([(c["id"], c["parent"]) for c in codex[0]["children"]], [("claude:W1", "codex:9010@42")])
+        self.assertEqual(v["running_count"], 3)
+
+    def test_parent_loop_is_cut_and_matches_running_count(self):
+        # Finding 6: A under B, B under A gave running_count 2 with an empty tree
+        self.store = {"running": {
+            "codex:A": agents._node("codex", "codex:A", parent="codex:B", started_at=NOW - 20),
+            "codex:B": agents._node("codex", "codex:B", parent="codex:A", started_at=NOW - 10)}}
+        v = self.view()
+        shown = [n["id"] for n in agents_flatten(v["tree"])]
+        self.assertEqual(sorted(shown), ["codex:A", "codex:B"])
+        self.assertEqual(v["running_count"], len(shown))
+        self.assertEqual([n["parent"] for n in v["tree"]], [None])
+
+    def test_shell_status_counts_as_running(self):
+        # Decision 2026-12-12: "shell" (Claude Code running a tool command) is running, not idle
+        self.store = {}
+        self.session("shell")
+        v = self.collect()
+        self.assertEqual([(n["id"], n["status"]) for n in v["tree"]], [("claude:S1", "running")])
+        self.assertEqual(v["running_count"], 1)
+        self.assertEqual(v["tree"][0]["tokens"], 220)
+
+    def test_codex_account_only_from_a_followed_folder(self):
+        # Finding 10: the Codex folder is the temp CODEX_HOME, never the real ~/.codex. Finding 3: a log
+        # outside every followed folder has no account (the panel must not put it on one).
+        self.assertTrue(agents.accounts.default_dir("codex").startswith(self.dir))
+        self.store = {}
+        self.codex(9020, parent_sid=None)
+        self.codex(9021, parent_sid=None, folder=os.path.join("codex-home", "sessions"))
+        v = self.collect()
+        self.assertEqual({n["id"]: n["account"] for n in v["tree"]},
+                         {"codex:9020@42": None, "codex:9021@42": "codex"})
 
     def test_session_file_change_changes_signature(self):
         cfg = os.path.join(self.dir, "claude")

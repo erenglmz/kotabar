@@ -35,19 +35,24 @@ PluginComponent {
     // opening the panel on another monitor closes this one's twin, which marks these agents seen, and
     // the helper drops them a moment later. Applied at once, the agent column collapsed in the panel
     // just opened and it blinked. The panel keeps them until it is off screen, then catches up.
-    property var agFresh: agFreshLive
+    property var agFresh: []
     property bool panelShown: false
     onAgFreshLiveChanged: syncFresh()
     onPanelShownChanged: syncFresh()
+    onAgTreeChanged: syncFresh()
 
+    // An agent running again is in the live tree: its finished copy is not listed beside it (one node
+    // per id, so a picked id opens one node's details)
     function syncFresh() {
+        const running = new Set(flatten(agTree, 0).map(r => r.node.id));
+        const fresh = agFreshLive.filter(n => !running.has(n.id));
         if (!panelShown) {
-            agFresh = agFreshLive;
+            agFresh = fresh;
             return;
         }
         const live = agFreshLive.map(n => n.id);
-        const kept = agFresh.filter(n => live.indexOf(n.id) < 0);
-        agFresh = kept.length ? agFreshLive.concat(kept) : agFreshLive;
+        const kept = agFresh.filter(n => live.indexOf(n.id) < 0 && !running.has(n.id));
+        agFresh = kept.length ? fresh.concat(kept) : fresh;
     }
     readonly property int agRunning: ag ? (ag.running_count || 0) : 0
     readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
@@ -158,8 +163,15 @@ PluginComponent {
             return p.name;
         return p.account.name + "  ·  " + p.name;
     }
+    // A Claude node always knows its account (the session file's folder); an older state without one
+    // means the default. A Codex worker's account is its log's folder: until the log is found, or for a
+    // folder no account follows, it is unknown ("") and is not put on any account.
     function nodeAccount(n) {
-        return n.account || (n.kind === "codex" ? "codex" : "claude");
+        return n.account || (n.kind === "codex" ? "" : "claude");
+    }
+    function nodeAccountKnown(n) {
+        const id = n ? nodeAccount(n) : "";
+        return id !== "" && providers.some(x => accountId(x) === id);
     }
     function agentTint(n) {
         const p = providers.find(x => accountId(x) === nodeAccount(n));
@@ -677,7 +689,10 @@ PluginComponent {
         }
     }
     onStateChanged: syncGrid()
-    Component.onCompleted: syncGrid()
+    Component.onCompleted: {
+        syncGrid();
+        syncFresh();
+    }
 
     // Level brightness follows GitHub: in its dark theme the squares rise in perceived lightness
     // (CIE L*) by +15, +30, +50, +65 over an empty day (empty 10 → 25 → 40 → 60 → 75). On the card
@@ -1033,7 +1048,7 @@ PluginComponent {
                         DSVGIcon {
                             source: root.agentLogo(ar.node)
                             size: Theme.iconSizeSmall
-                            colorOverride: ar.done ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
+                            colorOverride: ar.done || !root.nodeAccountKnown(ar.node) ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
                             asynchronous: false
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -1280,22 +1295,45 @@ PluginComponent {
         signal resetRequested
         signal lineClicked(string id)
 
-        // The line under the pointer (its value at the pointer's time within Theme.spacingS of the
-        // pointer, nearest wins): drawn on top and named in the tooltip; a click highlights its account.
-        // Away from every line the highlighted account (focusId) stays in front.
+        // The line under the pointer (the drawn line within Theme.spacingS of the pointer, nearest wins):
+        // drawn on top and named in the tooltip; a click highlights its account. Away from every line
+        // the highlighted account (focusId) stays in front.
         readonly property string hoverId: area.containsMouse && !area.pressed ? lineNear(area.mouseX, area.mouseY) : ""
         readonly property string frontId: hoverId || focusId
         function lineNear(mx, my) {
-            const t = timeAt(mx);
             let best = "", bestD = Theme.spacingS;
             for (const l of lines || []) {
-                const v = valueAt(l.points, t);
-                if (v === null)
-                    continue;
-                const d = Math.abs(yOf(v) - my);
+                const d = distToLine(l.points, mx, my);
                 if (d <= bestD) {
                     best = l.id;
                     bestD = d;
+                }
+            }
+            return best;
+        }
+        // Distance from (mx, my) to the line as pathFor draws it: a straight segment between two
+        // measurements it joins, a dot for a lone one, nothing across a gap
+        function distToLine(points, mx, my) {
+            const r = Theme.spacingS;
+            const n = points ? points.length : 0;
+            let best = Infinity;
+            for (let i = 0; i < n; i++) {
+                const a = points[i];
+                const ax = xOf(a[0]);
+                if (ax > mx + r)
+                    break;                           // this and every later piece is right of the pointer
+                const b = i + 1 < n && joined(a, points[i + 1]) ? points[i + 1] : null;
+                const ay = yOf(a[1]);
+                if (b) {
+                    const bx = xOf(b[0]), by = yOf(b[1]);
+                    if (bx < mx - r)
+                        continue;
+                    const dx = bx - ax, dy = by - ay;
+                    const len2 = dx * dx + dy * dy;
+                    const u = len2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / len2)) : 0;
+                    best = Math.min(best, Math.hypot(mx - ax - u * dx, my - ay - u * dy));
+                } else if (i === 0 || !joined(points[i - 1], a)) {
+                    best = Math.min(best, Math.hypot(mx - ax, my - ay));   // a lone measurement: a dot
                 }
             }
             return best;
@@ -1541,8 +1579,8 @@ PluginComponent {
             }
         }
 
-        // wheel zooms around the pointer, dragging pans; a click (press and release without moving)
-        // on a line highlights its account
+        // wheel zooms around the pointer, dragging pans; a click on a line highlights its account. A click
+        // is a press and release with the pointer never past the drag distance and no wheel in between.
         MouseArea {
             id: area
             x: plot.x
@@ -1554,20 +1592,29 @@ PluginComponent {
             property real pressY: 0
             property real pressT0: 0
             property string pressLine: ""
+            property bool dragged: false        // moved past the drag distance or zoomed while pressed
             onPressed: mouse => {
                 pressX = mouse.x;
                 pressY = mouse.y;
                 pressT0 = chart.t0;
                 pressLine = chart.lineNear(mouse.x, mouse.y);
+                dragged = false;
             }
             onReleased: mouse => {
-                if (pressLine !== "" && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) <= Theme.spacingXS)
+                if (pressLine !== "" && !dragged)
                     chart.lineClicked(pressLine);
                 pressLine = "";
+                dragged = false;
+            }
+            onCanceled: {
+                pressLine = "";
+                dragged = false;
             }
             onPositionChanged: mouse => {
                 if (!pressed)
                     return;
+                if (Math.hypot(mouse.x - pressX, mouse.y - pressY) > Qt.styleHints.startDragDistance)
+                    dragged = true;
                 const dt = -(mouse.x - pressX) / Math.max(1, plot.width) * chart.span;
                 chart.viewRequested(pressT0 + dt, pressT0 + dt + chart.span);
             }
@@ -1576,6 +1623,8 @@ PluginComponent {
                 const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
                 if (steps === 0)
                     return;
+                if (pressed)
+                    dragged = true;
                 const anchor = chart.timeAt(wheel.x);
                 const f = Math.pow(1.25, -steps);
                 chart.viewRequested(anchor - (anchor - chart.t0) * f, anchor + (chart.t1 - anchor) * f);
@@ -1887,21 +1936,26 @@ PluginComponent {
         if (n.status === "done")
             return Theme.surfaceVariantText;
         const p = providers.find(x => accountId(x) === nodeAccount(n));
-        return p ? accountColor(p) : Theme.primary;
+        return p ? accountColor(p) : Theme.surfaceVariantText;     // unknown account: neutral
     }
-    // The name of the account a node runs on (main / alt / Codex), shown even with one account
+    // The name of the account a node runs on (main / alt / Codex), shown even with one account;
+    // "unknown account" when no followed account holds it
     function nodeAccountName(n) {
-        const p = n ? providers.find(x => accountId(x) === nodeAccount(n)) : null;
-        return p ? (p.account ? p.account.name : p.name) : "";
+        if (!n)
+            return "";
+        const p = providers.find(x => accountId(x) === nodeAccount(n));
+        return p ? (p.account ? p.account.name : p.name) : I18n.trFor("kotaBar", "unknown account");
     }
     function kindLabel(n) {
         return n.kind === "claude-sub" ? I18n.trFor("kotaBar", "Subagent")
              : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session")
              : n.parent ? I18n.trFor("kotaBar", "Claude Code worker") : I18n.trFor("kotaBar", "Claude Code session");
     }
+    // An idle Claude session is in the tree only as the parent of a running worker: it says so
     function statusLabel(n) {
         return n.status === "done" ? I18n.trFor("kotaBar", "finished")
-             : n.status === "waiting" ? I18n.trFor("kotaBar", "waiting") : I18n.trFor("kotaBar", "running");
+             : n.status === "waiting" ? I18n.trFor("kotaBar", "waiting")
+             : n.status === "idle" ? I18n.trFor("kotaBar", "idle") : I18n.trFor("kotaBar", "running");
     }
 
     // One node: the shape tells the kind (session: circle, subagent: square, Codex: diamond), the color
@@ -2051,6 +2105,10 @@ PluginComponent {
             }
 
             Item {
+                id: pageBox
+                // The tallest this box gets: the panel's 80% cap less what sits above and below it (the
+                // same terms as popoutHeight). Not read back from popoutHeight, which follows the Pano.
+                readonly property real maxHeight: Screen.height * 0.8 - pop.headerHeight - pop.detailsHeight - nav.height - Theme.spacingM - Theme.spacingXL
                 width: parent.width
                 height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - nav.height - Theme.spacingM - Theme.spacingXL
                 clip: true      // last resort on a very short screen (the panel is capped at 80% of it)
@@ -2082,9 +2140,11 @@ PluginComponent {
                             }
                         }
 
+                        // As tall as the page, but never past what the panel shows on a short screen:
+                        // its capacity comes from its height, so no row and no "+N" is cut off
                         AgentCard {
                             width: root.cardWidth
-                            height: Math.max(root.minPageHeight, leftCol.implicitHeight)
+                            height: Math.min(Math.max(root.minPageHeight, leftCol.implicitHeight), pageBox.maxHeight)
                         }
                     }
                 }
@@ -2265,7 +2325,7 @@ PluginComponent {
                                     width: space.width + cell * 2
                                     height: space.height + cell * 2
                                     ShapePath {
-                                        strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.25)
+                                        strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.125)
                                         strokeWidth: Theme.outlineWidth
                                         fillColor: "transparent"
                                         PathSvg {
@@ -2449,7 +2509,7 @@ PluginComponent {
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Status")
-                                        value: detCol.n ? root.statusLabel(detCol.n) + " · " + root.agentDur(detCol.n) : ""
+                                        value: detCol.n ? [root.statusLabel(detCol.n), root.agentDur(detCol.n)].filter(x => x).join(" · ") : ""
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Tokens")

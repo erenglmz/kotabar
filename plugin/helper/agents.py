@@ -6,16 +6,16 @@ Sources (read-only):
   `~/.claude/projects/*/<session>.jsonl` (model, effort, tokens).
 - Claude subagent: `~/.claude/projects/*/<session>/subagents/agent-*.meta.json` (`finished`,
   `description`) + the `.jsonl` next to it (actual model, tokens).
-- Codex worker: a `codex exec` process in `/proc`. The calling Claude session comes first from the
-  process tree: the first live Claude session process among the worker's ancestors (Bash tool
+- Codex worker: a `codex exec` process in `/proc`. The caller comes first from the process tree: the
+  nearest agent among the worker's ancestors, a live Claude session or another `codex exec` (Bash tool
   commands run as children of the Claude process; verified live 2026-11-18). Only if the tree is
   broken (a worker orphaned with `nohup` or `( … &)`; seen live the same day) is
   `CLAUDE_CODE_SESSION_ID` read from the worker's environment: the file is scanned in chunks and
   no value other than this key is kept, returned or written. The log file comes from the process's
   open files (`/proc/<pid>/fd`).
 - Claude worker session: a Claude session started by a program (`claude -p`, e.g. an orchestration
-  worker) under another live Claude session's process hangs under that session, like a Codex
-  worker. A session typed into a terminal is always a root.
+  worker) hangs under its nearest agent ancestor (a Claude session or a `codex exec` between them),
+  like a Codex worker. A session typed into a terminal is always a root.
 
 Tokens: excluding cache = new input + cache writes + output (Claude), input − cache reads + output
 (Codex). Claude splits one reply over several lines and writes the same `usage` on each; it is
@@ -505,14 +505,31 @@ def _is_worker(s):
     return s.get("kind") not in (None, "interactive")
 
 
-def _manager_of(s, pid_to_sid, deps):
-    """The live Claude session that started this worker session: the first one among its process
-    ancestors (the manager's Bash tool runs the launcher, which runs `claude -p`). A session typed
-    into a terminal stays a root even inside another session's shell."""
+def _nearest_agent(pid, agent_by_pid, deps, own_id):
+    """The node id of the nearest agent among the process's ancestors: a live Claude session or a
+    `codex exec` worker, whichever comes first walking up (a Claude worker started by a Codex worker
+    that a Claude session started hangs under the Codex worker, not under the session)."""
+    hit = next((agent_by_pid[a] for a in deps.ancestors(pid) if a in agent_by_pid), None)
+    return hit if hit and hit != own_id else None
+
+
+def _manager_of(s, agent_by_pid, deps):
+    """The agent that started this worker session: the nearest one among its process ancestors (the
+    manager's Bash tool runs the launcher, which runs `claude -p`). A session typed into a terminal
+    stays a root even inside another session's shell."""
     if not _is_worker(s):
         return None
-    mgr = next((pid_to_sid[a] for a in deps.ancestors(s["pid"]) if a in pid_to_sid), None)
-    return mgr if mgr and mgr != s["sid"] else None
+    return _nearest_agent(s["pid"], agent_by_pid, deps, f"claude:{s['sid']}")
+
+
+def _carry_parent(node, old, read_ids, carried):
+    """No parent found this round, but last round's parent is a node that was not read this round
+    (e.g. its session file was unreadable for one scan): keep that parent for now. `_settle` keeps the
+    parent itself visible for `MISSING_ROUNDS`; if it is gone after that, `collect` drops the link."""
+    par = (old or {}).get("parent")
+    if node["parent"] is None and par and par not in read_ids:
+        node["parent"] = par
+        carried.add(node["id"])
 
 
 def collect(store, deps=None, force=False):
@@ -523,19 +540,24 @@ def collect(store, deps=None, force=False):
     store.pop("rollouts", None)
     live = {}
     prev = store.get("running", {})
-    session_by_pid = {}
     turns_done = []
 
-    # Claude sessions and their subagents
+    # Every agent process read this round, so a node's parent is its nearest agent ancestor
     sessions = deps.sessions()
-    pid_to_sid = {s["pid"]: s["sid"] for s in sessions}
+    workers = deps.workers()
+    agent_by_pid = {s["pid"]: f"claude:{s['sid']}" for s in sessions}
+    agent_by_pid.update({w["pid"]: f"codex:{w['pid']}@{w['start_ticks']}" for w in workers})
+    read_ids = set(agent_by_pid.values())
+    carried = set()
+
+    # Claude sessions and their subagents
     for s in sessions:
         sid = s["sid"]
-        manager = _manager_of(s, pid_to_sid, deps)
-        session_by_pid[s["pid"]] = sid
+        manager = _manager_of(s, agent_by_pid, deps)
         path = deps.transcript(sid)
         info = scan_claude_transcript(path, _cache("transcripts", path, now)) if path else {}
-        status = {"busy": "running", "waiting": "waiting"}.get(s.get("status"), "idle")
+        # "shell": Claude Code is running a tool command (seen 2026-12-12); it is working, not idle
+        status = {"busy": "running", "shell": "running", "waiting": "waiting"}.get(s.get("status"), "idle")
         title = info.get("custom_title") or info.get("ai_title")
         name = s.get("name")
         if title and name and title.strip().casefold() == name.strip().casefold():
@@ -562,7 +584,9 @@ def collect(store, deps=None, force=False):
                      # Duration is this turn's; tokens are this turn's only too (not the session total)
                      tokens=turn_tokens(info, start) if status != "idle" else None,
                      pid=s["pid"], since_raw=since, transcript=path, account=s.get("account"),
-                     parent=f"claude:{manager}" if manager else None)
+                     parent=manager)
+        if _is_worker(s):
+            _carry_parent(root, old_root, read_ids, carried)
         live[root["id"]] = root
         # Turn finished (running → idle): the turn moves to finished with its own duration and tokens.
         # Each turn is its own row; the next turn does not merge with it even on the same model.
@@ -595,7 +619,7 @@ def collect(store, deps=None, force=False):
 
     # Codex workers
     pids = store.setdefault("codex_pids", {})
-    for w in deps.workers():
+    for w in workers:
         key = f"{w['pid']}@{w['start_ticks']}"
         path = pids.get(key)
         if not path:
@@ -604,20 +628,26 @@ def collect(store, deps=None, force=False):
             if path:
                 pids[key] = path
         info = scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {}
-        parent_sid = next((session_by_pid[a] for a in deps.ancestors(w["pid"]) if a in session_by_pid), None)
-        if parent_sid is None:
-            parent_sid = deps.env_session(w["pid"])  # tree broken: an orphaned worker
+        parent = _nearest_agent(w["pid"], agent_by_pid, deps, f"codex:{key}")
+        if parent is None:
+            env_sid = deps.env_session(w["pid"])  # tree broken: an orphaned worker
+            parent = f"claude:{env_sid}" if env_sid else None
         out_file = _arg(w["args"], "-o", "--output-last-message")
         name = os.path.splitext(os.path.basename(out_file))[0] if out_file else None
         node = _node("codex", f"codex:{key}", name=name,
                      model=info.get("model") or _arg(w["args"], "-m", "--model"),
                      effort=info.get("effort"), status="running",
                      started_at=info.get("start"), tokens=info.get("tokens"),
-                     parent=f"claude:{parent_sid}" if parent_sid else None,
-                     rollout=path, account=accounts.owner(path, "codex"))
+                     parent=parent, rollout=path, account=accounts.owner(path, "codex"))
+        _carry_parent(node, prev.get(node["id"]), read_ids, carried)
         live[node["id"]] = node
 
     _settle(store, live, deps, now, turns_done)
+    # A parent kept from last round that is not kept any more (gone for good): the node is a root now
+    running = store["running"]
+    for aid in carried:
+        if aid in running and running[aid].get("parent") not in running:
+            running[aid]["parent"] = None
     # Forget process keys no longer seen
     live_keys = {n["id"].split(":", 1)[1] for n in live.values() if n["kind"] == "codex"}
     for k in list(pids):
@@ -637,17 +667,24 @@ def _settle(store, live, deps, now, turns_done=()):
     # An agent running again leaves finished (e.g. it was wrongly counted as done)
     done[:] = [d for d in done if not (d["id"] in live and live[d["id"]]["status"] != "done")]
     done_ids = {d["id"] for d in done}
+    # Nodes read this round plus last round's nodes not read now (kept below or finishing): a missing
+    # session that is still the parent of one of them is kept like a session closed mid-turn, so its
+    # workers do not turn into roots for a round when its file is unreadable.
+    candidates = list(live.values()) + [n for k, n in prev.items() if k not in live]
     for aid, old in prev.items():
         cur = live.get(aid)
         if old["kind"] == "claude":
             # A main session never "finishes"; only its visibility changes. But if it closes mid-turn
             # (terminal closed, process killed) that turn moves to finished; a one-round read error does not count.
-            if cur is None and old.get("status") in ("running", "waiting") and old.get("started_at"):
+            mid_turn = old.get("status") in ("running", "waiting") and old.get("started_at")
+            if cur is None and (mid_turn or any(n.get("parent") == aid for n in candidates)):
                 missing[aid] = missing.get(aid, 0) + 1
                 if missing[aid] < MISSING_ROUNDS:
                     live[aid] = old
                     continue
                 missing.pop(aid, None)
+                if not mid_turn:
+                    continue
                 info = _mem["transcripts"].get(old.get("transcript")) or {}
                 last = info.get("last_ts")
                 end = last if last is not None and old["started_at"] <= last <= now else now
@@ -751,11 +788,24 @@ def view(store, now=None):
     seen_at = (read_json(seen_path(), {}) or {}).get("seen_at") or 0
 
     nodes = {aid: _public(n, now) for aid, n in running.items()}
+    parent_of = {aid: n["parent"] for aid, n in nodes.items() if n.get("parent") in nodes and n["parent"] != aid}
+    # A parent loop (A under B, B under A; e.g. pid reuse) would leave its nodes under no root while
+    # they are still counted as running: cut it at the first node met in the loop, which becomes a root.
+    checked = set()
+    for start in sorted(nodes):
+        path, cur = [], start
+        while cur in parent_of and cur not in checked:
+            if cur in path:
+                del parent_of[cur]
+                nodes[cur]["parent"] = None
+                break
+            path.append(cur)
+            cur = parent_of[cur]
+        checked.update(path)
     kids = {aid: [] for aid in nodes}
     for aid, n in sorted(nodes.items(), key=lambda kv: kv[1].get("started_at") or ""):
-        par = n.get("parent")
-        if par and par in nodes and par != aid:
-            kids[par].append(n)
+        if aid in parent_of:
+            kids[parent_of[aid]].append(n)
 
     # A Claude session (main or a worker under another session) is shown only while it runs or has
     # something running under it; other agents are always shown while they run.
@@ -774,7 +824,7 @@ def view(store, now=None):
 
     for aid, n in nodes.items():
         n["children"] = [c for c in kids[aid] if shown(c)]
-    tops = [n for n in nodes.values() if not (n.get("parent") in nodes and n["parent"] != n["id"])]
+    tops = [n for aid, n in nodes.items() if aid not in parent_of]
     roots = sorted((n for n in tops if n["kind"] != "claude"), key=lambda n: n.get("started_at") or "")
     roots += [n for n in tops if n["kind"] == "claude" and shown(n)]
 

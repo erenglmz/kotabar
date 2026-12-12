@@ -269,6 +269,12 @@
     "running": {
         "running": "çalışıyor"
     },
+    "idle": {
+        "idle": "boşta"
+    },
+    "unknown account": {
+        "unknown account": "hesap bilinmiyor"
+    },
     "Circle: session · square: subagent · diamond: Codex. Click a node for details.": {
         "Circle: session · square: subagent · diamond: Codex. Click a node for details.": "Daire: oturum · kare: alt agent · elmas: Codex. Ayrıntı için düğüme tıkla."
     },
