@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window
 import QtQuick.Shapes
+import QtQuick.Effects
 import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
@@ -180,10 +181,11 @@ PluginComponent {
     }
 
     // Bar counter: single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
+    // A Claude session under another session (an orchestration worker) is a worker, not a lead.
     function agentCountText(running) {
         if (running.length === 1)
             return shortModel(running[0]) + " · " + agentDur(running[0]);
-        const leads = running.filter(n => n.kind === "claude").length;
+        const leads = running.filter(n => n.kind === "claude" && !n.parent).length;
         const workers = running.length - leads;
         return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
     }
@@ -1060,13 +1062,26 @@ PluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
-                StyledText {
-                    visible: text !== ""
+                // name / description on the left, the account's name on the right in its color
+                Item {
+                    visible: arName.text !== "" || arAccount.text !== ""
                     width: parent.width
-                    elide: Text.ElideRight
-                    text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: ar.waiting ? Theme.warning : Theme.surfaceVariantText
+                    height: Math.max(arName.implicitHeight, arAccount.implicitHeight)
+                    StyledText {
+                        id: arName
+                        width: parent.width - (arAccount.text !== "" ? arAccount.implicitWidth + Theme.spacingS : 0)
+                        elide: Text.ElideRight
+                        text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: ar.waiting ? Theme.warning : Theme.surfaceVariantText
+                    }
+                    StyledText {
+                        id: arAccount
+                        anchors.right: parent.right
+                        text: root.nodeAccountName(ar.node)
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: root.nodeColor(ar.node)
+                    }
                 }
             }
         }
@@ -1263,6 +1278,28 @@ PluginComponent {
 
         signal viewRequested(real start, real end)
         signal resetRequested
+        signal lineClicked(string id)
+
+        // The line under the pointer (its value at the pointer's time within Theme.spacingS of the
+        // pointer, nearest wins): drawn on top and named in the tooltip; a click highlights its account.
+        // Away from every line the highlighted account (focusId) stays in front.
+        readonly property string hoverId: area.containsMouse && !area.pressed ? lineNear(area.mouseX, area.mouseY) : ""
+        readonly property string frontId: hoverId || focusId
+        function lineNear(mx, my) {
+            const t = timeAt(mx);
+            let best = "", bestD = Theme.spacingS;
+            for (const l of lines || []) {
+                const v = valueAt(l.points, t);
+                if (v === null)
+                    continue;
+                const d = Math.abs(yOf(v) - my);
+                if (d <= bestD) {
+                    best = l.id;
+                    bestD = d;
+                }
+            }
+            return best;
+        }
 
         readonly property real axisWidth: axisProbe.implicitWidth + Theme.spacingS
         readonly property real axisHeight: Theme.fontSizeSmall + Theme.spacingS
@@ -1441,11 +1478,11 @@ PluginComponent {
                     required property var modelData
                     anchors.fill: parent
                     preferredRendererType: Shape.CurveRenderer
-                    opacity: chart.focusId === "" || chart.focusId === modelData.id ? 1 : 0.35
-                    z: chart.focusId === modelData.id ? 1 : 0
+                    opacity: chart.frontId === "" || chart.frontId === modelData.id ? 1 : 0.35
+                    z: chart.frontId === modelData.id ? 1 : 0
                     ShapePath {
                         strokeColor: modelData.color
-                        strokeWidth: Theme.outlineWidthFocused
+                        strokeWidth: chart.hoverId === modelData.id ? Theme.outlineWidthFocused + Theme.outlineWidth : Theme.outlineWidthFocused
                         fillColor: "transparent"
                         capStyle: ShapePath.RoundCap
                         joinStyle: ShapePath.RoundJoin
@@ -1493,27 +1530,40 @@ PluginComponent {
                     StyledText {
                         required property var modelData
                         readonly property var v: chart.valueAt(modelData.points, tip.at)
+                        readonly property bool near: chart.hoverId === modelData.id
                         text: modelData.name + "  " + (v === null ? "—" : Math.round(v) + "%")
                         font.pixelSize: Theme.fontSizeSmall
+                        font.weight: near ? Font.Bold : Font.Normal
                         color: modelData.color
+                        opacity: chart.hoverId === "" || near ? 1 : 0.6
                     }
                 }
             }
         }
 
-        // wheel zooms around the pointer, dragging pans
+        // wheel zooms around the pointer, dragging pans; a click (press and release without moving)
+        // on a line highlights its account
         MouseArea {
             id: area
             x: plot.x
             width: plot.width
             height: plot.height
             hoverEnabled: true
-            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.CrossCursor
+            cursorShape: pressed ? Qt.ClosedHandCursor : chart.hoverId !== "" ? Qt.PointingHandCursor : Qt.CrossCursor
             property real pressX: 0
+            property real pressY: 0
             property real pressT0: 0
+            property string pressLine: ""
             onPressed: mouse => {
                 pressX = mouse.x;
+                pressY = mouse.y;
                 pressT0 = chart.t0;
+                pressLine = chart.lineNear(mouse.x, mouse.y);
+            }
+            onReleased: mouse => {
+                if (pressLine !== "" && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) <= Theme.spacingXS)
+                    chart.lineClicked(pressLine);
+                pressLine = "";
             }
             onPositionChanged: mouse => {
                 if (!pressed)
@@ -1839,9 +1889,15 @@ PluginComponent {
         const p = providers.find(x => accountId(x) === nodeAccount(n));
         return p ? accountColor(p) : Theme.primary;
     }
+    // The name of the account a node runs on (main / alt / Codex), shown even with one account
+    function nodeAccountName(n) {
+        const p = n ? providers.find(x => accountId(x) === nodeAccount(n)) : null;
+        return p ? (p.account ? p.account.name : p.name) : "";
+    }
     function kindLabel(n) {
         return n.kind === "claude-sub" ? I18n.trFor("kotaBar", "Subagent")
-             : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session") : I18n.trFor("kotaBar", "Claude Code session");
+             : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session")
+             : n.parent ? I18n.trFor("kotaBar", "Claude Code worker") : I18n.trFor("kotaBar", "Claude Code session");
     }
     function statusLabel(n) {
         return n.status === "done" ? I18n.trFor("kotaBar", "finished")
@@ -1969,6 +2025,24 @@ PluginComponent {
                 model: root.tabModel
                 currentIndex: root.tabIds.indexOf(root.currentTab)
                 onActivated: index => root.currentTab = root.tabIds[index] || "pano"
+
+                // Running and waiting agents (workers included) as a badge on the Agent tab's icon. Dux's
+                // navigation bar has no badge of its own, so it sits over the bar at the icon's top right
+                // corner, placed the way the bar lays out its items (equal widths, centered as a group).
+                DBadge {
+                    readonly property int count: root.runningNodes().length
+                    readonly property int tab: root.tabIds.indexOf("agent")
+                    readonly property real itemW: Math.max(Theme.navigationItemMinWidth, (nav.width - nav.spacing * (nav.count - 1)) / Math.max(1, nav.count))
+                    readonly property real groupX: Math.max(0, (nav.width - nav.count * itemW - nav.spacing * (nav.count - 1)) / 2)
+                    readonly property int slot: I18n.isRtl ? nav.count - 1 - tab : tab
+                    readonly property real iconRight: groupX + slot * (itemW + nav.spacing) + (itemW + Theme.iconSize) / 2
+                    readonly property real iconTop: Theme.navigationVerticalPadding + (Theme.navigationIndicatorHeight - Theme.iconSize) / 2
+                    visible: count > 0 && tab >= 0
+                    text: String(count)
+                    x: Math.round(iconRight - height / 2)
+                    y: Math.round(iconTop - height / 2)
+                    z: 1
+                }
             }
 
             Item {
@@ -2022,7 +2096,7 @@ PluginComponent {
                     Item {
                         id: limitTop
                         width: parent.width
-                        height: Math.max(viewPick.height, legend.height)
+                        height: Math.max(modePick.height, viewPick.height)
 
                         DButtonGroup {
                             id: modePick
@@ -2049,59 +2123,6 @@ PluginComponent {
                                 root.limitViewIndex = index;
                                 root.limitT0 = 0;
                                 root.limitT1 = 0;
-                            }
-                        }
-
-                        // One chip per account: its color, current value and pace; click to highlight it
-                        Row {
-                            id: legend
-                            visible: root.limitChart
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.spacingXS
-                            Repeater {
-                                model: root.providers
-                                StyledRect {
-                                    id: chip
-                                    required property var modelData
-                                    readonly property string aid: root.accountId(modelData)
-                                    readonly property var w: root.windowOf(modelData, root.limitWindowId)
-                                    readonly property bool stale: !!(modelData.stale || (w && w.stale))
-                                    readonly property var pace: stale ? null : root.paceDelta(w)
-                                    readonly property bool focused: root.limitFocusId === aid
-                                    width: chipRow.implicitWidth + Theme.spacingS * 2
-                                    height: Theme.buttonHeightXS
-                                    radius: Theme.cornerRadiusSmall
-                                    color: focused ? Theme.withAlpha(root.accountColor(modelData), 0.18) : "transparent"
-                                    Row {
-                                        id: chipRow
-                                        anchors.centerIn: parent
-                                        spacing: Theme.spacingXS
-                                        Rectangle {
-                                            width: Theme.spacingS
-                                            height: width
-                                            radius: width / 2
-                                            color: root.accountColor(chip.modelData)
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                        StyledText {
-                                            // more than three accounts: color and value only, so the row fits
-                                            text: (root.providers.length > 3 ? "" : (chip.modelData.account ? chip.modelData.account.name : chip.modelData.name) + "  ")
-                                                + (chip.w && chip.w.percent !== null && chip.w.percent !== undefined ? Math.round(chip.w.percent) + "%" : "—")
-                                                + (chip.pace !== null && chip.pace >= 10 ? "  ⇡" + Math.round(chip.pace) : "")
-                                            font.pixelSize: Theme.fontSizeSmall
-                                            // a stale value never looks fresh: greyed, and no pace arrow
-                                            color: chip.stale ? Theme.surfaceVariantText : chip.focused ? Theme.surfaceText : Theme.onSurfaceVariant
-                                            opacity: chip.stale ? 0.6 : 1
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.limitFocus = chip.aid
-                                    }
-                                }
                             }
                         }
                     }
@@ -2145,6 +2166,7 @@ PluginComponent {
                             return sp ? { "start": sp.start, "end": sp.end, "color": root.accountColor(fp) } : null;
                         }
                         onViewRequested: (a, b) => root.requestLimitView(a, b)
+                        onLineClicked: id => root.limitFocus = id
                         onResetRequested: {
                             root.limitT0 = 0;
                             root.limitT1 = 0;
@@ -2188,7 +2210,9 @@ PluginComponent {
                             clip: true
 
                             readonly property real colW: Theme.listItemHeight * 2
-                            readonly property real rowH: Theme.listItemHeight * 2
+                            // under a node: its label (up to two lines) and its account's name (one line)
+                            readonly property real labelH: Theme.fontSizeSmall * 4.2
+                            readonly property real rowH: Theme.listItemHeight * 2 + Theme.fontSizeSmall * 1.4
                             readonly property real worldW: root.agentLayout.cols * colW
                             readonly property real worldH: root.agentLayout.levels * rowH
                             property real panX: 0
@@ -2212,28 +2236,48 @@ PluginComponent {
                                 Qt.callLater(fit);
                             }
 
-                            // Drawing-board grid behind the tree. It moves with the pan: the lines cover the
+                            // Drawing-board grid behind the tree, faint. It moves with the pan: the lines cover the
                             // space plus a cell on each side and shift by the pan modulo the cell, so it looks endless.
-                            Shape {
-                                id: grid
-                                readonly property real cell: Theme.spacingXL
-                                x: Math.round(((space.panX % cell) + cell) % cell) - cell
-                                y: Math.round(((space.panY % cell) + cell) % cell) - cell
-                                width: space.width + cell * 2
-                                height: space.height + cell * 2
-                                ShapePath {
-                                    strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.5)
-                                    strokeWidth: Theme.outlineWidth
-                                    fillColor: "transparent"
-                                    PathSvg {
-                                        path: {
-                                            let d = "";
-                                            const c = grid.cell;
-                                            for (let gx = 0; gx <= grid.width; gx += c)
-                                                d += " M " + gx + " 0 L " + gx + " " + grid.height;
-                                            for (let gy = 0; gy <= grid.height; gy += c)
-                                                d += " M 0 " + gy + " L " + grid.width + " " + gy;
-                                            return d;
+                            // `clip` only cuts square corners, so the grid is masked by a rectangle with the
+                            // space's own radius (as Dux masks its avatars: layer + MultiEffect).
+                            Rectangle {
+                                id: gridMask
+                                anchors.fill: parent
+                                radius: space.radius
+                                visible: false
+                                layer.enabled: true
+                            }
+                            Item {
+                                anchors.fill: parent
+                                layer.enabled: true
+                                layer.effect: MultiEffect {
+                                    maskEnabled: true
+                                    maskSource: gridMask
+                                    maskThresholdMin: 0.5
+                                    maskSpreadAtMin: 1
+                                }
+
+                                Shape {
+                                    id: grid
+                                    readonly property real cell: Theme.spacingXL * 2
+                                    x: Math.round(((space.panX % cell) + cell) % cell) - cell
+                                    y: Math.round(((space.panY % cell) + cell) % cell) - cell
+                                    width: space.width + cell * 2
+                                    height: space.height + cell * 2
+                                    ShapePath {
+                                        strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.25)
+                                        strokeWidth: Theme.outlineWidth
+                                        fillColor: "transparent"
+                                        PathSvg {
+                                            path: {
+                                                let d = "";
+                                                const c = grid.cell;
+                                                for (let gx = 0; gx <= grid.width; gx += c)
+                                                    d += " M " + gx + " 0 L " + gx + " " + grid.height;
+                                                for (let gy = 0; gy <= grid.height; gy += c)
+                                                    d += " M 0 " + gy + " L " + grid.width + " " + gy;
+                                                return d;
+                                            }
                                         }
                                     }
                                 }
@@ -2279,8 +2323,8 @@ PluginComponent {
                                                 let d = "";
                                                 const cw = space.colW, rh = space.rowH, r = (Theme.iconSizeLarge + Theme.spacingS) / 2;
                                                 for (const e of root.agentLayout.edges) {
-                                                    // from under the parent's label (up to two lines) to the child's top
-                                                    const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + Theme.fontSizeSmall * 2.8;
+                                                    // from under the parent's label and account name to the child's top
+                                                    const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + space.labelH;
                                                     const bx = (e.b.col + 0.5) * cw, by = e.b.depth * rh - Theme.spacingXS;
                                                     const my = (ay + by) / 2;
                                                     d += " M " + ax + " " + ay + " C " + ax + " " + my + " " + bx + " " + my + " " + bx + " " + by;
@@ -2307,18 +2351,31 @@ PluginComponent {
                                             node: slot.modelData.node
                                             opacity: slot.modelData.node.status === "done" ? 0.6 : 1
                                         }
-                                        StyledText {
+                                        // label (up to two lines), then the account's name in its color
+                                        Column {
                                             anchors.top: dot.bottom
                                             anchors.topMargin: Theme.spacingXS
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             width: parent.width - Theme.spacingS
-                                            horizontalAlignment: Text.AlignHCenter
-                                            elide: Text.ElideRight
-                                            maximumLineCount: 2
-                                            wrapMode: Text.Wrap
-                                            text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
-                                            font.pixelSize: Theme.fontSizeSmall
-                                            color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
+                                            StyledText {
+                                                width: parent.width
+                                                horizontalAlignment: Text.AlignHCenter
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 2
+                                                wrapMode: Text.Wrap
+                                                text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
+                                                font.pixelSize: Theme.fontSizeSmall
+                                                color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
+                                            }
+                                            StyledText {
+                                                width: parent.width
+                                                visible: text !== ""
+                                                horizontalAlignment: Text.AlignHCenter
+                                                elide: Text.ElideRight
+                                                text: root.nodeAccountName(slot.modelData.node)
+                                                font.pixelSize: Theme.fontSizeSmall
+                                                color: root.nodeColor(slot.modelData.node)
+                                            }
                                         }
                                         MouseArea {
                                             anchors.fill: dot
@@ -2388,10 +2445,7 @@ PluginComponent {
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Account")
-                                        value: {
-                                            const p = detCol.n ? root.providers.find(x => root.accountId(x) === root.nodeAccount(detCol.n)) : null;
-                                            return p ? (p.account ? p.account.name : p.name) : "—";
-                                        }
+                                        value: root.nodeAccountName(detCol.n) || "—"
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Status")

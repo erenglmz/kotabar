@@ -13,6 +13,9 @@ Sources (read-only):
   `CLAUDE_CODE_SESSION_ID` read from the worker's environment: the file is scanned in chunks and
   no value other than this key is kept, returned or written. The log file comes from the process's
   open files (`/proc/<pid>/fd`).
+- Claude worker session: a Claude session started by a program (`claude -p`, e.g. an orchestration
+  worker) under another live Claude session's process hangs under that session, like a Codex
+  worker. A session typed into a terminal is always a root.
 
 Tokens: excluding cache = new input + cache writes + output (Claude), input − cache reads + output
 (Codex). Claude splits one reply over several lines and writes the same `usage` on each; it is
@@ -394,7 +397,7 @@ def claude_sessions():
         if not _alive(pid, r.get("procStart")):
             continue
         out.append({"pid": pid, "sid": sid, "account": aid, "status": r.get("status"), "name": r.get("name"),
-                    "kind": r.get("kind"), "cwd": r.get("cwd"),
+                    "kind": r.get("kind"), "entrypoint": r.get("entrypoint"), "cwd": r.get("cwd"),
                     "status_since": (num(r.get("statusUpdatedAt")) or 0) / 1000 or None,
                     "started": (num(r.get("startedAt")) or 0) / 1000 or None})
     return out
@@ -491,6 +494,27 @@ def _node(kind, aid, **kw):
     return n
 
 
+def _is_worker(s):
+    """A Claude session started by a program (`claude -p`, the Agent SDK), not typed into a terminal.
+    The session file's `kind` does not tell them apart: an orchestration worker's file says
+    "interactive" too (seen live 2026-12-12: worker `entrypoint` "sdk-cli", terminal session "cli").
+    Without an entrypoint (older Claude Code) the kind decides."""
+    ep = s.get("entrypoint")
+    if isinstance(ep, str) and ep:
+        return ep.startswith("sdk")
+    return s.get("kind") not in (None, "interactive")
+
+
+def _manager_of(s, pid_to_sid, deps):
+    """The live Claude session that started this worker session: the first one among its process
+    ancestors (the manager's Bash tool runs the launcher, which runs `claude -p`). A session typed
+    into a terminal stays a root even inside another session's shell."""
+    if not _is_worker(s):
+        return None
+    mgr = next((pid_to_sid[a] for a in deps.ancestors(s["pid"]) if a in pid_to_sid), None)
+    return mgr if mgr and mgr != s["sid"] else None
+
+
 def collect(store, deps=None, force=False):
     deps = deps or Deps()
     now = deps.now()
@@ -503,8 +527,11 @@ def collect(store, deps=None, force=False):
     turns_done = []
 
     # Claude sessions and their subagents
-    for s in deps.sessions():
+    sessions = deps.sessions()
+    pid_to_sid = {s["pid"]: s["sid"] for s in sessions}
+    for s in sessions:
         sid = s["sid"]
+        manager = _manager_of(s, pid_to_sid, deps)
         session_by_pid[s["pid"]] = sid
         path = deps.transcript(sid)
         info = scan_claude_transcript(path, _cache("transcripts", path, now)) if path else {}
@@ -534,7 +561,8 @@ def collect(store, deps=None, force=False):
                      started_at=start if status != "idle" else None,
                      # Duration is this turn's; tokens are this turn's only too (not the session total)
                      tokens=turn_tokens(info, start) if status != "idle" else None,
-                     pid=s["pid"], since_raw=since, transcript=path, account=s.get("account"))
+                     pid=s["pid"], since_raw=since, transcript=path, account=s.get("account"),
+                     parent=f"claude:{manager}" if manager else None)
         live[root["id"]] = root
         # Turn finished (running → idle): the turn moves to finished with its own duration and tokens.
         # Each turn is its own row; the next turn does not merge with it even on the same model.
@@ -723,19 +751,32 @@ def view(store, now=None):
     seen_at = (read_json(seen_path(), {}) or {}).get("seen_at") or 0
 
     nodes = {aid: _public(n, now) for aid, n in running.items()}
-    for n in nodes.values():
-        n["children"] = []
-    roots = []
+    kids = {aid: [] for aid in nodes}
     for aid, n in sorted(nodes.items(), key=lambda kv: kv[1].get("started_at") or ""):
         par = n.get("parent")
-        if par and par in nodes:
-            nodes[par]["children"].append(n)
-        elif n["kind"] != "claude":
-            roots.append(n)
-    # Main Claude session: if it is running or has something running under it
+        if par and par in nodes and par != aid:
+            kids[par].append(n)
+
+    # A Claude session (main or a worker under another session) is shown only while it runs or has
+    # something running under it; other agents are always shown while they run.
+    memo = {}
+
+    def shown(n, path=()):
+        aid = n["id"]
+        if aid not in memo:
+            if n["kind"] != "claude" or n["status"] in ("running", "waiting"):
+                memo[aid] = True
+            elif aid in path:
+                return False     # a parent loop (pid reuse); never expected
+            else:
+                memo[aid] = any(shown(c, path + (aid,)) for c in kids[aid])
+        return memo[aid]
+
     for aid, n in nodes.items():
-        if n["kind"] == "claude" and (n["status"] in ("running", "waiting") or n["children"]):
-            roots.append(n)
+        n["children"] = [c for c in kids[aid] if shown(c)]
+    tops = [n for n in nodes.values() if not (n.get("parent") in nodes and n["parent"] != n["id"])]
+    roots = sorted((n for n in tops if n["kind"] != "claude"), key=lambda n: n.get("started_at") or "")
+    roots += [n for n in tops if n["kind"] == "claude" and shown(n)]
 
     today = time.localtime(now)[:3]
     done = [d for d in store.get("done", []) if d.get("finished_at")

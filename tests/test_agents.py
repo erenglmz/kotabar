@@ -494,6 +494,86 @@ class CollectTests(Tmp):
         self.collect()
         self.assertEqual(agents.due(self.store, NOW + 2), (True, False))
 
+    # ---- Claude worker sessions (e.g. an orchestration worker started with `claude -p`)
+
+    def worker(self, status, entrypoint="sdk-cli", kind="interactive", ancestors=(8099, 7182)):
+        """W1 (pid 8100), started by S1's Bash tool: shell 8099 → claude 7182. Its session file looks
+        like the one measured live 2026-12-12: kind "interactive", entrypoint "sdk-cli"."""
+        rec = {"pid": 8100, "sid": "W1", "status": status, "name": "kotabar-00", "kind": kind,
+               "cwd": "/p", "status_since": NOW - 60, "started": NOW - 60, "account": "claude-alt"}
+        if entrypoint is not None:
+            rec["entrypoint"] = entrypoint
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] != "W1"] + [rec]
+        self.f.parents[8100] = list(ancestors)
+        self.f.transcripts["W1"] = self.file("worker.jsonl", "" if "W1" in self.f.transcripts else jl(
+            {"type": "user", "timestamp": "2026-11-17T15:58:00Z", "message": {"role": "user", "content": "brief"}},
+            assistant("w1", "claude-sonnet-5-5", 30, 0, 40, ts="2026-11-17T15:59:30Z")))
+
+    def test_claude_worker_hangs_under_manager(self):
+        self.store = {}
+        self.session("idle")             # the manager waits on the launcher (its Bash tool)
+        self.worker("busy")
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])
+        kids = v["tree"][0]["children"]
+        self.assertEqual([(c["id"], c["kind"], c["parent"]) for c in kids], [("claude:W1", "claude", "claude:S1")])
+        self.assertEqual((kids[0]["model_label"], kids[0]["account"]), ("Sonnet 5.5", "claude-alt"))
+        self.assertEqual(v["running_count"], 1)
+        self.session("busy")
+        self.worker("busy")
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])     # not a second root
+        self.assertEqual(v["running_count"], 2)
+
+    def test_interactive_session_stays_root_even_with_claude_ancestor(self):
+        # Claude Code typed into a terminal inside another session's shell: its own root
+        self.store = {}
+        self.session("busy")
+        self.worker("busy", entrypoint="cli")
+        v = self.collect()
+        self.assertEqual(sorted(n["id"] for n in v["tree"]), ["claude:S1", "claude:W1"])
+        self.assertTrue(all(n["parent"] is None and n["children"] == [] for n in v["tree"]))
+        # Older session files without an entrypoint: the kind decides
+        self.worker("busy", entrypoint=None, kind="interactive")
+        v = self.collect()
+        self.assertEqual(sorted(n["id"] for n in v["tree"]), ["claude:S1", "claude:W1"])
+        self.worker("busy", entrypoint=None, kind="sdk")
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])
+
+    def test_idle_claude_worker_is_not_listed_under_manager(self):
+        self.store = {}
+        self.session("busy")
+        self.worker("idle")
+        v = self.collect()
+        self.assertEqual([n["id"] for n in v["tree"]], ["claude:S1"])
+        self.assertEqual(v["tree"][0]["children"], [])
+        self.assertEqual(v["running_count"], 1)
+        self.session("idle")             # an idle worker does not keep an idle manager visible
+        self.worker("idle")
+        self.assertEqual(self.collect()["tree"], [])
+
+    def test_worker_without_claude_ancestor_is_root(self):
+        self.store = {}
+        self.session("idle")
+        self.worker("busy", ancestors=(1,))
+        v = self.collect()
+        self.assertEqual([(n["id"], n["parent"]) for n in v["tree"]], [("claude:W1", None)])
+
+    def test_finished_worker_turn_keeps_parent(self):
+        self.store = {}
+        self.session("idle")
+        self.worker("busy")
+        self.collect()
+        self.session("idle")             # the worker exits: its session file is gone
+        self.f.t = NOW + 2
+        self.assertEqual(self.collect()["fresh_done"], [])   # one round may be a read error
+        self.f.t = NOW + 4
+        v = self.collect()
+        self.assertEqual(v["tree"], [])
+        turn = v["fresh_done"][0]
+        self.assertEqual((turn["kind"], turn["parent"], turn["tokens"]), ("claude", "claude:S1", 70))
+
     def test_session_file_change_changes_signature(self):
         cfg = os.path.join(self.dir, "claude")
         os.makedirs(os.path.join(cfg, "sessions"))
@@ -518,10 +598,15 @@ class CollectTests(Tmp):
 
 class SessionRegistryTests(Tmp):
     def test_probe_session_and_dead_pid_excluded(self):
+        # The account list comes from config.json in the state folder (accounts.configured()). Without
+        # its own XDG_STATE_HOME this test read the user's real list, and a real extra account folder
+        # (e.g. ~/.claude-alt) put that account's live sessions into the result. Seen 2026-12-12 with a
+        # Claude worker running: ['LIVE', '<a real session id>'] != ['LIVE']. Every folder is a temp one now.
         cfg = os.path.join(self.dir, "claude")
-        old = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME")}
+        old = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "XDG_CACHE_HOME", "XDG_STATE_HOME")}
         os.environ["CLAUDE_CONFIG_DIR"] = cfg
         os.environ["XDG_CACHE_HOME"] = os.path.join(self.dir, "cache")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.dir, "state")
         try:
             me = os.getpid()
             with open(f"/proc/{me}/stat") as fh:
