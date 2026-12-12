@@ -10,9 +10,10 @@ Sources (read-only):
   nearest agent among the worker's ancestors, a live Claude session or another `codex exec` (Bash tool
   commands run as children of the Claude process; verified live 2026-11-18). Only if the tree is
   broken (a worker orphaned with `nohup` or `( … &)`; seen live the same day) is
-  `CLAUDE_CODE_SESSION_ID` read from the worker's environment: the file is scanned in chunks and
-  no value other than this key is kept, returned or written. The log file comes from the process's
-  open files (`/proc/<pid>/fd`).
+  `CLAUDE_CODE_SESSION_ID` read from the worker's environment. The log file comes from the process's
+  open files (`/proc/<pid>/fd`) and identifies the account. Without a log, the account is matched
+  to the worker's `CODEX_HOME` or its default folder. Each environment scan reads in chunks and
+  returns only the requested key's value.
 - Claude worker session: a Claude session started by a program (`claude -p`, e.g. an orchestration
   worker) hangs under its nearest agent ancestor (a Claude session or a `codex exec` between them),
   like a Codex worker. A session typed into a terminal is always a root.
@@ -44,7 +45,6 @@ MAX_LINE = 8 << 20           # longer lines (huge tool output) are skipped witho
 ANCESTOR_DEPTH = 32
 TRANSCRIPT_CACHE_V = 3       # logs are reread when the cache format changes (2: prompt markers, 3: title)
 PROMPT_MARKS = 30            # last prompt markers kept (per-turn token counter)
-ENV_KEY = b"CLAUDE_CODE_SESSION_ID="
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 CACHE_IDLE = 10 * 60         # a read cache untouched this long is dropped from memory
@@ -131,28 +131,43 @@ def _ancestors(pid):
     return out
 
 
-def _env_session(pid):
-    """CLAUDE_CODE_SESSION_ID from the process environment | None. Read in chunks; only this key's
-    value is kept, every other entry is dropped along with the chunk it was read in."""
+def _proc_env(pid, key):
+    """Read a single NUL-delimited environment entry, keeping only the requested value."""
     carry = b""
     try:
         with open(f"/proc/{pid}/environ", "rb") as fh:
-            while True:
-                chunk = fh.read(4096)
-                if not chunk:
-                    break
+            while chunk := fh.read(4096):
+                if carry is None:
+                    _, delimiter, chunk = chunk.partition(b"\0")
+                    if not delimiter:
+                        continue
+                    carry = b""
                 parts = (carry + chunk).split(b"\0")
                 carry = parts.pop()
                 for kv in parts:
-                    if kv.startswith(ENV_KEY):
-                        return kv[len(ENV_KEY):].decode(errors="replace") or None
-                if len(carry) > 1 << 16:
-                    carry = b""  # a huge value: not our key
+                    if kv.startswith(key):
+                        return kv[len(key):] or None
+                if not (key.startswith(carry) or carry.startswith(key)):
+                    carry = None  # Skip the rest of this unrelated entry at the next boundary.
     except OSError:
-        pass
-    if carry.startswith(ENV_KEY):
-        return carry[len(ENV_KEY):].decode(errors="replace") or None
+        return None
+    if carry and carry.startswith(key):
+        return carry[len(key):] or None
     return None
+
+
+def _env_session(pid):
+    value = _proc_env(pid, b"CLAUDE_CODE_SESSION_ID=")
+    return value.decode(errors="replace") if value else None
+
+
+def _env_codex_home(pid):
+    value = _proc_env(pid, b"CODEX_HOME=")
+    if value is None:
+        return None
+    home = os.fsdecode(value)
+    # Relative paths are resolved from the worker's working directory.
+    return os.path.join(f"/proc/{pid}/cwd", home)
 
 
 def _proc_rollouts(pid):
@@ -459,11 +474,12 @@ def _arg(args, *flags):
 class Deps:
     def __init__(self, now=time.time, sessions=claude_sessions, transcript=find_claude_transcript,
                  subagents=claude_subagents, workers=codex_workers, ancestors=_ancestors,
-                 env_session=_env_session, rollouts_of=None, mtime=None):
+                 env_session=_env_session, rollouts_of=None, mtime=None, env_codex_home=_env_codex_home):
         self.now, self.sessions, self.transcript, self.subagents = now, sessions, transcript, subagents
         self.workers, self.ancestors, self.env_session = workers, ancestors, env_session
         self.rollouts_of = rollouts_of or _rollouts_of_tree
         self.mtime = mtime or _mtime
+        self.env_codex_home = env_codex_home
 
 
 def _mtime(path):
@@ -484,6 +500,21 @@ def _rollouts_of_tree(pid):
             if st and st[0] == pid:
                 hits += _proc_rollouts(int(d))
     return hits
+
+
+def _codex_account(path, pid, deps):
+    if path:
+        return accounts.owner(path, "codex")
+    home = deps.env_codex_home(pid)
+    items = [a for a in accounts.configured() if a["provider"] == "codex"]
+    # folders() supplies a legacy default when the provider is absent from the account list.
+    folders = accounts.folders("codex", items) if items else []
+    if not home:
+        if len(folders) != 1:
+            return None
+        home = os.path.expanduser("~/.codex")
+    real = os.path.realpath(home)
+    return next((aid for aid, folder in folders if os.path.realpath(folder) == real), None)
 
 
 def _node(kind, aid, **kw):
@@ -667,7 +698,7 @@ def collect(store, deps=None, force=False):
                      model=info.get("model") or _arg(w["args"], "-m", "--model"),
                      effort=info.get("effort"), status="running",
                      started_at=info.get("start"), tokens=info.get("tokens"),
-                     parent=parent, rollout=path, account=accounts.owner(path, "codex"))
+                     parent=parent, rollout=path, account=_codex_account(path, w["pid"], deps))
         _carry_parent(node, prev.get(node["id"]), read_ids, carried, prev, w["pid"], agent_by_pid, deps)
         live[node["id"]] = node
 

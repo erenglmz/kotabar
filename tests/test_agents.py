@@ -1,10 +1,12 @@
 """Agent pool tests. Run: python3 -m unittest discover -s tests"""
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
@@ -152,6 +154,7 @@ class Fake:
         self.workers = []
         self.parents = {}    # pid → list of ancestor pids
         self.env_sids = {}   # pid → session id in its environment (orphaned worker)
+        self.env_codex_homes = {}
         self.rollouts = {}
         self.transcripts = {}
         self.mtimes = {}
@@ -163,7 +166,8 @@ class Fake:
                            workers=lambda: list(self.workers), ancestors=lambda pid: self.parents.get(pid, []),
                            env_session=lambda pid: self.env_sids.get(pid),
                            rollouts_of=lambda pid: self.rollouts.get(pid, []),
-                           mtime=lambda p: self.mtimes.get(p, self.t))
+                           mtime=lambda p: self.mtimes.get(p, self.t),
+                           env_codex_home=lambda pid: self.env_codex_homes.get(pid))
 
 
 ISOLATED_ENV = ("XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "HOME")
@@ -227,6 +231,12 @@ class CollectTests(Tmp):
             self.f.parents[pid] = [pid - 1, 7182, 6275]   # shell → claude → fish
         self.f.rollouts[pid] = [r]
         return r
+
+    def ephemeral_codex(self, pid, home=None):
+        self.f.workers.append({"pid": pid, "ppid": 7182, "start_ticks": 42, "args": ["exec", "--ephemeral"]})
+        self.f.parents[pid] = [7182, 6275]
+        if home is not None:
+            self.f.env_codex_homes[pid] = home
 
     def view(self):
         return agents.view(self.store, self.f.t)
@@ -326,6 +336,17 @@ class CollectTests(Tmp):
             self.assertEqual(agents._env_session(1234), "abc")
         finally:
             builtins.open = orig
+
+    def test_env_codex_home_reads_only_its_key(self):
+        home = os.fsencode(self.codex_home)
+        first = b"OTHER=" + b"x" * (4096 - len(b"OTHER="))
+        second = b"CODEX_HOME=/inside-other-value\0"
+        suffix = b"\0CODEX"
+        second += b"A=" + b"x" * (4096 - len(second) - len(b"A=") - len(suffix)) + suffix
+        data = first + second + b"_HOME=" + home + b"\0CLAUDE_CODE_SESSION_ID=abc\0"
+        with patch("builtins.open", return_value=io.BytesIO(data)) as open_proc:
+            self.assertEqual(agents._env_codex_home(1234), self.codex_home)
+        open_proc.assert_called_once_with("/proc/1234/environ", "rb")
 
     def test_silent_subagent_keeps_running_while_session_busy(self):
         # A subagent waiting on a long command writes nothing; not done while the main session runs
@@ -735,6 +756,47 @@ class CollectTests(Tmp):
         v = self.collect()
         self.assertEqual({n["id"]: n["account"] for n in v["tree"]},
                          {"codex:9020@42": None, "codex:9021@42": "codex"})
+
+    def test_ephemeral_codex_uses_worker_codex_home_under_manager(self):
+        alternate = os.path.join(self.codex_home, "alt")
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "codex", "provider": "codex"},
+            {"id": "codex-alt", "provider": "codex", "dir": alternate},
+        ]}))
+        self.store = {}
+        self.session("idle")
+        self.ephemeral_codex(9022, alternate)
+        self.ephemeral_codex(9023, os.path.join(self.codex_home, "untracked"))
+        root, = self.collect()["tree"]
+        self.assertEqual(root["id"], "claude:S1")
+        children = root["children"]
+        self.assertEqual({n["id"]: n["account"] for n in children},
+                         {"codex:9022@42": "codex-alt", "codex:9023@42": None})
+        self.assertTrue(all(self.store["running"][n["id"]]["rollout"] is None for n in children))
+
+    def test_ephemeral_codex_without_env_uses_only_tracked_default_folder(self):
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "codex-default", "provider": "codex", "dir": os.path.expanduser("~/.codex")},
+        ]}))
+        self.store = {}
+        self.ephemeral_codex(9022)
+        worker, = self.collect()["tree"]
+        self.assertEqual(worker["account"], "codex-default")
+
+    def test_ephemeral_codex_without_env_does_not_invent_account(self):
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "claude", "provider": "claude"},
+        ]}))
+        self.store = {}
+        self.ephemeral_codex(9022)
+        worker, = self.collect()["tree"]
+        self.assertIsNone(worker["account"])
+
+    def test_ephemeral_codex_without_env_does_not_use_watchers_codex_home(self):
+        self.store = {}
+        self.ephemeral_codex(9022)
+        worker, = self.collect()["tree"]
+        self.assertIsNone(worker["account"])
 
     def test_session_file_change_changes_signature(self):
         cfg = os.path.join(self.dir, "claude")

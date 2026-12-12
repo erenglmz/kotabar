@@ -1,14 +1,18 @@
 """Codex provider tests. Run: python3 -m unittest discover -s tests"""
+import io
 import json
 import os
 import sys
 import time
 import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
 
 import codex  # noqa: E402
+import kotabar  # noqa: E402
 from common import iso, parse_iso  # noqa: E402
 
 # The moment wham_not_started.json was captured: the 5 h window's reset is exactly "now + 5 h"
@@ -150,7 +154,32 @@ class CollectTests(unittest.TestCase):
         f.t += codex.MIN_FETCH
         codex.collect(s, f.deps())
         self.assertEqual(len(f.http_calls), 2)
-        self.assertEqual(f.app_calls, 1)  # not restarted for 30 min
+        self.assertEqual(f.app_calls, 1)
+
+    def test_app_server_retries_after_five_minutes_for_needs_auth(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                f = Fake(responses=[(status, {}, None)] * 3)
+                s = codex.collect({}, f.deps())
+                self.assertEqual(f.app_calls, 1)
+                f.t = NOW + 270
+                codex.collect(s, f.deps())
+                self.assertEqual(f.app_calls, 1)
+                f.t = NOW + 300
+                codex.collect(s, f.deps(), force=True)
+                self.assertEqual(f.app_calls, 2)
+
+    def test_app_server_retries_after_thirty_minutes_for_bad_response(self):
+        f = Fake(responses=[(500, {}, None)] * 4)
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.app_calls, 1)
+        for elapsed in (300, 1770):
+            f.t = NOW + elapsed
+            codex.collect(s, f.deps())
+            self.assertEqual(f.app_calls, 1)
+        f.t = NOW + 1800
+        codex.collect(s, f.deps(), force=True)
+        self.assertEqual(f.app_calls, 2)
 
     def test_429_no_app_server_and_backoff(self):
         f = Fake(responses=[(429, {"Retry-After": "120"}, None)], app=load("app_server_ok.json"))
@@ -215,6 +244,37 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(s["reading"]["measured_at"], NOW)
         self.assertEqual(codex.view(s, f.t)["windows"][1]["percent"], 16)
 
+    def test_http_error_detail_survives_success_and_expires_from_view(self):
+        f = Fake(responses=[(500, {}, None), (200, {}, load("wham_not_started.json")), (503, {}, None)])
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.app_calls, 1)
+        error = codex.view(s, f.t)["error"]
+        self.assertEqual((error["code"], error["detail"]), ("bad_response", "HTTP 500"))
+        self.assertEqual(error["at"], iso(NOW))
+        self.assertEqual(s["last_error"], {"code": "bad_response", "at": NOW, "detail": "HTTP 500"})
+
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        self.assertIsNone(s["error"])
+        self.assertEqual(codex.view(s, f.t)["error"], error)
+        self.assertEqual(codex.view(s, NOW + codex.STALE_AFTER)["error"], error)
+        self.assertIsNone(codex.view(s, NOW + codex.STALE_AFTER + 1)["error"])
+
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        self.assertEqual(s["last_error"], {"code": "bad_response", "at": f.t, "detail": "HTTP 503"})
+
+    def test_status_prints_last_http_error_after_fallback_succeeds(self):
+        f = Fake(responses=[(500, {}, None)], app=load("app_server_ok.json"))
+        s = codex.collect({}, f.deps())
+        self.assertIsNone(s["error"])
+        provider = codex.view(s, f.t)
+        self.assertEqual(provider["status"], "ok")
+        out = io.StringIO()
+        with patch.object(kotabar, "build_state", return_value={"providers": [provider]}), redirect_stdout(out):
+            self.assertEqual(kotabar.status(), 0)
+        self.assertIn("  ! Could not parse the Codex usage response. (HTTP 500)", out.getvalue().splitlines())
+
     def test_network_error_retries_fast(self):
         f = Fake(responses=[(None, {}, None)], cli=None)
         s = codex.collect({}, f.deps())
@@ -270,6 +330,32 @@ class CollectTests(unittest.TestCase):
         w = codex.view(s, f.t)["windows"][0]
         self.assertFalse(w.get("not_started"))                                   # stayed fixed: started
         self.assertEqual(w["resets_at"], iso(NOW + 18000))
+
+    def test_old_rollout_does_not_erase_fixed_api_reset(self):
+        body = load("wham_not_started.json")
+        f = Fake(rollouts=[load("rollout_normal.jsonl")], responses=[(200, {}, body)] * 2)
+        s = codex.collect({}, f.deps())
+        self.assertTrue(codex.view(s, f.t)["windows"][0]["not_started"])
+
+        f.t += 61
+        codex.collect(s, f.deps(), force=True)
+        self.assertEqual(len(f.http_calls), 2)
+        window = codex.view(s, f.t)["windows"][0]
+        self.assertEqual(window["source"], "api")
+        self.assertNotIn("not_started", window)
+        self.assertEqual(window["resets_at"], iso(NOW + 18000))
+
+    def test_matching_rollout_reset_confirms_api_window_immediately(self):
+        reset = NOW + 18000
+        line = json.dumps({"timestamp": iso(NOW - 1), "type": "event_msg", "payload": {
+            "type": "token_count", "rate_limits": {"limit_id": "codex", "primary": {
+                "used_percent": 0, "window_minutes": 300, "resets_at": reset}}}})
+        f = Fake(rollouts=[line], responses=[(200, {}, load("wham_not_started.json"))])
+        s = codex.collect({}, f.deps())
+        window = codex.view(s, f.t)["windows"][0]
+        self.assertEqual(window["source"], "api")
+        self.assertNotIn("not_started", window)
+        self.assertEqual(window["resets_at"], iso(reset))
 
     def test_api_window_not_started_when_reset_moves(self):
         def body(t):

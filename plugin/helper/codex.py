@@ -4,7 +4,8 @@ Sources:
   1. `GET chatgpt.com/backend-api/wham/usage`, using Codex's own login
      (`<CODEX_HOME | ~/.codex>/auth.json`, read-only; Codex refreshes the token, we never do).
   2. Otherwise `codex app-server` → `account/rateLimits/read` (20 s limit, kill and reap).
-     On failure this path is closed for 30 min. Not tried during a 429 backoff.
+     On failure this path is closed for 5 min after an auth error and 30 min otherwise.
+     Not tried during a 429 backoff.
   3. Every round the session logs (`sessions/**/rollout-*.jsonl`) are read as well: local and
      cheap. If a line's own timestamp is newer than the API reading it wins, so while Codex
      runs the value updates on every tool call.
@@ -32,6 +33,7 @@ MIN_FETCH = 180
 MIN_FETCH_FORCED = 30
 NETWORK_RETRY = 20
 APP_SERVER_TIMEOUT = 20
+APP_SERVER_AUTH_STAND_DOWN = 5 * 60
 APP_SERVER_STAND_DOWN = 30 * 60
 STALE_AFTER = 15 * 60
 ROLLOUT_FILES = 3            # most recently written files; the active session is always on top
@@ -259,16 +261,22 @@ def _settle_not_started(store, reading):
         reset = w.get("pending_reset") if w.get("not_started") else w.get("resets_at")
         if reset is None:
             continue
-        prev = seen.get(w["id"])
+        wid = w["id"]
+        rollout_key = f"{wid}:rollout"
         if reading.get("source") == "rollout":
             _started(w)                      # a log line = the model was called
-            seen[w["id"]] = [reset, t, True]
+            seen[rollout_key] = [reset, t, True]
             continue
-        if prev and abs(prev[0] - reset) <= RESET_MATCH and (prev[2] or t - prev[1] >= 60):
+        prev = seen.get(wid)
+        rollout = seen.get(rollout_key)
+        same_remote_reset = prev and abs(prev[0] - reset) <= RESET_MATCH
+        same_rollout_reset = rollout and abs(rollout[0] - reset) <= RESET_MATCH
+        if same_rollout_reset or (same_remote_reset and (prev[2] or t - prev[1] >= 60)):
             _started(w)
+        if not same_remote_reset:
+            seen[wid] = [reset, t, not w.get("not_started")]
+        elif not w.get("not_started"):
             prev[2] = True
-        elif not prev or abs(prev[0] - reset) > RESET_MATCH:
-            seen[w["id"]] = [reset, t, not w.get("not_started")]
         if not w.get("not_started"):
             w.pop("pending_reset", None)
 
@@ -384,6 +392,7 @@ def parse_rollout(text, now):
 # ---------------------------------------------------------------- collection
 
 def _set_error(store, code, now, detail=None):
+    store["last_error"] = {"code": code, "at": now, "detail": detail}
     store["error"] = {"code": code, "message": ERRORS.get(code, code), "at": now}
     if detail:
         store["error"]["detail"] = detail
@@ -432,7 +441,8 @@ def _fetch_remote(store, deps, auth, now):
     result = deps.app_server(cli)
     windows, plan, reached = parse_app_server(result, now)
     if not windows:
-        store["app_server_off_until"] = now + APP_SERVER_STAND_DOWN
+        stand_down = APP_SERVER_AUTH_STAND_DOWN if store["error"]["code"] == "needs_auth" else APP_SERVER_STAND_DOWN
+        store["app_server_off_until"] = now + stand_down
         return None
     store["reset_credits"] = reset_credits_app(result)
     return {"windows": windows, "measured_at": now, "source": "app-server", "plan": plan,
@@ -523,18 +533,25 @@ def view(store, now=None):
         out["resets_at"] = iso(reset)
         out.update(source=reading.get("source"), measured_at=iso(measured), stale=stale)
         windows.append(out)
-    err = store.get("error")
+    err = store.get("last_error") or store.get("error")
+    error = None
+    if err and now - err["at"] <= STALE_AFTER:
+        code, detail = err["code"], err.get("detail")
+        message = ERRORS.get(code, code)
+        if detail:
+            message = f"{message} ({detail})"
+        error = {"code": code, "message": message, "at": iso(err["at"]), "detail": detail}
     return {
         "id": "codex",
         "name": "Codex",
         "plan": reading.get("plan"),
-        # The label follows the reading's age; the last attempt's error is kept separately in `error`.
+        # The label follows the reading's age; recent errors are shown independently.
         "status": ("stale" if stale else "ok") if windows else "error",
         "measured_at": iso(measured),
         "stale": stale,
         "limit_reached": bool(reading.get("limit_reached_at")) and full_window_open,
         "reset_credits": store.get("reset_credits"),
         "windows": windows,
-        "error": {"code": err["code"], "message": err["message"]} if err else None,
+        "error": error,
         "retry_after": iso(store["backoff_until"]) if store.get("backoff_until", 0) > now else None,
     }
