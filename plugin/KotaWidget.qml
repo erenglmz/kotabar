@@ -2317,53 +2317,58 @@ PluginComponent {
 
                 TabPage {
                     tabId: "support"
-                    StyledRect {
+                    Item {
                         width: parent ? parent.width : 0
-                        height: supportCol.implicitHeight + Theme.spacingL * 2
-                        radius: Theme.cornerRadius
-                        color: Theme.chipSurface
-
-                        Column {
-                            id: supportCol
+                        height: parent ? parent.height : 0
+                        StyledRect {
                             anchors.centerIn: parent
-                            width: parent.width - Theme.spacingL * 2
-                            spacing: Theme.spacingM
+                            width: Math.min(parent.width, root.columnWidth)
+                            height: supportCol.implicitHeight + Theme.spacingL * 2
+                            radius: Theme.cornerRadius
+                            color: Theme.chipSurface
 
-                            DSVGIcon {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                source: root.iconDir + "github.svg"
-                                size: Theme.iconSizeLarge * 2
-                                colorOverride: Theme.surfaceText
-                                asynchronous: false
-                            }
-                            StyledText {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.pluginVersion ? "kotabar " + root.pluginVersion : "kotabar"
-                                font.pixelSize: Theme.fontSizeLarge
-                                font.weight: Font.Medium
-                                color: Theme.surfaceText
-                            }
-                            StyledText {
-                                width: parent.width
-                                horizontalAlignment: Text.AlignHCenter
-                                text: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
-                                wrapMode: Text.WordWrap
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceVariantText
-                            }
-                            Row {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                spacing: Theme.spacingS
-                                DButton {
-                                    text: I18n.trFor("kotaBar", "Open on GitHub")
-                                    iconName: "open_in_new"
-                                    onClicked: Qt.openUrlExternally(root.repoUrl)
+                            Column {
+                                id: supportCol
+                                anchors.centerIn: parent
+                                width: parent.width - Theme.spacingL * 2
+                                spacing: Theme.spacingM
+
+                                DSVGIcon {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    source: root.iconDir + "github.svg"
+                                    size: Theme.iconSizeLarge * 2
+                                    colorOverride: Theme.surfaceText
+                                    asynchronous: false
                                 }
-                                DButton {
-                                    text: I18n.trFor("kotaBar", "Report a problem")
-                                    iconName: "bug_report"
-                                    variant: "outlined"
-                                    onClicked: Qt.openUrlExternally(root.repoUrl + "/issues")
+                                StyledText {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.pluginVersion ? "kotabar " + root.pluginVersion : "kotabar"
+                                    font.pixelSize: Theme.fontSizeLarge
+                                    font.weight: Font.Medium
+                                    color: Theme.surfaceText
+                                }
+                                StyledText {
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
+                                    wrapMode: Text.WordWrap
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceVariantText
+                                }
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    spacing: Theme.spacingS
+                                    DButton {
+                                        text: I18n.trFor("kotaBar", "Open on GitHub")
+                                        iconName: "open_in_new"
+                                        onClicked: Qt.openUrlExternally(root.repoUrl)
+                                    }
+                                    DButton {
+                                        text: I18n.trFor("kotaBar", "Report a problem")
+                                        iconName: "bug_report"
+                                        variant: "outlined"
+                                        onClicked: Qt.openUrlExternally(root.repoUrl + "/issues")
+                                    }
                                 }
                             }
                         }
