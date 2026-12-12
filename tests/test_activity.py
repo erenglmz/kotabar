@@ -23,8 +23,9 @@ def asst(mid, ts, inp=10, cache_w=0, cache_r=1000, out=5, model="claude-opus-5-5
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self._env = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "TZ")}
+        self._env = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "TZ", "XDG_STATE_HOME")}
         os.environ["CLAUDE_CONFIG_DIR"] = self.tmp
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp, "state")   # no account list: the default folder
         os.environ["TZ"] = "Europe/Istanbul"
         time.tzset()
         self.proj = os.path.join(self.tmp, "projects", "-home-x")
@@ -239,6 +240,72 @@ class CoverageTest(Base):
         store = self.collect()
         self.assertEqual(store["since"], activity.local_day(time.time()))
         self.assertEqual(store.get("days"), {})
+
+
+class AccountsTest(Base):
+    """Several Claude accounts: the grid draws their sum; the primary account keeps the period."""
+
+    def setUp(self):
+        super().setUp()
+        self.alt = os.path.join(self.tmp, "alt")
+        self.alt_proj = os.path.join(self.alt, "projects", "-home-y")
+        os.makedirs(self.alt_proj)
+        state = os.path.join(self.tmp, "state", "kotabar")
+        os.makedirs(state)
+        self.config = os.path.join(state, "config.json")
+        self.follow(alt_enabled=True)
+
+    def follow(self, alt_enabled=True, alt=True):
+        items = [{"id": "claude", "provider": "claude", "name": "main", "dir": "", "color": "orange",
+                  "enabled": True}]
+        if alt:
+            items.append({"id": "claude-alt", "provider": "claude", "name": "alt", "dir": self.alt,
+                          "color": "blue", "enabled": alt_enabled})
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": items}, fh)
+
+    def write_alt(self, lines):
+        with open(os.path.join(self.alt_proj, "s.jsonl"), "w") as fh:
+            fh.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_sum_with_per_account_breakdown(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0),
+                        asst("a2", "2026-12-02T11:00:00Z", inp=7, out=0)])
+        store = self.collect()
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 140)
+        self.assertEqual(store["days"]["2026-12-01"]["responses"], 2)
+        self.assertEqual(store["days"]["2026-12-01"]["by_account"], {"claude": 100, "claude-alt": 40})
+        self.assertEqual(store["days"]["2026-12-02"]["tokens"], 7)
+        self.assertEqual(store["accounts"]["claude-alt"]["days"]["2026-12-02"]["tokens"], 7)
+
+    def test_turning_an_account_off_leaves_it_out_and_removing_forgets_it(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0)])
+        store = self.collect()
+        self.follow(alt_enabled=False)
+        self.collect(store, force=False)
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 100)
+        self.assertNotIn("by_account", store["days"]["2026-12-01"])
+        self.assertIn("claude-alt", store["accounts"])      # kept while it is only turned off
+        self.follow(alt=False)
+        self.collect(store, force=False)
+        self.assertNotIn("claude-alt", store["accounts"])
+
+    def test_the_primary_account_keeps_the_period_and_coverage(self):
+        self.write("a.jsonl", [asst("m1", "2026-11-20T10:00:00Z")])
+        self.write_alt([past_due("2026-11-25T09:00:00Z")])   # alt's lapse is not main's
+        store = self.collect()
+        self.assertEqual(store["since"], store["accounts"]["claude"]["since"])
+        self.assertNotIn("last_err", store["days"].get("2026-11-25", {}))
+        nosub, _ = activity.subscription(store["days"], "2026-11-26")
+        self.assertNotIn("2026-11-25", nosub)
+
+    def test_old_single_account_record_moves_to_the_default_account(self):
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        store = self.collect(dict(old))
+        self.assertEqual(store["accounts"]["claude"]["days"]["2026-10-02"]["tokens"], 999)
+        self.assertEqual(store["days"]["2026-10-02"]["tokens"], 999)     # a deleted log's day survives
 
 
 if __name__ == "__main__":

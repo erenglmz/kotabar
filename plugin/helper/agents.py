@@ -68,11 +68,6 @@ def _cache(kind, path, now):
 
 # ---------------------------------------------------------------- helpers
 
-def claude_dir():
-    """The default account's Claude Code folder (the usage grid still reads only this one)."""
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-
-
 def claude_dirs():
     """[(account id, folder)] of every followed Claude account (accounts.py)."""
     return accounts.folders("claude")
