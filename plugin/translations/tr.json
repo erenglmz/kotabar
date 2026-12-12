@@ -136,5 +136,47 @@
     },
     "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": {
         "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": "Eklenti kotayı Claude Code'un ve Codex'in kendi girişinden okur. İkisinden birini kurup bir kez giriş yap, sonra eklentiyi yeniden aç."
+    },
+    "Accounts": {
+        "Accounts": "Hesaplar"
+    },
+    "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": {
+        "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": "Her Claude Code veya Codex girişinin kendi klasörü vardır. kotabar bu klasörleri yalnızca okur; giriş yapmaz, onları değiştirmez."
+    },
+    "Name and color": {
+        "Name and color": "İsim ve renk"
+    },
+    "Stop following": {
+        "Stop following": "Takibi bırak"
+    },
+    "Not logged in. Log in once in a terminal:": {
+        "Not logged in. Log in once in a terminal:": "Giriş yapılmamış. Terminalde bir kez giriş yap:"
+    },
+    "Same login as another account; its usage would be counted twice.": {
+        "Same login as another account; its usage would be counted twice.": "Başka bir hesapla aynı giriş; kullanımı iki kez sayılır."
+    },
+    "Name": {
+        "Name": "İsim"
+    },
+    "Found on this computer": {
+        "Found on this computer": "Bu bilgisayarda bulunanlar"
+    },
+    "Add": {
+        "Add": "Ekle"
+    },
+    "Another login folder, e.g. ~/.claude-work": {
+        "Another login folder, e.g. ~/.claude-work": "Başka bir giriş klasörü, ör. ~/.claude-is"
+    },
+    "There is no Claude Code or Codex login in this folder.": {
+        "There is no Claude Code or Codex login in this folder.": "Bu klasörde Claude Code veya Codex girişi yok."
+    },
+    "This folder is already followed.": {
+        "This folder is already followed.": "Bu klasör zaten takip ediliyor."
+    },
+    "The account list could not be changed.": {
+        "The account list could not be changed.": "Hesap listesi değiştirilemedi."
+    },
+    "To follow a second Claude subscription, log in to it once in a folder of its own:": {
+        "To follow a second Claude subscription, log in to it once in a folder of its own:": "İkinci bir Claude aboneliğini takip etmek için ona kendi klasöründe bir kez giriş yap:"
     }
 }

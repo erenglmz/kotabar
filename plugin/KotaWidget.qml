@@ -135,7 +135,41 @@ PluginComponent {
         return flatten(agTree, 0).map(r => r.node).filter(n => n.status === "running" || n.status === "waiting");
     }
 
-    // Does this provider (claude / codex) have a running agent: its bar logo pulses
+    // Accounts: with more than one account of a provider, each account's logo, card and agents take
+    // the account's color (one of Dux's accent slots, chosen in the settings). With one account the
+    // look stays as it always was.
+    function accent(slot) {
+        const a = Theme.accents ? Theme.accents[slot] : null;
+        return a ? a.container : Theme.primary;
+    }
+    function accountId(p) {
+        return p && p.account ? p.account.id : (p ? p.id : "");
+    }
+    function multiAccount(providerId) {
+        return providers.filter(p => p.id === providerId).length > 1;
+    }
+    function provTint(p) {
+        return p && p.account && multiAccount(p.id) ? accent(p.account.color) : null;
+    }
+    function provTitle(p) {
+        if (!p.account || !multiAccount(p.id) || p.account.name === p.name)
+            return p.name;
+        return p.account.name + "  ·  " + p.name;
+    }
+    function nodeAccount(n) {
+        return n.account || (n.kind === "codex" ? "codex" : "claude");
+    }
+    function agentTint(n) {
+        const p = providers.find(x => accountId(x) === nodeAccount(n));
+        return provTint(p);
+    }
+    // Does this account have a running agent: its bar logo pulses
+    function accountBusy(p) {
+        const id = accountId(p);
+        return runningNodes().some(n => nodeAccount(n) === id);
+    }
+
+    // Does this provider (claude / codex) have a running agent
     function providerBusy(id) {
         return runningNodes().some(n => (n.kind === "codex") === (id === "codex"));
     }
@@ -372,8 +406,9 @@ PluginComponent {
         property string which
         // While that provider's agent runs, the logo gently pulses in the theme's accent color
         property bool pulsing: false
+        property var tint: null            // the account's color when a provider has several accounts
         source: root.logoFor(which)
-        colorOverride: pulsing ? Theme.primary : Theme.widgetIconColor
+        colorOverride: tint ? tint : (pulsing ? Theme.primary : Theme.widgetIconColor)
         asynchronous: false
 
         SequentialAnimation on opacity {
@@ -431,7 +466,8 @@ PluginComponent {
 
                     Logo {
                         which: group.prov ? group.prov.id : ""
-                        pulsing: root.agRunning > 0 && !!group.prov && root.providerBusy(group.prov.id)
+                        tint: root.provTint(group.prov)
+                        pulsing: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
                         size: root.iconSize
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -515,7 +551,8 @@ PluginComponent {
 
                     Logo {
                         which: vgroup.prov ? vgroup.prov.id : ""
-                        pulsing: root.agRunning > 0 && !!vgroup.prov && root.providerBusy(vgroup.prov.id)
+                        tint: root.provTint(vgroup.prov)
+                        pulsing: root.agRunning > 0 && !!vgroup.prov && root.accountBusy(vgroup.prov)
                         size: root.iconSize
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
@@ -828,12 +865,12 @@ PluginComponent {
                     DSVGIcon {
                         source: root.logoFor(card.p.id)
                         size: Theme.iconSizeSmall
-                        colorOverride: Theme.primary
+                        colorOverride: root.provTint(card.p) || Theme.primary
                         asynchronous: false
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     StyledText {
-                        text: card.p.name + (card.p.plan ? "  ·  " + card.p.plan : "")
+                        text: root.provTitle(card.p) + (card.p.plan ? "  ·  " + card.p.plan : "")
                         font.pixelSize: Theme.fontSizeMedium
                         font.weight: Font.Medium
                         color: Theme.surfaceText
@@ -948,7 +985,7 @@ PluginComponent {
                         DSVGIcon {
                             source: root.agentLogo(ar.node)
                             size: Theme.iconSizeSmall
-                            colorOverride: ar.done ? Theme.surfaceVariantText : Theme.primary
+                            colorOverride: ar.done ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
                             asynchronous: false
                             anchors.verticalCenter: parent.verticalCenter
                         }

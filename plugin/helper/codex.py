@@ -50,14 +50,15 @@ ERRORS = {
 
 # ---------------------------------------------------------------- outside world
 
-def codex_home():
-    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+def codex_home(home=None):
+    """The account's Codex folder; None is the default account."""
+    return home or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 
 
-def read_auth():
+def read_auth(home=None):
     """→ None (no ChatGPT login) | {"token": str, "account_id": str|None}."""
     try:
-        with open(os.path.join(codex_home(), "auth.json")) as fh:
+        with open(os.path.join(codex_home(home), "auth.json")) as fh:
             data = json.load(fh)
     except (OSError, ValueError):
         return None
@@ -75,14 +76,15 @@ def find_cli():
     return shutil.which("codex")
 
 
-def run_app_server(cli, timeout=APP_SERVER_TIMEOUT):
+def run_app_server(cli, timeout=APP_SERVER_TIMEOUT, home=None):
     """A single read over `codex app-server` stdio JSON-RPC → result dict | None. Calls no model.
 
     Reading never blocks (`select` + `os.read`, its own line buffer); the time limit is strict on a
     monotonic clock: even if the server writes half a line and hangs, the process is killed at `timeout`."""
     try:
+        env = dict(os.environ, CODEX_HOME=home) if home else None
         p = subprocess.Popen([cli, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL)
+                             stderr=subprocess.DEVNULL, env=env)
     except OSError:
         return None
     deadline = time.monotonic() + timeout
@@ -146,12 +148,12 @@ def run_app_server(cli, timeout=APP_SERVER_TIMEOUT):
 FULL_SCAN_EVERY = 60         # the whole session history is globbed at most this often (s)
 RECENT_KEEP = 10             # newest files from the last full scan, checked every round
 
-_scan_cache = {"at": None, "recent": []}
+_scan_caches = {}   # Codex folder → {"at": last full scan, "recent": newest files then}
 
 
 def reset():
     """For tests: forget the session file cache."""
-    _scan_cache.update(at=None, recent=[])
+    _scan_caches.clear()
 
 
 def _newest(paths, limit):
@@ -165,27 +167,28 @@ def _newest(paths, limit):
     return [f for _, f in stamped[:limit]]
 
 
-def _recent_day_dirs(now):
+def _recent_day_dirs(now, home=None):
     """Codex files a session under sessions/YYYY/MM/DD of its start day: today and yesterday,
     local and UTC, cover every session started since the last full scan."""
     days = set()
     for t in (now, now - 86400):
         days.add(time.strftime("%Y/%m/%d", time.localtime(t)))
         days.add(time.strftime("%Y/%m/%d", time.gmtime(t)))
-    return [os.path.join(codex_home(), "sessions", d) for d in sorted(days)]
+    return [os.path.join(codex_home(home), "sessions", d) for d in sorted(days)]
 
 
-def rollout_paths(limit=ROLLOUT_FILES, now=None):
+def rollout_paths(limit=ROLLOUT_FILES, now=None, home=None):
     """Newest session logs. The whole history is globbed at most every FULL_SCAN_EVERY seconds;
     in between only the files that were newest then and the recent day folders are checked (a
     resumed old session keeps writing to its old file, so the full scan still runs)."""
     now = time.time() if now is None else now
-    if _scan_cache["at"] is None or now - _scan_cache["at"] >= FULL_SCAN_EVERY:
-        files = glob.glob(os.path.join(codex_home(), "sessions", "*", "*", "*", "rollout-*.jsonl"))
-        _scan_cache.update(at=now, recent=_newest(files, RECENT_KEEP))
-        return _scan_cache["recent"][:limit]
-    fresh = [f for d in _recent_day_dirs(now) for f in glob.glob(os.path.join(d, "rollout-*.jsonl"))]
-    return _newest(_scan_cache["recent"] + fresh, limit)
+    cache = _scan_caches.setdefault(codex_home(home), {"at": None, "recent": []})
+    if cache["at"] is None or now - cache["at"] >= FULL_SCAN_EVERY:
+        files = glob.glob(os.path.join(codex_home(home), "sessions", "*", "*", "*", "rollout-*.jsonl"))
+        cache.update(at=now, recent=_newest(files, RECENT_KEEP))
+        return cache["recent"][:limit]
+    fresh = [f for d in _recent_day_dirs(now, home) for f in glob.glob(os.path.join(d, "rollout-*.jsonl"))]
+    return _newest(cache["recent"] + fresh, limit)
 
 
 def read_tail(path, size=TAIL_BYTES):
@@ -209,6 +212,13 @@ class Deps:
         self.now, self.http, self.read_auth = now, http, read_auth
         self.cli, self.app_server = cli, app_server
         self.rollouts = rollouts or (lambda: [read_tail(p) for p in rollout_paths()])
+
+    @classmethod
+    def for_account(cls, home=None):
+        """The real outside world of one account (None: the default account)."""
+        return cls(read_auth=lambda: read_auth(home),
+                   app_server=lambda cli: run_app_server(cli, home=home),
+                   rollouts=lambda: [read_tail(p) for p in rollout_paths(home=home)])
 
 
 # ---------------------------------------------------------------- windows
@@ -480,10 +490,10 @@ def due(store, now):
     return now - last >= _floor(store, False), False
 
 
-def signature():
+def signature(home=None):
     """Signature of the log files and the login file; a change triggers collection."""
     sig = []
-    for p in rollout_paths(1) + [os.path.join(codex_home(), "auth.json")]:
+    for p in rollout_paths(1, home=home) + [os.path.join(codex_home(home), "auth.json")]:
         try:
             st = os.stat(p)
             sig.append((p, st.st_mtime_ns, st.st_size))

@@ -28,6 +28,7 @@ import json
 import os
 import time
 
+import accounts
 from common import cache_dir, iso, num, parse_iso, read_json, state_dir
 
 SUBAGENT_STALE = 15 * 60     # unfinished subagent silent this long with its main session idle = stalled
@@ -68,7 +69,13 @@ def _cache(kind, path, now):
 # ---------------------------------------------------------------- helpers
 
 def claude_dir():
+    """The default account's Claude Code folder (the usage grid still reads only this one)."""
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def claude_dirs():
+    """[(account id, folder)] of every followed Claude account (accounts.py)."""
+    return accounts.folders("claude")
 
 
 def probe_dir():
@@ -379,7 +386,8 @@ def claude_sessions():
     """Live Claude sessions (excluding our own token refresh process)."""
     out = []
     probe = probe_dir()
-    for f in glob.glob(os.path.join(claude_dir(), "sessions", "*.json")):
+    files = [(aid, f) for aid, d in claude_dirs() for f in glob.glob(os.path.join(d, "sessions", "*.json"))]
+    for aid, f in files:
         r = read_json(f)
         if not isinstance(r, dict):
             continue
@@ -390,7 +398,7 @@ def claude_sessions():
             continue
         if not _alive(pid, r.get("procStart")):
             continue
-        out.append({"pid": pid, "sid": sid, "status": r.get("status"), "name": r.get("name"),
+        out.append({"pid": pid, "sid": sid, "account": aid, "status": r.get("status"), "name": r.get("name"),
                     "kind": r.get("kind"), "cwd": r.get("cwd"),
                     "status_since": (num(r.get("statusUpdatedAt")) or 0) / 1000 or None,
                     "started": (num(r.get("startedAt")) or 0) / 1000 or None})
@@ -398,14 +406,19 @@ def claude_sessions():
 
 
 def find_claude_transcript(sid):
-    hits = glob.glob(os.path.join(claude_dir(), "projects", "*", f"{sid}.jsonl"))
-    return hits[0] if hits else None
+    for _, d in claude_dirs():        # session ids are unique across accounts
+        hits = glob.glob(os.path.join(d, "projects", "*", f"{sid}.jsonl"))
+        if hits:
+            return hits[0]
+    return None
 
 
 def claude_subagents(sid):
     """→ [(agent_id, meta, transcript_path)] the subagents of this session."""
     out = []
-    for m in glob.glob(os.path.join(claude_dir(), "projects", "*", sid, "subagents", "agent-*.meta.json")):
+    metas = [m for _, d in claude_dirs()
+             for m in glob.glob(os.path.join(d, "projects", "*", sid, "subagents", "agent-*.meta.json"))]
+    for m in metas:
         meta = read_json(m)
         if not isinstance(meta, dict):
             meta = None  # unreadable right now (may be mid-write): keep the previous state
@@ -526,7 +539,7 @@ def collect(store, deps=None, force=False):
                      started_at=start if status != "idle" else None,
                      # Duration is this turn's; tokens are this turn's only too (not the session total)
                      tokens=turn_tokens(info, start) if status != "idle" else None,
-                     pid=s["pid"], since_raw=since, transcript=path)
+                     pid=s["pid"], since_raw=since, transcript=path, account=s.get("account"))
         live[root["id"]] = root
         # Turn finished (running → idle): the turn moves to finished with its own duration and tokens.
         # Each turn is its own row; the next turn does not merge with it even on the same model.
@@ -552,7 +565,7 @@ def collect(store, deps=None, force=False):
                          model=sinfo.get("model") or None, effort=sinfo.get("effort"),
                          status="done" if finished else "running",
                          started_at=sinfo.get("first_ts"), tokens=sinfo.get("tokens"),
-                         parent=root["id"], agent_type=meta.get("agentType"))
+                         parent=root["id"], agent_type=meta.get("agentType"), account=root.get("account"))
             if finished:
                 node["finished_at"] = deps.mtime(mpath) or now
             live[node["id"]] = node
@@ -578,7 +591,7 @@ def collect(store, deps=None, force=False):
                      effort=info.get("effort"), status="running",
                      started_at=info.get("start"), tokens=info.get("tokens"),
                      parent=f"claude:{parent_sid}" if parent_sid else None,
-                     rollout=path)
+                     rollout=path, account=accounts.owner(path, "codex"))
         live[node["id"]] = node
 
     _settle(store, live, deps, now, turns_done)
@@ -678,7 +691,7 @@ def signature():
     """Claude Code rewrites a session file when its status changes: a session going busy, a new
     session or a closed one triggers a scan without waiting for IDLE_SCAN."""
     sig = []
-    for p in sorted(glob.glob(os.path.join(claude_dir(), "sessions", "*.json"))):
+    for p in sorted(f for _, d in claude_dirs() for f in glob.glob(os.path.join(d, "sessions", "*.json"))):
         try:
             st = os.stat(p)
             sig.append((p, st.st_mtime_ns, st.st_size))
@@ -704,7 +717,7 @@ def _public(n, now):
     # If it were, the state would change every round and be written to disk and sent to the panel every two seconds.
     dur = int(end - start) if start and end else None
     out = {k: n.get(k) for k in ("id", "kind", "name", "model", "model_label", "effort", "status",
-                                  "tokens", "parent", "agent_type")}
+                                  "tokens", "parent", "agent_type", "account")}
     out.update(started_at=iso(start), finished_at=iso(end), duration_seconds=dur)
     return out
 

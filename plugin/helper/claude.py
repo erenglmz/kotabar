@@ -52,13 +52,14 @@ ERRORS = {
 
 # ---------------------------------------------------------------- outside world
 
-def config_dir():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+def config_dir(folder=None):
+    """The account's Claude Code folder; None is the default account."""
+    return folder or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
-def read_credentials():
+def read_credentials(folder=None):
     """→ None (no login) | {"token": str|None, "expires_at": float|None}."""
-    path = os.path.join(config_dir(), ".credentials.json")
+    path = os.path.join(config_dir(folder), ".credentials.json")
     try:
         with open(path) as fh:
             data = json.load(fh)
@@ -79,9 +80,10 @@ def find_cli():
     return shutil.which("claude")
 
 
-def run_renewal(cli):
+def run_renewal(cli, folder=None):
     """`claude -p` with empty stdin: refreshes an old token on startup and, having no input,
-    exits without calling a model. Output is discarded (in case the token is echoed)."""
+    exits without calling a model. Output is discarded (in case the token is echoed).
+    For an added account (`folder`) Claude Code is pointed at that account's folder."""
     probe = os.path.join(cache_dir(), "claude-probe")
     os.makedirs(probe, exist_ok=True)
     # When run from inside a Claude Code session, the child process uses the parent session's id
@@ -89,6 +91,8 @@ def run_renewal(cli):
     # Claude Code looks for its settings file in the wrong place (happened on 2026-11-17).
     env = {k: v for k, v in os.environ.items()
            if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")}
+    if folder:
+        env["CLAUDE_CONFIG_DIR"] = folder
     env["PWD"] = probe
     try:
         subprocess.run([cli, *RENEW_ARGS], cwd=probe, env=env,
@@ -98,13 +102,17 @@ def run_renewal(cli):
         pass
 
 
-def observation_path():
+def observation_path(account_id=None):
     """Status line observation file. Schema (shared with the limit skill):
-    {"epoch": s, "five": %, "seven": %, "five_reset": s?, "seven_reset": s?}"""
+    {"epoch": s, "five": %, "seven": %, "five_reset": s?, "seven_reset": s?}
+    Each added account has its own file (`claude-usage.<id>.json`): two accounts' percentages
+    must never land in the same file."""
     custom = os.environ.get("KOTABAR_CLAUDE_OBSERVATION")
-    if custom:
-        return custom
-    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "claude-usage.json")
+    base = custom or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "claude-usage.json")
+    if not account_id:
+        return base
+    root, ext = os.path.splitext(base)
+    return f"{root}.{account_id}{ext}"
 
 
 def read_observation(path=None):
@@ -137,6 +145,12 @@ class Deps:
                  cli=find_cli, renew=run_renewal, observation=read_observation):
         self.now, self.http, self.read_creds = now, http, read_creds
         self.cli, self.renew, self.observation = cli, renew, observation
+
+    @classmethod
+    def for_account(cls, folder=None, account_id=None):
+        """The real outside world of one account (None, None: the default account)."""
+        return cls(read_creds=lambda: read_credentials(folder), renew=lambda cli: run_renewal(cli, folder),
+                   observation=lambda: read_observation(observation_path(account_id)))
 
 
 # ---------------------------------------------------------------- response parsing
@@ -381,10 +395,10 @@ def due(store, now):
     return now - last >= _floor(store, False), False
 
 
-def signature():
+def signature(folder=None, account_id=None):
     """Signature of the watched local files; a change triggers collection."""
     sig = []
-    for p in (observation_path(), os.path.join(config_dir(), ".credentials.json")):
+    for p in (observation_path(account_id), os.path.join(config_dir(folder), ".credentials.json")):
         try:
             st = os.stat(p)
             sig.append((st.st_mtime_ns, st.st_size))

@@ -1,0 +1,216 @@
+"""Accounts: which Claude Code and Codex logins kotabar follows.
+
+An account is one login folder of a provider: Claude Code's `CLAUDE_CONFIG_DIR` (default `~/.claude`)
+or Codex's `CODEX_HOME` (default `~/.codex`). kotabar never logs in and never writes to these
+folders; it only reads them. Someone with two Claude subscriptions runs Claude Code with two
+config folders, and adds both here.
+
+The list lives in `config.json` (state folder) under "accounts":
+
+    {"id": "claude", "provider": "claude", "name": "Claude", "dir": "", "color": "orange", "enabled": true}
+
+- `dir` "" means the provider's default folder (the environment variable, else the default path).
+  The default accounts keep the ids "claude" and "codex", so their state files stay where they were.
+- `color` is one of Dux's accent slots (ACCENTS); the interface turns it into a theme color.
+- Without an "accounts" key every provider's default account is followed, as before accounts existed.
+"""
+import base64
+import glob
+import json
+import os
+import re
+
+from common import read_json, state_dir
+
+PROVIDERS = ("claude", "codex")
+ACCENTS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink")
+DEFAULT_COLOR = {"claude": "orange", "codex": "teal"}
+DEFAULT_NAME = {"claude": "Claude", "codex": "Codex"}
+LOGIN_FILE = {"claude": ".credentials.json", "codex": "auth.json"}
+NAME_MAX = 24
+
+
+def default_dir(provider):
+    if provider == "claude":
+        return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+
+def resolve_dir(acc):
+    d = acc.get("dir") or ""
+    return os.path.realpath(os.path.expanduser(d)) if d else default_dir(acc["provider"])
+
+
+def is_default(acc):
+    return not acc.get("dir")
+
+
+def default_accounts():
+    return [{"id": p, "provider": p, "name": DEFAULT_NAME[p], "dir": "", "color": DEFAULT_COLOR[p],
+             "enabled": True} for p in PROVIDERS]
+
+
+def _clean(acc):
+    """A stored entry → a valid account, or None. Unknown fields are dropped, bad values defaulted."""
+    if not isinstance(acc, dict) or acc.get("provider") not in PROVIDERS:
+        return None
+    aid = acc.get("id")
+    if not isinstance(aid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", aid):
+        return None
+    p = acc["provider"]
+    name = acc.get("name") if isinstance(acc.get("name"), str) and acc["name"].strip() else DEFAULT_NAME[p]
+    d = acc.get("dir") if isinstance(acc.get("dir"), str) else ""
+    return {"id": aid, "provider": p, "name": name.strip()[:NAME_MAX], "dir": d,
+            "color": acc.get("color") if acc.get("color") in ACCENTS else DEFAULT_COLOR[p],
+            "enabled": acc.get("enabled") is not False}
+
+
+def from_config(cfg):
+    """config.json content → account list (defaults when there is no list)."""
+    raw = cfg.get("accounts") if isinstance(cfg, dict) else None
+    if not isinstance(raw, list):
+        return default_accounts()
+    out, seen = [], set()
+    for a in raw:
+        a = _clean(a)
+        if a and a["id"] not in seen:
+            seen.add(a["id"])
+            out.append(a)
+    return out
+
+
+def folder_label(folder, provider):
+    """`~/.claude-alt` → "alt": the part of the folder name that tells accounts apart."""
+    base = os.path.basename(os.path.normpath(folder)).lstrip(".")
+    for prefix in (provider + "-", provider + "_", provider):
+        if base.startswith(prefix):
+            base = base[len(prefix):]
+            break
+    return base
+
+
+def new_id(provider, name, taken):
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24] or "account"
+    base = f"{provider}-{slug}"
+    aid, n = base, 2
+    while aid in taken or aid in PROVIDERS:
+        aid, n = f"{base}-{n}", n + 1
+    return aid
+
+
+def configured():
+    """The account list from config.json (the same file the helper's `accounts` command writes)."""
+    cfg = read_json(os.path.join(state_dir(), "config.json"), {})
+    return from_config(cfg if isinstance(cfg, dict) else {})
+
+
+def folders(provider, items=None):
+    """[(account id, folder)] of the provider's followed accounts. With no account of the provider in
+    the list at all, its default folder (agent tracking worked before accounts existed)."""
+    items = configured() if items is None else items
+    mine = [a for a in items if a["provider"] == provider]
+    if not mine:
+        return [(provider, default_dir(provider))]
+    return [(a["id"], resolve_dir(a)) for a in mine if a["enabled"]]
+
+
+def owner(path, provider, items=None):
+    """The account whose folder holds `path` (e.g. a Codex session log), or None."""
+    if not path:
+        return None
+    real = os.path.realpath(path)
+    for aid, folder in folders(provider, items):
+        if real.startswith(os.path.realpath(folder) + os.sep):
+            return aid
+    return None
+
+
+# ---------------------------------------------------------------- identity (read-only)
+
+def _jwt_claims(token):
+    """Payload of a JWT, without verifying it (only to show which account a folder holds)."""
+    try:
+        part = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (AttributeError, IndexError, ValueError):
+        return {}
+
+
+def identity(provider, folder, default=False):
+    """Who is logged in a folder → {"logged_in", "email", "plan", "uid"}. Tokens are never returned."""
+    out = {"logged_in": False, "email": None, "plan": None, "uid": None}
+    login = read_json(os.path.join(folder, LOGIN_FILE[provider]))
+    if not isinstance(login, dict):
+        return out
+    if provider == "claude":
+        oauth = login.get("claudeAiOauth")
+        if not isinstance(oauth, dict):
+            return out
+        out["logged_in"] = True
+        out["plan"] = oauth.get("subscriptionType") if isinstance(oauth.get("subscriptionType"), str) else None
+        # Claude Code keeps the profile next to the folder for the default (~/.claude.json), inside it otherwise
+        prof_path = (os.path.expanduser("~/.claude.json") if default and not os.environ.get("CLAUDE_CONFIG_DIR")
+                     else os.path.join(folder, ".claude.json"))
+        prof = read_json(prof_path)
+        prof = prof.get("oauthAccount") if isinstance(prof, dict) else None
+        if isinstance(prof, dict):
+            out["email"] = prof.get("emailAddress") if isinstance(prof.get("emailAddress"), str) else None
+            out["uid"] = prof.get("accountUuid") if isinstance(prof.get("accountUuid"), str) else None
+        return out
+    tokens = login.get("tokens")
+    if not isinstance(tokens, dict):
+        return out
+    out["logged_in"] = True
+    claims = _jwt_claims(tokens.get("id_token"))
+    auth = claims.get("https://api.openai.com/auth") if isinstance(claims, dict) else None
+    out["email"] = claims.get("email") if isinstance(claims.get("email"), str) else None
+    if isinstance(auth, dict):
+        plan = auth.get("chatgpt_plan_type")
+        out["plan"] = plan if isinstance(plan, str) else None
+    uid = tokens.get("account_id")
+    out["uid"] = uid if isinstance(uid, str) else None
+    return out
+
+
+# ---------------------------------------------------------------- discovery
+
+def candidate_dirs(provider):
+    """Folders that may hold a login of the provider: the default and `~/.claude*` / `~/.codex*`."""
+    dirs = [default_dir(provider)]
+    pattern = os.path.join(os.path.expanduser("~"), ".claude*" if provider == "claude" else ".codex*")
+    for d in sorted(glob.glob(pattern)):
+        if os.path.isdir(d) and os.path.isfile(os.path.join(d, LOGIN_FILE[provider])):
+            dirs.append(d)
+    out, seen = [], set()
+    for d in dirs:
+        r = os.path.realpath(d)
+        if r not in seen:
+            seen.add(r)
+            out.append(r)
+    return out
+
+
+def listing(accounts):
+    """Configured accounts with their identity, plus logged-in folders not yet added ("found").
+    `duplicate_of` marks an account whose login is the same as an earlier one (counted twice otherwise)."""
+    configured, by_uid = [], {}
+    used = set()
+    for a in accounts:
+        folder = resolve_dir(a)
+        used.add((a["provider"], folder))
+        ident = identity(a["provider"], folder, is_default(a))
+        key = (a["provider"], ident["uid"]) if ident["uid"] else None
+        dup = by_uid.get(key) if key else None
+        if key and dup is None:
+            by_uid[key] = a["id"]
+        configured.append({**a, "path": folder, **ident, "duplicate_of": dup})
+    found = []
+    for p in PROVIDERS:
+        for folder in candidate_dirs(p):
+            if (p, folder) in used:
+                continue
+            ident = identity(p, folder, folder == os.path.realpath(default_dir(p)))
+            if ident["logged_in"]:
+                found.append({"provider": p, "path": folder, "default": folder == os.path.realpath(default_dir(p)),
+                              **ident, "duplicate_of": by_uid.get((p, ident["uid"])) if ident["uid"] else None})
+    return {"accounts": configured, "found": found, "colors": list(ACCENTS)}

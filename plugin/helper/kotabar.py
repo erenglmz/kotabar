@@ -9,6 +9,10 @@
     python3 -I kotabar.py status              human-readable summary (for debugging)
     python3 -I kotabar.py json                state JSON (recomputed for the current time)
     python3 -I kotabar.py seen                panel was seen (recently finished agents are cleared)
+    python3 -I kotabar.py accounts [--json]   followed accounts and logged-in folders not yet added
+    python3 -I kotabar.py accounts add claude|codex|auto FOLDER [--name N] [--color C]
+    python3 -I kotabar.py accounts set ID [--name N] [--color C] [--enabled true|false]
+    python3 -I kotabar.py accounts remove ID
     python3 -I kotabar.py statusline [-- COMMAND...]
                                               Claude Code status line wrapper (optional): writes the
                                               quota from its input to the observation file, then runs
@@ -25,8 +29,10 @@ Exits when the parent process (the shell) dies.
 State: $XDG_STATE_HOME/kotabar/ (default ~/.local/state/kotabar/)
   state.json     the single file the interface reads
   config.json    disabled providers (from the plugin settings; the watcher writes it at startup)
+                 and the followed accounts (accounts.py; changed with `accounts`)
   activity.json  daily Claude Code activity (activity.py; the source of the usage grid)
-  claude.json    provider internal state (backoff, refresh attempts, last reading; no tokens)
+  claude.json    provider internal state (backoff, refresh attempts, last reading; no tokens);
+                 one file per account, named after its id (claude.json, codex.json, claude-alt.json...)
 
 Standard Python only. A lock guarantees a single collector; a `watch` started while the lock is
 held becomes a follower: it does not collect, it only forwards the state file to stdout as it changes.
@@ -40,6 +46,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
+import accounts as accts  # noqa: E402
 import agents  # noqa: E402
 import claude  # noqa: E402
 import codex  # noqa: E402
@@ -86,9 +93,51 @@ def set_disabled(names):
     set_config(disabled=names)
 
 
+def account_list():
+    return accts.from_config(read_config())
+
+
+def save_accounts(items):
+    cfg = read_config()
+    cfg["accounts"] = items
+    write_json(config_path(), cfg)
+
+
+class Source:
+    """One account of a networked provider, shaped like a collector module for the watcher."""
+
+    def __init__(self, acc):
+        self.acc = acc
+        self.mod = PROVIDERS[acc["provider"]]
+        self.folder = None if accts.is_default(acc) else accts.resolve_dir(acc)
+        self.obs_id = None if accts.is_default(acc) else acc["id"]
+
+    def deps(self):
+        if self.mod is claude:
+            return claude.Deps.for_account(self.folder, self.obs_id)
+        return codex.Deps.for_account(self.folder)
+
+    def signature(self):
+        return claude.signature(self.folder, self.obs_id) if self.mod is claude else codex.signature(self.folder)
+
+    def due(self, store, now):
+        return self.mod.due(store, now)
+
+    def collect(self, store, force=False):
+        return self.mod.collect(store, deps=self.deps(), force=force)
+
+    def view(self, store, now):
+        v = self.mod.view(store, now)
+        if v is not None:
+            a = self.acc
+            v["account"] = {"id": a["id"], "name": a["name"], "color": a["color"], "default": accts.is_default(a)}
+        return v
+
+
 def enabled_providers():
+    """Followed accounts of the providers that are not disabled → {account id: Source}."""
     off = disabled_providers()
-    return {n: m for n, m in PROVIDERS.items() if n not in off}
+    return {a["id"]: Source(a) for a in account_list() if a["enabled"] and a["provider"] not in off}
 
 
 def load_store(name):
@@ -146,14 +195,16 @@ def _usage_grid(now):
 def build_state(now=None):
     now = time.time() if now is None else now
     providers = []
-    for name, mod in enabled_providers().items():
+    for name, src in enabled_providers().items():
         try:
-            v = mod.view(load_store(name), now)
+            v = src.view(load_store(name), now)
         except Exception as e:  # broken internal state: that provider is hidden this round
             _log(name, e)
             v = None
         if v is not None:
             providers.append(v)
+    order = list(PROVIDERS)
+    providers.sort(key=lambda v: order.index(v["id"]))   # a provider's accounts side by side, in list order
     try:
         ag = agents.view(load_store("agents"), now)
     except Exception as e:
@@ -265,9 +316,14 @@ def watch(wake_gap=30.0, disabled=None):
     def interval():
         return pace[0]
 
+    accounts_sig = [_accounts_key()]
+
     def publish():
         if os.getppid() != parent:
             return False             # the shell died; do not become an orphan
+        if _accounts_key() != accounts_sig[0]:
+            restart[0] = True        # the account list changed: start over with the new collectors
+            return False
         now = time.time()
         state = build_state(now)
         pace[0] = round_interval(state)
@@ -285,6 +341,7 @@ def watch(wake_gap=30.0, disabled=None):
                 written[0], written[1] = comp, now
         return True
 
+    restart = [False]
     net = threading.Thread(target=_loop, args=(enabled_providers(), stop, interval, wake_gap),
                            name="kotabar-net", daemon=True)
     net.start()
@@ -295,7 +352,15 @@ def watch(wake_gap=30.0, disabled=None):
     finally:
         stop.set()
         lock_fh.close()
+    if restart[0]:
+        sys.stdout.flush()
+        # Same process and stdout pipe, so the shell keeps reading without noticing.
+        os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
     return 0
+
+
+def _accounts_key():
+    return json.dumps([a for a in account_list()], sort_keys=True) + json.dumps(sorted(disabled_providers()))
 
 
 def refresh(force=False):
@@ -303,7 +368,7 @@ def refresh(force=False):
     if lock_fh is None:
         return 0  # the watcher is already collecting; the result is in the state file
     try:
-        for name, mod in {**enabled_providers(), **LOCAL}.items():
+        for name, mod in {**enabled_providers(), **LOCAL}.items():  # Source or module, same shape
             store = load_store(name)
             mod.collect(store, force=force)
             write_json(store_path(name), store)
@@ -350,7 +415,7 @@ def status():
         from common import parse_iso
         t = parse_iso(p.get("measured_at"))
         age = now - t if t is not None else None
-        print(f"{p['name']}{plan}  [{flag}]  measured: {_ago(age)}" + (f", source: {src}" if src else ""))
+        print(f"{(p.get('account') or p)['name']}{plan}  [{flag}]  measured: {_ago(age)}" + (f", source: {src}" if src else ""))
         if p.get("limit_reached"):
             print("  ! LIMIT REACHED")
         for w in p["windows"]:
@@ -389,7 +454,7 @@ def statusline(argv):
         if isinstance(c5, (int, float)) and isinstance(c7, (int, float)) and not (c5 == 0 and c7 == 0):
             obs = {"five": float(c5), "seven": float(c7),
                    "five_reset": five.get("resets_at"), "seven_reset": week.get("resets_at")}
-            path = claude.observation_path()
+            path = claude.observation_path(_statusline_account())
             old = read_json(path, {}) or {}
             if not isinstance(old, dict):
                 old = {}
@@ -413,6 +478,106 @@ def statusline(argv):
     return 0
 
 
+def _statusline_account():
+    """The added account whose Claude Code runs this status line (its CLAUDE_CONFIG_DIR), or None."""
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not env:
+        return None
+    folder = os.path.realpath(os.path.expanduser(env))
+    for a in account_list():
+        if a["provider"] == "claude" and not accts.is_default(a) and accts.resolve_dir(a) == folder:
+            return a["id"]
+    return None
+
+
+def _opt(args, name):
+    if name in args:
+        i = args.index(name)
+        return args[i + 1] if i + 1 < len(args) else ""
+    return None
+
+
+def accounts_cmd(args):
+    """`accounts` subcommands. Only kotabar's own list changes; login folders are never written.
+    Errors go to stderr as `error: CODE: message`; the settings page translates the code."""
+    items = account_list()
+    sub = args[0] if args else "list"
+    if sub in ("list", "--json"):
+        data = accts.listing(items)
+        if "--json" in args:
+            print(json.dumps(data, ensure_ascii=False))
+            return 0
+        for a in data["accounts"]:
+            state = "on " if a["enabled"] else "off"
+            who = a["email"] or ("logged in" if a["logged_in"] else "NOT LOGGED IN")
+            dup = f"  (same login as {a['duplicate_of']})" if a["duplicate_of"] else ""
+            print(f"[{state}] {a['id']:<16} {a['name']:<12} {a['color']:<7} {a['path']}  {who}"
+                  + (f" · {a['plan']}" if a["plan"] else "") + dup)
+        for f in data["found"]:
+            print(f"[new] {f['provider']:<16} {f['path']}  {f['email'] or 'logged in'}"
+                  + (f" · {f['plan']}" if f["plan"] else ""))
+        return 0
+    if sub == "add":
+        if len(args) < 3 or args[1] not in (*accts.PROVIDERS, "auto"):
+            print("usage: accounts add claude|codex|auto FOLDER [--name N] [--color C]", file=sys.stderr)
+            return 2
+        folder = os.path.realpath(os.path.expanduser(args[2]))
+        provider = args[1]
+        if provider == "auto":   # whichever login the folder holds
+            provider = next((p for p in accts.PROVIDERS if accts.identity(p, folder)["logged_in"]), "claude")
+        if not accts.identity(provider, folder)["logged_in"]:
+            print(f"error: no_login: no {provider} login in {folder}", file=sys.stderr)
+            return 1
+        if any(a["provider"] == provider and accts.resolve_dir(a) == folder for a in items):
+            print("error: already_followed: this folder is already followed", file=sys.stderr)
+            return 1
+        is_def = folder == os.path.realpath(accts.default_dir(provider))
+        label = "" if is_def else accts.folder_label(folder, provider)
+        name = (_opt(args, "--name") or "").strip() or label or accts.DEFAULT_NAME[provider]
+        color = _opt(args, "--color") or accts.DEFAULT_COLOR[provider]
+        if color not in accts.ACCENTS:
+            print(f"error: bad_color: color must be one of {', '.join(accts.ACCENTS)}", file=sys.stderr)
+            return 2
+        taken = {a["id"] for a in items}
+        aid = provider if is_def and provider not in taken else accts.new_id(provider, label or name, taken)
+        items.append({"id": aid, "provider": provider, "name": name[:accts.NAME_MAX],
+                      "dir": "" if is_def else folder, "color": color, "enabled": True})
+        save_accounts(items)
+        print(aid)
+        return 0
+    if sub in ("set", "remove"):
+        aid = args[1] if len(args) > 1 else ""
+        acc = next((a for a in items if a["id"] == aid), None)
+        if acc is None:
+            print(f"error: no_account: no account {aid!r}", file=sys.stderr)
+            return 1
+        if sub == "remove":
+            items.remove(acc)
+            save_accounts(items)
+            try:
+                os.remove(store_path(aid))   # its last reading must not come back if it is added again
+            except OSError:
+                pass
+            return 0
+        name, color, enabled = _opt(args, "--name"), _opt(args, "--color"), _opt(args, "--enabled")
+        if color is not None and color not in accts.ACCENTS:
+            print(f"error: bad_color: color must be one of {', '.join(accts.ACCENTS)}", file=sys.stderr)
+            return 2
+        if enabled is not None and enabled not in ("true", "false"):
+            print("error: bad_value: --enabled takes true or false", file=sys.stderr)
+            return 2
+        if name is not None and name.strip():
+            acc["name"] = name.strip()[:accts.NAME_MAX]
+        if color is not None:
+            acc["color"] = color
+        if enabled is not None:
+            acc["enabled"] = enabled == "true"
+        save_accounts(items)
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "status"
     if cmd == "seen":
@@ -420,6 +585,8 @@ def main(argv):
         return 0
     if cmd == "statusline":
         return statusline(argv)
+    if cmd == "accounts":
+        return accounts_cmd(argv[2:])
     if cmd == "watch":
         disabled = None
         if "--disable" in argv[2:]:
