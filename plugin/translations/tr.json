@@ -244,5 +244,44 @@
     },
     "Period summary": {
         "Period summary": "Dönem özeti"
+    },
+    "Subagent": {
+        "Subagent": "Alt agent"
+    },
+    "Codex session": {
+        "Codex session": "Codex oturumu"
+    },
+    "Claude Code session": {
+        "Claude Code session": "Claude Code oturumu"
+    },
+    "finished": {
+        "finished": "bitti"
+    },
+    "waiting": {
+        "waiting": "bekliyor"
+    },
+    "running": {
+        "running": "çalışıyor"
+    },
+    "Circle: session · square: subagent · diamond: Codex. Click a node for details.": {
+        "Circle: session · square: subagent · diamond: Codex. Click a node for details.": "Daire: oturum · kare: alt agent · elmas: Codex. Ayrıntı için düğüme tıkla."
+    },
+    "Kind": {
+        "Kind": "Tür"
+    },
+    "Model": {
+        "Model": "Model"
+    },
+    "Account": {
+        "Account": "Hesap"
+    },
+    "Status": {
+        "Status": "Durum"
+    },
+    "Tokens": {
+        "Tokens": "Token"
+    },
+    "Started": {
+        "Started": "Başladı"
     }
 }

@@ -1645,6 +1645,113 @@ PluginComponent {
         }
     }
 
+    // ---------- Agent tab ----------
+    property string agentSel: ""            // the node whose details are open
+    // Tidy tree: leaves take consecutive columns, a parent sits over its children; recently finished
+    // agents follow as their own small trees. Units: columns and depth levels.
+    readonly property var agentLayout: {
+        const nodes = [], edges = [];
+        let next = 0, depth = 0;
+        // A recently finished agent hangs under its parent when the parent is still shown
+        const ids = new Set(flatten(agTree, 0).map(r => r.node.id));
+        const doneKids = n => agFresh.filter(f => f.parent === n.id).map(f => Object.assign({}, f, { "children": [] }));
+        const loose = agFresh.filter(f => !f.parent || !ids.has(f.parent));
+        function place(n, d) {
+            const kids = (n.children || []).concat(n.status === "done" ? [] : doneKids(n)).map(k => place(k, d + 1));
+            const me = { "node": n, "col": kids.length ? (kids[0].col + kids[kids.length - 1].col) / 2 : next++, "depth": d };
+            depth = Math.max(depth, d + 1);
+            nodes.push(me);
+            for (const k of kids)
+                edges.push({ "a": me, "b": k });
+            return me;
+        }
+        for (const r of agTree)
+            place(r, 0);
+        for (const n of loose)
+            place(Object.assign({}, n, { "children": [] }), 0);
+        return { "nodes": nodes, "edges": edges, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
+    }
+    readonly property var agentSelNode: {
+        const hit = agentLayout.nodes.find(m => m.node.id === agentSel);
+        return hit ? hit.node : null;
+    }
+    function nodeColor(n) {
+        if (n.status === "done")
+            return Theme.surfaceVariantText;
+        const p = providers.find(x => accountId(x) === nodeAccount(n));
+        return p ? accountColor(p) : Theme.primary;
+    }
+    function kindLabel(n) {
+        return n.kind === "claude-sub" ? I18n.trFor("kotaBar", "Subagent")
+             : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session") : I18n.trFor("kotaBar", "Claude Code session");
+    }
+    function statusLabel(n) {
+        return n.status === "done" ? I18n.trFor("kotaBar", "finished")
+             : n.status === "waiting" ? I18n.trFor("kotaBar", "waiting") : I18n.trFor("kotaBar", "running");
+    }
+
+    // One node: the shape tells the kind (session: circle, subagent: square, Codex: diamond), the color
+    // the account; a running node breathes slowly.
+    component AgentNode: Item {
+        id: an
+        property var node
+        property real size: Theme.iconSizeLarge + Theme.spacingS
+        readonly property bool running: node.status === "running" || node.status === "waiting"
+        readonly property color tint: root.nodeColor(node)
+        readonly property bool selected: root.agentSel === node.id
+        width: size
+        height: size
+
+        Rectangle {
+            id: halo
+            anchors.centerIn: shapeBox
+            width: shapeBox.width + Theme.spacingS * 2
+            height: width
+            radius: an.node.kind === "claude" ? width / 2 : Theme.cornerRadius
+            rotation: an.node.kind === "codex" ? 45 : 0
+            color: "transparent"
+            border.width: Theme.outlineWidthFocused
+            border.color: an.tint
+            visible: an.running || an.selected
+            opacity: an.selected ? 0.9 : 0.5
+            SequentialAnimation on opacity {
+                running: an.running && !an.selected
+                loops: Animation.Infinite
+                onRunningChanged: if (!running) halo.opacity = an.selected ? 0.9 : 0.5
+                NumberAnimation {
+                    to: 0.1
+                    duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
+                }
+                NumberAnimation {
+                    to: 0.5
+                    duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
+                }
+            }
+        }
+        Rectangle {
+            id: shapeBox
+            anchors.centerIn: parent
+            width: an.node.kind === "codex" ? an.size * 0.72 : an.size
+            height: width
+            rotation: an.node.kind === "codex" ? 45 : 0
+            radius: an.node.kind === "claude" ? width / 2 : Theme.cornerRadiusSmall
+            color: Theme.withAlpha(an.tint, 0.22)
+            border.width: Theme.outlineWidth
+            border.color: an.tint
+        }
+        DSVGIcon {
+            anchors.centerIn: parent
+            source: root.agentLogo(an.node)
+            size: Theme.iconSizeSmall
+            colorOverride: an.tint
+            asynchronous: false
+        }
+    }
+
     // A tab other than the Pano: exactly the Pano's size (no resize when switching). It never scrolls;
     // its content is laid out to fit the box.
     component TabPage: Item {
@@ -1854,13 +1961,219 @@ PluginComponent {
                     }
                 }
 
+                // Agent: a space to pan and zoom with every agent as a tree; click a node for its details
                 TabPage {
                     tabId: "agent"
-                    Loader {
-                        active: root.currentTab === "agent"
-                        width: parent ? parent.width : 0
-                        sourceComponent: AgentCard {
-                            width: parent ? parent.width : 0
+
+                    StyledRect {
+                        id: space
+                        width: parent.width
+                        height: parent.height
+                        radius: Theme.cornerRadius
+                        color: Theme.chipSurface
+                        clip: true
+
+                        readonly property real colW: Theme.listItemHeight * 2
+                        readonly property real rowH: Theme.listItemHeight * 2
+                        readonly property real worldW: root.agentLayout.cols * colW
+                        readonly property real worldH: root.agentLayout.levels * rowH
+                        property real zoom: 1
+                        property real panX: 0
+                        property real panY: 0
+                        property bool moved: false
+
+                        // Fit the whole forest (never larger than 1:1) and center it
+                        function fit() {
+                            const m = Theme.spacingL;
+                            zoom = Math.min(1, (width - m * 2) / Math.max(1, worldW), (height - m * 2) / Math.max(1, worldH));
+                            panX = (width - worldW * zoom) / 2;
+                            panY = Math.max(m, (height - worldH * zoom) / 2);
+                            moved = false;
+                        }
+                        function zoomAt(px, py, f) {
+                            const z = Math.max(0.3, Math.min(2.5, zoom * f));
+                            panX = px - (px - panX) * z / zoom;
+                            panY = py - (py - panY) * z / zoom;
+                            zoom = z;
+                            moved = true;
+                        }
+                        onWorldWChanged: if (!moved) Qt.callLater(fit)
+                        onWorldHChanged: if (!moved) Qt.callLater(fit)
+                        onVisibleChanged: if (visible) {
+                            root.agentSel = "";
+                            Qt.callLater(fit);
+                        }
+
+                        // background: drag to pan, wheel to zoom, click to close the details, double-click to fit
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                            property real lx: 0
+                            property real ly: 0
+                            onPressed: mouse => {
+                                lx = mouse.x;
+                                ly = mouse.y;
+                            }
+                            onPositionChanged: mouse => {
+                                space.panX += mouse.x - lx;
+                                space.panY += mouse.y - ly;
+                                lx = mouse.x;
+                                ly = mouse.y;
+                                space.moved = true;
+                            }
+                            onClicked: root.agentSel = ""
+                            onDoubleClicked: space.fit()
+                            onWheel: wheel => {
+                                const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
+                                if (steps !== 0)
+                                    space.zoomAt(wheel.x, wheel.y, Math.pow(1.2, steps));
+                            }
+                        }
+
+                        Item {
+                            id: world
+                            x: space.panX
+                            y: space.panY
+                            width: space.worldW
+                            height: space.worldH
+                            scale: space.zoom
+                            transformOrigin: Item.TopLeft
+
+                            Shape {
+                                anchors.fill: parent
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    strokeColor: Theme.outlineVariant
+                                    strokeWidth: Theme.outlineWidth
+                                    fillColor: "transparent"
+                                    PathSvg {
+                                        path: {
+                                            let d = "";
+                                            const cw = space.colW, rh = space.rowH, r = (Theme.iconSizeLarge + Theme.spacingS) / 2;
+                                            for (const e of root.agentLayout.edges) {
+                                                // from under the parent's label (up to two lines) to the child's top
+                                                const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + Theme.fontSizeSmall * 2.8;
+                                                const bx = (e.b.col + 0.5) * cw, by = e.b.depth * rh - Theme.spacingXS;
+                                                const my = (ay + by) / 2;
+                                                d += " M " + ax + " " + ay + " C " + ax + " " + my + " " + bx + " " + my + " " + bx + " " + by;
+                                            }
+                                            return d;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Repeater {
+                                model: root.agentLayout.nodes
+                                Item {
+                                    id: slot
+                                    required property var modelData
+                                    x: modelData.col * space.colW
+                                    y: modelData.depth * space.rowH
+                                    width: space.colW
+                                    height: space.rowH
+
+                                    AgentNode {
+                                        id: dot
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        node: slot.modelData.node
+                                        opacity: slot.modelData.node.status === "done" ? 0.6 : 1
+                                    }
+                                    StyledText {
+                                        anchors.top: dot.bottom
+                                        anchors.topMargin: Theme.spacingXS
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        width: parent.width - Theme.spacingS
+                                        horizontalAlignment: Text.AlignHCenter
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 2
+                                        wrapMode: Text.Wrap
+                                        text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
+                                    }
+                                    MouseArea {
+                                        anchors.fill: dot
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.agentSel = root.agentSel === slot.modelData.node.id ? "" : slot.modelData.node.id
+                                    }
+                                }
+                            }
+                        }
+
+                        StyledText {
+                            anchors.centerIn: parent
+                            visible: root.agentLayout.nodes.length === 0
+                            text: I18n.trFor("kotaBar", "No agents running")
+                            font.pixelSize: Theme.fontSizeMedium
+                            color: Theme.surfaceVariantText
+                        }
+
+                        StyledText {
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            anchors.margins: Theme.spacingM
+                            visible: root.agentLayout.nodes.length > 0 && !root.agentSelNode
+                            text: I18n.trFor("kotaBar", "Circle: session · square: subagent · diamond: Codex. Click a node for details.")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+
+                        // details of the clicked node
+                        StyledRect {
+                            visible: root.agentSelNode !== null
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: Theme.spacingM
+                            width: Math.min(parent.width / 2, Theme.listItemHeight * 5)
+                            height: detCol.implicitHeight + Theme.spacingM * 2
+                            radius: Theme.cornerRadius
+                            color: Theme.surfaceContainerHighest
+
+                            Column {
+                                id: detCol
+                                readonly property var n: root.agentSelNode
+                                x: Theme.spacingM
+                                y: Theme.spacingM
+                                width: parent.width - Theme.spacingM * 2
+                                spacing: Theme.spacingS
+
+                                StyledText {
+                                    width: parent.width
+                                    elide: Text.ElideRight
+                                    text: detCol.n ? (detCol.n.name || root.kindLabel(detCol.n)) : ""
+                                    font.pixelSize: Theme.fontSizeMedium
+                                    font.weight: Font.Medium
+                                    color: Theme.surfaceText
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Kind")
+                                    value: detCol.n ? root.kindLabel(detCol.n) + (detCol.n.agent_type ? " · " + detCol.n.agent_type : "") : ""
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Model")
+                                    value: detCol.n ? [detCol.n.model_label || detCol.n.model || "—", detCol.n.effort].filter(x => x).join(" · ") : ""
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Account")
+                                    value: {
+                                        const p = detCol.n ? root.providers.find(x => root.accountId(x) === root.nodeAccount(detCol.n)) : null;
+                                        return p ? (p.account ? p.account.name : p.name) : "—";
+                                    }
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Status")
+                                    value: detCol.n ? root.statusLabel(detCol.n) + " · " + root.agentDur(detCol.n) : ""
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Tokens")
+                                    value: detCol.n && detCol.n.tokens ? root.fmtTokens(detCol.n.tokens) : "—"
+                                }
+                                StatLine {
+                                    label: I18n.trFor("kotaBar", "Started")
+                                    value: detCol.n && detCol.n.started_at ? new Date(detCol.n.started_at).toLocaleTimeString(I18n.locale(), "HH:mm") : "—"
+                                }
+                            }
                         }
                     }
                 }
