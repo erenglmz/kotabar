@@ -13,6 +13,8 @@
     python3 -I kotabar.py accounts add claude|codex|auto FOLDER [--name N] [--color C]
     python3 -I kotabar.py accounts set ID [--name N] [--color C] [--enabled true|false]
     python3 -I kotabar.py accounts remove ID
+    python3 -I kotabar.py history [--account ID] [--since SECONDS]
+                                              recorded window percentages as JSON (history.py)
     python3 -I kotabar.py statusline [-- COMMAND...]
                                               Claude Code status line wrapper (optional): writes the
                                               quota from its input to the observation file, then runs
@@ -33,6 +35,7 @@ State: $XDG_STATE_HOME/kotabar/ (default ~/.local/state/kotabar/)
   activity.json  daily Claude Code activity (activity.py; the source of the usage grid)
   claude.json    provider internal state (backoff, refresh attempts, last reading; no tokens);
                  one file per account, named after its id (claude.json, codex.json, claude-alt.json...)
+  history/       each account's measured window percentages over time (history.py; the watcher writes it)
 
 Standard Python only. A lock guarantees a single collector; a `watch` started while the lock is
 held becomes a follower: it does not collect, it only forwards the state file to stdout as it changes.
@@ -51,6 +54,7 @@ import agents  # noqa: E402
 import claude  # noqa: E402
 import codex  # noqa: E402
 import grid  # noqa: E402
+import history  # noqa: E402
 import activity  # noqa: E402
 from common import iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
 
@@ -317,6 +321,15 @@ def watch(wake_gap=30.0, disabled=None):
         return pace[0]
 
     accounts_sig = [_accounts_key()]
+    recorder = history.Recorder()
+
+    def record(state, now, force=False):
+        try:
+            recorder.record(state, now)
+            if recorder.dirty or force:
+                recorder.flush(now, keep={a["id"] for a in account_list()}, force=force)
+        except Exception as e:      # the log must never bring the watcher down
+            _log("history", e)
 
     def publish():
         if os.getppid() != parent:
@@ -326,6 +339,7 @@ def watch(wake_gap=30.0, disabled=None):
             return False
         now = time.time()
         state = build_state(now)
+        record(state, now)
         pace[0] = round_interval(state)
         comp = _comparable(state)
         if comp != last[0]:
@@ -351,6 +365,7 @@ def watch(wake_gap=30.0, disabled=None):
         pass
     finally:
         stop.set()
+        record({}, time.time(), force=True)   # a run that only got longer since the last write
         lock_fh.close()
     if restart[0]:
         sys.stdout.flush()
@@ -558,6 +573,7 @@ def accounts_cmd(args):
                 os.remove(store_path(aid))   # its last reading must not come back if it is added again
             except OSError:
                 pass
+            history.forget(aid)
             return 0
         name, color, enabled = _opt(args, "--name"), _opt(args, "--color"), _opt(args, "--enabled")
         if color is not None and color not in accts.ACCENTS:
@@ -593,6 +609,16 @@ def main(argv):
             i = argv.index("--disable")
             disabled = [x for x in (argv[i + 1] if i + 1 < len(argv) else "").split(",") if x]
         return watch(disabled=disabled)
+    if cmd == "history":
+        aid, since = _opt(argv[2:], "--account"), _opt(argv[2:], "--since")
+        ids = [aid] if aid else [a["id"] for a in account_list()]
+        try:
+            start = time.time() - float(since) if since else None
+        except ValueError:
+            print("error: bad_value: --since takes a number of seconds", file=sys.stderr)
+            return 2
+        print(json.dumps({"generated_at": iso(time.time()), "accounts": history.export(ids, start)}))
+        return 0
     if cmd == "refresh":
         return refresh(force="--force" in argv[2:])
     if cmd == "status":
