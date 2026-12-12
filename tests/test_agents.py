@@ -633,6 +633,65 @@ class CollectTests(Tmp):
         self.assertEqual([(n["id"], n["parent"]) for n in v["tree"]], [("claude:W1", None)])
         self.assertEqual(self.store["running"]["claude:W1"]["parent"], None)
 
+    def worker2(self):
+        """W2 (pid 8200), started by W1's Bash tool: shell 8199 → W1 8100 → shell 8099 → S1 7182."""
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] != "W2"] + [
+            {"pid": 8200, "sid": "W2", "status": "busy", "name": "kotabar-01", "kind": "interactive",
+             "entrypoint": "sdk-cli", "cwd": "/p", "status_since": NOW - 30, "started": NOW - 30}]
+        self.f.parents[8200] = [8199, 8100, 8099, 7182]
+
+    def test_unreadable_middle_manager_keeps_worker_under_it(self):
+        # Review tum-is-inceleme finding 8: A → B → C; B's session file unreadable for one scan. The
+        # walk up from C reached A, so C jumped to A although B was still tracked within the tolerance.
+        self.store = {}
+        self.session("busy")
+        self.worker("busy")
+        self.worker2()
+        self.collect()
+        self.assertEqual(self.store["running"]["claude:W2"]["parent"], "claude:W1")
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] != "W1"]     # B unreadable
+        self.f.t = NOW + 2
+        v = self.collect()
+        self.assertEqual(self.store["running"]["claude:W2"]["parent"], "claude:W1")
+        b = v["tree"][0]["children"]
+        self.assertEqual([(c["id"], c["parent"]) for c in b], [("claude:W1", "claude:S1")])
+        self.assertEqual([(c["id"], c["parent"]) for c in b[0]["children"]], [("claude:W2", "claude:W1")])
+        # B back the next scan: nothing changes
+        self.worker("busy")
+        self.f.t = NOW + 4
+        self.collect()
+        self.assertEqual(self.store["running"]["claude:W2"]["parent"], "claude:W1")
+
+    def test_middle_manager_gone_for_good_hands_worker_to_found_agent(self):
+        # B unread past the tolerance: C hangs under the agent found this round (A), not a root
+        self.store = {}
+        self.session("busy")
+        self.worker("busy")
+        self.worker2()
+        self.collect()
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] != "W1"]
+        self.f.t = NOW + 2
+        self.collect()
+        self.f.t = NOW + 4
+        v = self.collect()
+        self.assertNotIn("claude:W1", self.store["running"])
+        self.assertEqual(self.store["running"]["claude:W2"]["parent"], "claude:S1")
+        self.assertEqual([c["id"] for c in v["tree"][0]["children"]], ["claude:W2"])
+
+    def test_worker_not_kept_under_old_parent_outside_its_process_chain(self):
+        # The old parent is unread, but its process is no longer between the worker and the agent
+        # found (the tree changed): the found agent wins at once
+        self.store = {}
+        self.session("busy")
+        self.worker("busy")
+        self.worker2()
+        self.collect()
+        self.f.sessions = [s for s in self.f.sessions if s["sid"] != "W1"]
+        self.f.parents[8200] = [8199, 7182]
+        self.f.t = NOW + 2
+        self.collect()
+        self.assertEqual(self.store["running"]["claude:W2"]["parent"], "claude:S1")
+
     def test_claude_worker_hangs_under_codex_between(self):
         # Finding 5: Claude M → codex exec C → Claude worker W: W is C's child, C is M's
         self.store = {}

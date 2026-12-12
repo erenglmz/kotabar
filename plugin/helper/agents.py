@@ -522,14 +522,43 @@ def _manager_of(s, agent_by_pid, deps):
     return _nearest_agent(s["pid"], agent_by_pid, deps, f"claude:{s['sid']}")
 
 
-def _carry_parent(node, old, read_ids, carried):
-    """No parent found this round, but last round's parent is a node that was not read this round
-    (e.g. its session file was unreadable for one scan): keep that parent for now. `_settle` keeps the
-    parent itself visible for `MISSING_ROUNDS`; if it is gone after that, `collect` drops the link."""
+def _pid_of(aid, prev):
+    """The process id of a node kept from last round: a Claude node stores it, a Codex node's id
+    carries it ("codex:<pid>@<start ticks>")."""
+    pid = (prev.get(aid) or {}).get("pid")
+    if isinstance(pid, int):
+        return pid
+    if aid.startswith("codex:"):
+        try:
+            return int(aid.split(":", 1)[1].split("@", 1)[0])
+        except ValueError:
+            return None
+    return None
+
+
+def _carry_parent(node, old, read_ids, carried, prev=None, pid=None, agent_by_pid=None, deps=None):
+    """Last round's parent is a node that was not read this round (e.g. its session file was
+    unreadable for one scan): keep that parent for now instead of the agent found this round.
+    - No parent found this round: keep it (as before).
+    - A farther agent found (A → B → C with B unread: the walk up from C reaches A): keep B only
+      while B is still tracked from last round and B's process still sits between C and the agent
+      found, i.e. the process tree did not change, only B's file was missed.
+    `_settle` keeps the parent itself visible for `MISSING_ROUNDS`; if it is gone after that,
+    `collect` puts the node under the agent found this round (`carried` remembers it), or makes it a root."""
     par = (old or {}).get("parent")
-    if node["parent"] is None and par and par not in read_ids:
-        node["parent"] = par
-        carried.add(node["id"])
+    found = node["parent"]
+    if not par or par in read_ids or par == found:
+        return
+    if found is not None:
+        if prev is None or par not in prev or pid is None or deps is None:
+            return
+        par_pid = _pid_of(par, prev)
+        chain = list(deps.ancestors(pid))
+        stop = next((i for i, a in enumerate(chain) if a in agent_by_pid), len(chain))
+        if par_pid is None or par_pid not in chain[:stop]:
+            return
+    node["parent"] = par
+    carried[node["id"]] = found
 
 
 def collect(store, deps=None, force=False):
@@ -548,7 +577,7 @@ def collect(store, deps=None, force=False):
     agent_by_pid = {s["pid"]: f"claude:{s['sid']}" for s in sessions}
     agent_by_pid.update({w["pid"]: f"codex:{w['pid']}@{w['start_ticks']}" for w in workers})
     read_ids = set(agent_by_pid.values())
-    carried = set()
+    carried = {}    # node id → the parent found this round, used once the carried parent is gone
 
     # Claude sessions and their subagents
     for s in sessions:
@@ -586,7 +615,7 @@ def collect(store, deps=None, force=False):
                      pid=s["pid"], since_raw=since, transcript=path, account=s.get("account"),
                      parent=manager)
         if _is_worker(s):
-            _carry_parent(root, old_root, read_ids, carried)
+            _carry_parent(root, old_root, read_ids, carried, prev, s["pid"], agent_by_pid, deps)
         live[root["id"]] = root
         # Turn finished (running → idle): the turn moves to finished with its own duration and tokens.
         # Each turn is its own row; the next turn does not merge with it even on the same model.
@@ -639,15 +668,16 @@ def collect(store, deps=None, force=False):
                      effort=info.get("effort"), status="running",
                      started_at=info.get("start"), tokens=info.get("tokens"),
                      parent=parent, rollout=path, account=accounts.owner(path, "codex"))
-        _carry_parent(node, prev.get(node["id"]), read_ids, carried)
+        _carry_parent(node, prev.get(node["id"]), read_ids, carried, prev, w["pid"], agent_by_pid, deps)
         live[node["id"]] = node
 
     _settle(store, live, deps, now, turns_done)
-    # A parent kept from last round that is not kept any more (gone for good): the node is a root now
+    # A parent kept from last round that is not kept any more (gone for good): the node hangs under
+    # the agent found this round, or is a root now
     running = store["running"]
-    for aid in carried:
+    for aid, found in carried.items():
         if aid in running and running[aid].get("parent") not in running:
-            running[aid]["parent"] = None
+            running[aid]["parent"] = found if found in running else None
     # Forget process keys no longer seen
     live_keys = {n["id"].split(":", 1)[1] for n in live.values() if n["kind"] == "codex"}
     for k in list(pids):

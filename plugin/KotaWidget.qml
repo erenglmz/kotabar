@@ -68,10 +68,13 @@ PluginComponent {
     // The Pano shows one account's limits: the one picked in edit mode (panoAccount), else the Claude
     // account in the default folder (else the first one shown). A picked account that is gone falls
     // back to that rule.
-    readonly property var panoProvider: {
+    readonly property var panoProvider: (panoAccount !== "" ? (providers || []).find(p => accountId(p) === panoAccount) : null)
+        || panoDefaultProvider
+    // The default rule alone. The panel's height is measured with this account's card whichever account
+    // the Pano shows, so picking another account never resizes the panel.
+    readonly property var panoDefaultProvider: {
         const ps = providers || [];
-        return (panoAccount !== "" ? ps.find(p => accountId(p) === panoAccount) : null)
-            || ps.find(p => p.id === "claude" && p.account && p.account.default)
+        return ps.find(p => p.id === "claude" && p.account && p.account.default)
             || ps.find(p => p.id === "claude") || ps[0] || null;
     }
     popoutHeight: Theme.listItemHeight * 9      // until the content is built; then it follows the content
@@ -452,14 +455,14 @@ PluginComponent {
         color: Theme.widgetInactiveIconColor
     }
 
-    // Edit mode: a card that can be moved sways very slightly (±0.6°), slowly. Neighbors start in
-    // opposite directions with slightly different periods so they never sway in step. Dux has no such
-    // motion; it is kept tiny and stops when the theme turns animations off.
+    // Edit mode: a card that can be moved sways very slightly (±root.editSwayDegrees), slowly. Neighbors
+    // start in opposite directions with slightly different periods so they never sway in step. Dux has
+    // no such motion; it is kept tiny and stops when the theme turns animations off.
     component Wobble: SequentialAnimation {
         id: wob
         property Item item
         property int phase: 0
-        readonly property real tilt: phase % 2 ? -0.6 : 0.6
+        readonly property real tilt: phase % 2 ? -root.editSwayDegrees : root.editSwayDegrees
         readonly property real period: Theme.expressiveDurations["expressiveSlowSpatial"] * (4 + (phase % 3) * 0.5)
         loops: Animation.Infinite
         onRunningChanged: if (!running && item) item.rotation = 0
@@ -795,12 +798,15 @@ PluginComponent {
     }
     function usageCellSize(width, cellMax, maxGridHeight, navOnTop) {
         const sideNav = navOnTop ? 0 : (usageNav + Theme.spacingS) * 2;
-        return Math.min(cellMax, Math.floor((maxGridHeight - usageHead(navOnTop) - usagePad * 2 - usageGap * 4) / 5),
-            Math.floor((width - Theme.spacingM * 2 - sideNav - usagePad * 2 - usageGap * 6) / 7));
+        return Math.max(0, Math.min(cellMax, Math.floor((maxGridHeight - usageHead(navOnTop) - usagePad * 2 - usageGap * 4) / 5),
+            Math.floor((width - Theme.spacingM * 2 - sideNav - usagePad * 2 - usageGap * 6) / 7)));
     }
     function usageHeight(cell, navOnTop) {
         return cell * 5 + usageGap * 4 + usagePad * 2 + usageHead(navOnTop) + Theme.spacingM * 2;
     }
+    // The smallest square that still reads as a day (Dux's medium spacing), and the Pano card around it
+    readonly property real usageMinCell: Theme.spacingM
+    readonly property real usageMinHeight: usageHeight(usageMinCell, false)
 
     component UsageCard: StyledRect {
         id: uc
@@ -813,9 +819,13 @@ PluginComponent {
         property bool selectable: false
         property string selectedDate: ""
         signal daySelected(var cell)
-        // Pano: holding a day (as anywhere on the card) enters edit mode
+        // Pano: holding a day (as anywhere on the card) enters edit mode, and the same press then moves
+        // the card: the day keeps the press, so it reports where the pointer goes (scene coordinates)
         property bool holdToEdit: false
-        signal held
+        signal held(point scenePos)
+        signal holdMoved(point scenePos)
+        signal holdReleased
+        signal holdCanceled
         readonly property int shownPage: pager.currentIndex
         // Usage tab: the arrows sit above the grid with the period's dates, so the squares get the width
         property bool navOnTop: false
@@ -942,17 +952,33 @@ PluginComponent {
 
                             StateLayer {
                                 id: hover
+                                property bool holding: false    // held into edit mode: this press now moves the card
                                 stateColor: Theme.surfaceText
                                 cursorShape: uc.selectable && sq.c && sq.c.state !== "future" ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 tooltipText: uc.selectable ? null : root.gridTip(sq.c)
                                 tooltipSide: "top"
+                                preventStealing: holding
                                 onClicked: if (uc.selectable && sq.c && sq.c.state !== "future") uc.daySelected(sq.c)
                                 // Elsewhere a long press stays a click (accepted = false lets it through)
                                 onPressAndHold: mouse => {
-                                    if (uc.holdToEdit)
-                                        uc.held();
-                                    else
+                                    if (uc.holdToEdit) {
+                                        holding = true;
+                                        uc.held(mapToItem(null, mouse.x, mouse.y));
+                                    } else {
                                         mouse.accepted = false;
+                                    }
+                                }
+                                onPositionChanged: mouse => {
+                                    if (holding && pressed)
+                                        uc.holdMoved(mapToItem(null, mouse.x, mouse.y));
+                                }
+                                onReleased: if (holding) {
+                                    holding = false;
+                                    uc.holdReleased();
+                                }
+                                onCanceled: if (holding) {
+                                    holding = false;
+                                    uc.holdCanceled();
                                 }
                             }
                         }
@@ -1231,6 +1257,8 @@ PluginComponent {
         // the "Recently finished" label takes a row's place
         readonly property int doneShown: Math.min(root.agFresh.length, Math.max(0, capacity - runShown - 1))
         readonly property int hidden: runRows.length - runShown + root.agFresh.length - doneShown
+        // The least height that still shows the title and one row (room for exactly one rowStep)
+        readonly property real minHeight: Theme.spacingM * 2 + head.height + more.height + Theme.spacingS * 2 + rowStep
 
         width: parent ? parent.width : 0
         radius: Theme.cornerRadius
@@ -1351,6 +1379,13 @@ PluginComponent {
     // in the plugin's data (PluginService save/loadPluginData).
     property bool editMode: false
     readonly property bool motion: !SettingsData.reduceMotion && Theme.currentAnimationSpeed !== SettingsData.AnimationSpeed.None
+    // The two edit-mode motion values with no Dux counterpart, kept here in one place. The sway is
+    // Eren's explicit request; Dux has no sway (no rotation token in Theme, none in DGridEditChrome).
+    // Dux has no scale for a dragged item either: Theme only has enter/press scales (pressScale,
+    // popupEnterScale…), all below 1, and its own drag targets (e.g. the workspace overview) do not
+    // grow. Both are kept tiny.
+    readonly property real editSwayDegrees: 0.6     // a movable card's tilt each way while it sways
+    readonly property real editLiftScale: 1.02      // a dragged Pano card, lifted slightly
     onEditModeChanged: {
         if (editMode && currentTab === "limit")
             limitChart = false;        // the chart is a drag area: no editing there
@@ -1430,7 +1465,24 @@ PluginComponent {
         }
         return out;
     }
-    readonly property var panoShown: panoDragId !== "" && panoDropId !== "" ? swapped(panoLayout, panoDragId, panoDropId) : panoLayout
+    // A card has content: the limit card an account, the usage card grid data; the agents card always
+    // (it says "No agents running").
+    function panoHasContent(id) {
+        return id === "limit" ? panoProvider !== null : id === "grid" ? claudeGrid !== null : true;
+    }
+    // The cards laid out outside edit mode: an empty card is not counted (it would leave a blank half or
+    // a blank page). In three cards the left column already gives an empty card no room, so the layout
+    // stays as long as the right card and one left card have content. Nothing left: the default layout,
+    // without touching the saved one. Edit mode lays out the saved list, so every listed card can be
+    // moved and hidden.
+    function panoEffective(ids) {
+        if (ids.length >= 3 && panoHasContent(ids[2]) && (panoHasContent(ids[0]) || panoHasContent(ids[1])))
+            return ids;
+        const kept = ids.filter(id => panoHasContent(id));
+        return kept.length > 0 ? kept : panoDefault;
+    }
+    readonly property var panoBase: editMode ? panoLayout : panoEffective(panoLayout)
+    readonly property var panoShown: panoDragId !== "" && panoDropId !== "" ? swapped(panoBase, panoDragId, panoDropId) : panoBase
     function finishPanoDrag() {
         if (panoDragId !== "" && panoDropId !== "")
             setPanoLayout(swapped(panoLayout, panoDragId, panoDropId));
@@ -1445,8 +1497,10 @@ PluginComponent {
     // at full height (the default look); 2 cards: left and right at full height; 1 card: the whole page.
     // In the left column a limit or usage card keeps its natural height (an absent one takes none, as a
     // Column skips a hidden child); the agents card takes what is left. Below two natural cards the
-    // rest stays empty, as it always did.
-    function panoRects(ids, width, height, leftWidth, natural) {
+    // rest stays empty, as it always did. On a short page the top card gives way so the bottom one keeps
+    // its least height (`minimum`: a usage grid of the smallest readable squares, the agents title and
+    // one row): the top card takes at most page − that − the gap, and no card's height goes below zero.
+    function panoRects(ids, width, height, leftWidth, natural, minimum) {
         const s = Theme.spacingM;
         const out = {};
         const rightX = leftWidth + s;
@@ -1459,13 +1513,14 @@ PluginComponent {
             const a = ids[0], b = ids[1];
             const na = a === "agents" ? 1 : natural(a), nb = b === "agents" ? 1 : natural(b);
             const gap = na > 0 && nb > 0 ? s : 0;
+            const ma = na > 0 ? minimum(a) : 0, mb = nb > 0 ? minimum(b) : 0;
             let ha, hb;
             if (a === "agents") {
-                hb = Math.min(nb, height - gap);
-                ha = height - gap - hb;
+                hb = Math.max(0, Math.min(nb, height - gap - ma));
+                ha = Math.max(0, height - gap - hb);
             } else {
-                ha = Math.min(na, height);
-                hb = b === "agents" ? height - gap - ha : Math.min(nb, Math.max(0, height - gap - ha));
+                ha = Math.max(0, Math.min(na, height - gap - mb));
+                hb = Math.max(0, b === "agents" ? height - gap - ha : Math.min(nb, height - gap - ha));
             }
             out[a] = { "x": 0, "y": 0, "w": leftWidth, "h": ha };
             out[b] = { "x": 0, "y": ha + gap, "w": leftWidth, "h": hb };
@@ -1536,10 +1591,12 @@ PluginComponent {
         limitDragTo = from;
         limitDragId = id;
     }
-    function moveLimitDrag(pointerY, step) {
+    // `shown`: the rows on screen (with more accounts than fit, the last slot is the "more" row and the
+    // accounts after it are not shown): a row lands among the shown ones
+    function moveLimitDrag(pointerY, step, shown) {
         if (limitDragId === "")
             return;
-        const last = Math.max(0, limitIds.length - 1);
+        const last = Math.max(0, Math.min(limitIds.length, shown) - 1);
         limitDragY = Math.max(0, Math.min(last * step, pointerY - limitGrab));
         limitDragTo = Math.max(0, Math.min(last, Math.round(limitDragY / Math.max(1, step))));
     }
@@ -1909,11 +1966,15 @@ PluginComponent {
                 pressLine = "";
                 dragged = false;
             }
+            // The view only pans once the pointer is past the drag distance (a click that wobbles a little
+            // is still a click and moves nothing); from then on it pans from the press point, so the time
+            // grabbed stays under the pointer
             onPositionChanged: mouse => {
                 if (!pressed)
                     return;
-                if (Math.hypot(mouse.x - pressX, mouse.y - pressY) > Qt.styleHints.startDragDistance)
-                    dragged = true;
+                if (!dragged && Math.hypot(mouse.x - pressX, mouse.y - pressY) <= Qt.styleHints.startDragDistance)
+                    return;
+                dragged = true;
                 const dt = -(mouse.x - pressX) / Math.max(1, plot.width) * chart.span;
                 chart.viewRequested(pressT0 + dt, pressT0 + dt + chart.span);
             }
@@ -1922,11 +1983,15 @@ PluginComponent {
                 const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
                 if (steps === 0)
                     return;
-                if (pressed)
-                    dragged = true;
                 const anchor = chart.timeAt(wheel.x);
                 const f = Math.pow(1.25, -steps);
                 chart.viewRequested(anchor - (anchor - chart.t0) * f, anchor + (chart.t1 - anchor) * f);
+                if (pressed) {
+                    // zoomed while pressed: no click, and a following drag pans the new view from here
+                    dragged = true;
+                    pressX = wheel.x;
+                    pressT0 = chart.t0;
+                }
             }
         }
     }
@@ -1980,7 +2045,9 @@ PluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
+                // Compact (many accounts): the title is one line, the plan and age line is left out
                 StyledText {
+                    visible: !lar.compact
                     width: parent.width
                     elide: Text.ElideRight
                     text: [lar.p.plan, root.ageText(lar.p)].filter(x => x).join(" · ")
@@ -2020,7 +2087,7 @@ PluginComponent {
             anchors.rightMargin: Theme.spacingM
             anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.WordWrap
-            maximumLineCount: 2
+            maximumLineCount: lar.compact ? 1 : 2
             elide: Text.ElideRight
             text: root.errorText(lar.p) || "—"
             font.pixelSize: Theme.fontSizeSmall
@@ -2070,10 +2137,7 @@ PluginComponent {
                 lar.dragCanceled();
             }
             onPressAndHold: if (!root.editMode) root.editMode = true
-            onClicked: if (!root.editMode) {
-                root.limitFocus = root.accountId(lar.p);
-                root.limitChart = true;
-            }
+            onClicked: if (!root.editMode) root.openLimitChart(lar.p)
         }
     }
 
@@ -2103,12 +2167,13 @@ PluginComponent {
         running: root.panelShown && root.currentTab === "limit"
         onTriggered: root.loadHistory()
     }
-    // Switching tabs ends edit mode; leaving the Limit tab forgets the selection (view, zoom, highlight)
+    // Switching tabs ends edit mode; every visit to the Usage tab starts on today, as its grid comes back
+    // to the current period; leaving the Limit tab forgets the selection (view, zoom, highlight)
     onCurrentTabChanged: {
         editMode = false;
+        usageDate = "";
         if (currentTab === "limit")
             return;
-        usageDate = currentTab === "usage" ? usageDate : "";
         limitChart = false;
         limitViewIndex = 0;
         limitT0 = 0;
@@ -2116,6 +2181,24 @@ PluginComponent {
         limitFocus = "";
     }
     readonly property string limitWindowId: limitViewIndex === 0 ? "session" : "weekly"
+    // A Limit row's click: the chart with that account highlighted, on a window the account has. An
+    // account without a 5-hour window but with a weekly one opens on "1 week" (the 5-hour chart would be
+    // empty); one with only a 5-hour window leaves a weekly view for "5 hours".
+    function openLimitChart(p) {
+        limitFocus = accountId(p);
+        const hasSession = windowOf(p, "session") !== null, hasWeekly = windowOf(p, "weekly") !== null;
+        let view = limitViewIndex;
+        if (limitWindowId === "session" && !hasSession && hasWeekly)
+            view = 1;
+        else if (limitWindowId === "weekly" && !hasWeekly && hasSession)
+            view = 0;
+        if (view !== limitViewIndex) {
+            limitViewIndex = view;
+            limitT0 = 0;
+            limitT1 = 0;
+        }
+        limitChart = true;
+    }
     readonly property string limitFocusId: limitFocus || accountId(panoProvider)
     function accountColor(p) {
         return accent(p.account ? p.account.color : (p.id === "codex" ? "teal" : "orange"));
@@ -2410,7 +2493,7 @@ PluginComponent {
         width: dragging && baseRect ? baseRect.w : (rect ? rect.w : 0)
         height: dragging && baseRect ? baseRect.h : (rect ? rect.h : 0)
         z: dragging ? 10 : 0
-        scale: dragging ? 1.02 : 1
+        scale: dragging ? root.editLiftScale : 1
 
         // Moves as Dux's grid slots do: place on the default spatial curve, size on the fast one
         Behavior on x {
@@ -2460,45 +2543,62 @@ PluginComponent {
             running: root.editMode && root.currentTab === "pano" && root.motion && !slot.dragging && slot.visible
         }
 
+        // The drag, in the page's coordinates. Fed by the grip below, or by a press the card itself took
+        // and held to enter edit mode (a usage day): that press goes on to move the card, no second press.
+        property point dragStart
+        property point dragOrigin
+        property bool moving: false
+        function pressAt(p) {
+            dragStart = p;
+            dragOrigin = Qt.point(slot.x, slot.y);
+            moving = false;
+        }
+        function moveTo(p) {
+            if (!root.editMode)
+                return;
+            if (!moving) {
+                if (Math.hypot(p.x - dragStart.x, p.y - dragStart.y) < Qt.styleHints.startDragDistance)
+                    return;
+                moving = true;
+                root.panoDragId = slot.cardId;
+            }
+            root.panoDragX = dragOrigin.x + p.x - dragStart.x;
+            root.panoDragY = dragOrigin.y + p.y - dragStart.y;
+            root.panoDropId = root.panoCardAt(slot.baseRects, p.x, p.y, slot.cardId);
+        }
+        function release() {
+            if (moving) {
+                moving = false;
+                root.finishPanoDrag();
+            }
+        }
+        function cancel() {
+            if (moving) {
+                moving = false;
+                root.cancelPanoDrag();
+            }
+        }
+        // A point given in scene coordinates, in the page's
+        function fromScene(sp) {
+            return slot.parent.mapFromItem(null, sp.x, sp.y);
+        }
+
         // Under the card outside edit mode (a press the card takes, e.g. a usage day, stays the card's);
         // over it in edit mode, where it takes every press
         MouseArea {
             id: grip
-            property point start
-            property point origin
-            property bool moving: false
             anchors.fill: parent
             z: root.editMode ? 3 : -1
             preventStealing: root.editMode
             cursorShape: root.editMode ? (slot.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
-            onPressed: mouse => {
-                start = mapToItem(slot.parent, mouse.x, mouse.y);
-                origin = Qt.point(slot.x, slot.y);
-                moving = false;
-            }
+            onPressed: mouse => slot.pressAt(mapToItem(slot.parent, mouse.x, mouse.y))
             onPressAndHold: if (!root.editMode) root.editMode = true
             onPositionChanged: mouse => {
-                if (!root.editMode || !pressed)
-                    return;
-                const p = mapToItem(slot.parent, mouse.x, mouse.y);
-                if (!moving) {
-                    if (Math.hypot(p.x - start.x, p.y - start.y) < Qt.styleHints.startDragDistance)
-                        return;
-                    moving = true;
-                    root.panoDragId = slot.cardId;
-                }
-                root.panoDragX = origin.x + p.x - start.x;
-                root.panoDragY = origin.y + p.y - start.y;
-                root.panoDropId = root.panoCardAt(slot.baseRects, p.x, p.y, slot.cardId);
+                if (pressed)
+                    slot.moveTo(mapToItem(slot.parent, mouse.x, mouse.y));
             }
-            onReleased: if (moving) {
-                moving = false;
-                root.finishPanoDrag();
-            }
-            onCanceled: if (moving) {
-                moving = false;
-                root.cancelPanoDrag();
-            }
+            onReleased: slot.release()
+            onCanceled: slot.cancel()
         }
 
         EditOutline {
@@ -2721,26 +2821,34 @@ PluginComponent {
                     opacity: root.currentTab === "pano" ? 1 : 0
                     enabled: root.currentTab === "pano"
 
-                    // The page's height comes from the default layout (the account's limits over the usage
-                    // grid, at least minPageHeight) whatever layout is shown, so the panel never changes
-                    // size with the layout. The cards never go past what the panel shows on a short screen.
-                    readonly property real limitHeight: root.panoProvider !== null ? limitProbe.naturalHeight : 0
+                    // The page's height comes from the default layout and the default account (that
+                    // account's limits over the usage grid, at least minPageHeight) whatever layout and
+                    // account are shown, so the panel never changes size with either. The cards never go
+                    // past what the panel shows on a short screen.
+                    readonly property real limitHeight: root.panoDefaultProvider !== null ? limitProbe.naturalHeight : 0
                     readonly property real gridHeight: root.claudeGrid !== null ? root.usageHeight(root.usageCellSize(root.cardWidth, Theme.iconSizeLarge, 1e6, false), false) : 0
                     readonly property real naturalHeight: Math.max(root.minPageHeight, limitHeight + gridHeight + (limitHeight > 0 && gridHeight > 0 ? Theme.spacingM : 0))
                     readonly property real pageHeight: Math.min(naturalHeight, pageBox.maxHeight)
+                    // In the layout the limit card asks for the shown account's own height (another
+                    // account can have more windows); the page around it keeps its size
                     function natural(id) {
-                        return id === "limit" ? panoPage.limitHeight : id === "grid" ? panoPage.gridHeight : 0;
+                        return id === "limit" ? (root.panoProvider !== null ? limitCard.naturalHeight : 0)
+                             : id === "grid" ? panoPage.gridHeight : 0;
                     }
-                    readonly property var rects: root.panoRects(root.panoShown, width, pageHeight, root.cardWidth, panoPage.natural)
-                    readonly property var baseRects: root.panoRects(root.panoLayout, width, pageHeight, root.cardWidth, panoPage.natural)
+                    function minimum(id) {
+                        return id === "grid" ? root.usageMinHeight : id === "agents" ? panoAgents.minHeight : natural(id);
+                    }
+                    readonly property var rects: root.panoRects(root.panoShown, width, pageHeight, root.cardWidth, panoPage.natural, panoPage.minimum)
+                    readonly property var baseRects: root.panoRects(root.panoBase, width, pageHeight, root.cardWidth, panoPage.natural, panoPage.minimum)
 
-                    // The limit card's natural height at its default width (opacity: a hidden Column collapses)
+                    // The default account's limit card at its default width, measured for the panel's
+                    // height (opacity: a hidden Column collapses)
                     ProviderCard {
                         id: limitProbe
                         opacity: 0
                         enabled: false
                         width: root.cardWidth
-                        p: root.panoProvider || ({ id: "", name: "", windows: [] })
+                        p: root.panoDefaultProvider || ({ id: "", name: "", windows: [] })
                     }
 
                     // Where the dragged card will land
@@ -2800,6 +2908,7 @@ PluginComponent {
                     }
 
                     PanoSlot {
+                        id: gridSlot
                         cardId: "grid"
                         phase: 1
                         rects: panoPage.rects
@@ -2813,7 +2922,15 @@ PluginComponent {
                             height: parent.height
                             visible: root.claudeGrid !== null
                             holdToEdit: true
-                            onHeld: if (!root.editMode) root.editMode = true
+                            // The held day keeps the press: it drives the card's drag like the grip does
+                            onHeld: scenePos => {
+                                if (!root.editMode)
+                                    root.editMode = true;
+                                gridSlot.pressAt(gridSlot.fromScene(scenePos));
+                            }
+                            onHoldMoved: scenePos => gridSlot.moveTo(gridSlot.fromScene(scenePos))
+                            onHoldReleased: gridSlot.release()
+                            onHoldCanceled: gridSlot.cancel()
                             cellMax: wide ? Theme.iconSizeLarge * 2 : Theme.iconSizeLarge
                             maxGridHeight: wide || height + 0.5 < root.usageHeight(root.usageCellSize(width, cellMax, 1e6, false), false) ? height - Theme.spacingM * 2 : 1e6
                         }
@@ -2828,6 +2945,7 @@ PluginComponent {
 
                         // Its capacity comes from its height, so no row and no "+N" is cut off
                         AgentCard {
+                            id: panoAgents
                             width: parent.width
                             height: parent.height
                             headInset: agentsSlot.headInset
@@ -2883,11 +3001,51 @@ PluginComponent {
                         width: parent.width
                         readonly property real spacing: Theme.spacingS
                         readonly property int count: root.providers.length
-                        readonly property int n: Math.max(1, count)
                         readonly property real room: parent.height - limitTop.height - Theme.spacingM
-                        readonly property real rowH: Math.min(Theme.listItemHeight * 2, (room - spacing * (n - 1)) / n)
+                        // A row is never shorter than a compact one: its one-line title or its bars (the
+                        // tallest, measured below) with a small margin above and below
+                        readonly property real rowMin: Math.max(Theme.iconSizeSmall, rowProbe.implicitHeight) + Theme.spacingS * 2
+                        readonly property int fit: Math.max(1, Math.floor((room + spacing) / (rowMin + spacing)))
+                        // More accounts than fit: the last slot becomes "N more accounts" (opens the chart)
+                        readonly property bool overflow: count > fit
+                        readonly property int slots: Math.max(1, Math.min(count, fit))
+                        readonly property int shown: overflow ? slots - 1 : count
+                        readonly property real rowH: Math.max(rowMin, Math.min(Theme.listItemHeight * 2, (room - spacing * (slots - 1)) / slots))
                         readonly property real step: rowH + spacing
-                        height: Math.max(0, count * step - spacing)
+                        height: Math.max(0, Math.min(count, slots) * step - spacing)
+
+                        // A compact row's bars, measured (opacity: kept out of sight, still laid out)
+                        WindowRow {
+                            id: rowProbe
+                            opacity: 0
+                            enabled: false
+                            compact: true
+                            provider: null
+                            win: ({ "id": "session", "percent": 0 })
+                        }
+
+                        StyledRect {
+                            visible: limitRows.overflow
+                            y: limitRows.shown * limitRows.step
+                            width: parent.width
+                            height: limitRows.rowH
+                            radius: Theme.cornerRadius
+                            color: Theme.chipSurface
+                            StyledText {
+                                x: Theme.spacingM
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: I18n.trFor("kotaBar", "%1 more accounts").arg(limitRows.count - limitRows.shown)
+                                font.pixelSize: Theme.fontSizeMedium
+                                color: Theme.surfaceVariantText
+                            }
+                            StateLayer {
+                                anchors.fill: parent
+                                cornerRadius: parent.radius
+                                stateColor: Theme.surfaceText
+                                disabled: root.editMode      // no chart while editing
+                                onClicked: if (!root.editMode) root.limitChart = true
+                            }
+                        }
 
                         Rectangle {
                             visible: root.limitDragId !== ""
@@ -2918,6 +3076,8 @@ PluginComponent {
                                 p: root.providers[index] || ({ id: "", name: "", windows: [] })
                                 phase: index
                                 dragging: root.limitDragId !== "" && root.limitDragId === aid
+                                // past the shown rows (more accounts than fit): counted in the "more" row
+                                visible: slot >= 0 && slot < limitRows.shown
                                 width: limitRows.width
                                 height: limitRows.rowH
                                 z: dragging ? 10 : 0
@@ -2932,7 +3092,7 @@ PluginComponent {
                                     }
                                 }
                                 onDragBegan: pointerY => root.beginLimitDrag(aid, pointerY, limitRows.step)
-                                onDragMoved: pointerY => root.moveLimitDrag(pointerY, limitRows.step)
+                                onDragMoved: pointerY => root.moveLimitDrag(pointerY, limitRows.step, limitRows.shown)
                                 onDragEnded: root.finishLimitDrag()
                                 onDragCanceled: {
                                     root.limitDragId = "";
