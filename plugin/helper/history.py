@@ -133,11 +133,12 @@ class Recorder:
     def flush(self, now, keep=None, force=False):
         """Write changed logs: at once for a new point, at most every WRITE_EVERY for a longer run.
         `keep`: the account ids that still exist; a removed account's log is not written back."""
-        for acc, change in list(self.dirty.items()):
-            if keep is not None and acc not in keep:
-                self.dirty.pop(acc)
+        if keep is not None:
+            for acc in [a for a in self.logs if a not in keep]:
+                self.dirty.pop(acc, None)        # removed: its log in memory must not come back
                 self.logs.pop(acc, None)
-                continue
+                self.written.pop(acc, None)
+        for acc, change in list(self.dirty.items()):
             if not force and change != "new" and now - self.written.get(acc, 0) < WRITE_EVERY:
                 continue
             log = self.logs[acc]

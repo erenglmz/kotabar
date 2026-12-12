@@ -106,6 +106,16 @@ class RecorderTest(unittest.TestCase):
         self.assertTrue(os.path.exists(history.path_for("claude")))
         self.assertFalse(os.path.exists(history.path_for("claude-alt")))
 
+    def test_a_removed_account_does_not_come_back_from_memory(self):
+        rec = history.Recorder()
+        rec.record(self.state(view("claude", [window()])), T0)
+        rec.flush(T0, keep={"claude"})
+        history.forget("claude")                       # `accounts remove` in another process
+        rec.flush(T0 + 1, keep=set())                  # the watcher sees the account gone
+        rec.record(self.state(view("claude", [window(t=T0 + 5, pct=1.0, reset=RESET + 18000)])), T0 + 5)
+        rec.flush(T0 + 5, keep={"claude"})             # added again: starts from an empty log
+        self.assertEqual(history.load("claude"), {"session": [[T0 + 5, 1.0, RESET + 18000, "api"]]})
+
     def test_a_broken_file_does_not_stop_recording(self):
         os.makedirs(history.history_dir())
         write(history.path_for("claude"), "{not json")

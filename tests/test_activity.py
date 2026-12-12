@@ -301,6 +301,20 @@ class AccountsTest(Base):
         nosub, _ = activity.subscription(store["days"], "2026-11-26")
         self.assertNotIn("2026-11-25", nosub)
 
+    def test_no_claude_account_in_the_list_falls_back_to_the_default_folder(self):
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": [{"id": "codex", "provider": "codex", "dir": ""}]}, fh)
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        store = self.collect()                         # used to raise KeyError: 'claude'
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 100)
+
+    def test_old_record_goes_to_the_primary_when_the_default_folder_is_not_followed(self):
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": [{"id": "claude-alt", "provider": "claude", "dir": self.alt}]}, fh)
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        store = self.collect(dict(old))
+        self.assertEqual(store["accounts"]["claude-alt"]["days"]["2026-10-02"]["tokens"], 999)
+
     def test_old_single_account_record_moves_to_the_default_account(self):
         old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
         store = self.collect(dict(old))

@@ -254,14 +254,18 @@ def _default_id():
     return "claude"
 
 
-def _migrate(store):
-    """Before accounts, `days`/`since` were the default folder's own record: they become that account's,
-    so days whose logs Claude Code has deleted keep their totals."""
+def _migrate(store, items):
+    """Before accounts, `days`/`since` were the default folder's own record: they become that account's
+    (or, if the default folder is not in the list, the primary account's), so days whose logs Claude
+    Code has deleted keep their totals."""
     if isinstance(store.get("accounts"), dict):
         return
     store["accounts"] = {}
     if store.get("days"):
-        store["accounts"][_default_id()] = {"days": store["days"], "since": store.get("since")}
+        owner = _default_id()
+        if owner not in {a["id"] for a in accounts.configured()} and items:
+            owner = items[0][0]
+        store["accounts"][owner] = {"days": store["days"], "since": store.get("since")}
 
 
 def combine(store, ids):
@@ -286,8 +290,8 @@ def combine(store, ids):
 
 def collect(store, deps=None, force=False):
     store.setdefault("version", VERSION)
-    _migrate(store)
     items = claude_accounts()
+    _migrate(store, items)
     if not items:                        # every Claude account turned off: keep what is known
         _state.update(pending=False, last_scan=time.time())
         return store
@@ -307,12 +311,12 @@ def collect(store, deps=None, force=False):
         if changed or (since and since != rec.get("since")):
             merge(rec, fresh_days(aid), since)
             dirty = True
-    known = {a["id"] for a in accounts.configured()}
+    known = {a["id"] for a in accounts.configured()} | set(ids)   # ids: also the no-list fallback
     for aid in [a for a in by if a not in known]:
         del by[aid]                      # a removed account no longer counts
     if dirty or store.get("combined") != ids:
         combine(store, ids)
-        _, resub = subscription(by[ids[0]].get("days") or {}, local_day(time.time()))
+        _, resub = subscription((by.get(ids[0]) or {}).get("days") or {}, local_day(time.time()))
         if resub and resub > (store.get("resubscribed") or ""):
             store["resubscribed"] = resub   # persisted: the period stays known even if that day's log is pruned
     _state.update(pending=pending_any, last_scan=time.time())

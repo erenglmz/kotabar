@@ -326,8 +326,7 @@ def watch(wake_gap=30.0, disabled=None):
     def record(state, now, force=False):
         try:
             recorder.record(state, now)
-            if recorder.dirty or force:
-                recorder.flush(now, keep={a["id"] for a in account_list()}, force=force)
+            recorder.flush(now, keep={a["id"] for a in account_list()}, force=force)
         except Exception as e:      # the log must never bring the watcher down
             _log("history", e)
 
