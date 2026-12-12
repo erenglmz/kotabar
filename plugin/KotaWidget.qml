@@ -973,6 +973,8 @@ PluginComponent {
         // Pano edit mode: the age gives way to the account picker, the title to the hide button
         property bool editing: false
         property real headInset: 0
+        // A short Pano slot: the window rows drop their detail line so the card fits its box
+        property bool compactRows: false
         readonly property real naturalHeight: col.implicitHeight + Theme.spacingM * 2
         readonly property real titleHeight: titleItem.height
 
@@ -1051,6 +1053,7 @@ PluginComponent {
                     required property int index
                     provider: card.p
                     win: (card.p.windows && card.p.windows[index]) || ({})
+                    compact: card.compactRows
                 }
             }
 
@@ -1431,14 +1434,20 @@ PluginComponent {
     }
     // The cards laid out outside edit mode: an empty card is not counted (it would leave a blank half or
     // a blank page). In three cards the left column already gives an empty card no room, so the layout
-    // stays as long as the right card and one left card have content. Nothing left: the default layout,
-    // without touching the saved one. Edit mode lays out the saved list, so every listed card can be
-    // moved and hidden.
+    // stays as long as the right card and one left card have content. Otherwise the saved cards that
+    // have content, in their saved order. A card the user hid never comes back this way: when none of
+    // the saved cards has content, the fallback is the default layout without the hidden cards (the
+    // saved cards in the default order, shown empty until their data arrives), not the full default
+    // layout. The saved layout is never touched. Edit mode lays out the saved list, so every listed card
+    // can be moved and hidden.
     function panoEffective(ids) {
         if (ids.length >= 3 && panoHasContent(ids[2]) && (panoHasContent(ids[0]) || panoHasContent(ids[1])))
             return ids;
         const kept = ids.filter(id => panoHasContent(id));
-        return kept.length > 0 ? kept : panoDefault;
+        if (kept.length > 0)
+            return kept;
+        const shown = panoDefault.filter(id => ids.indexOf(id) >= 0);
+        return shown.length > 0 ? shown : panoDefault;
     }
     readonly property var panoBase: editMode ? panoLayout : panoEffective(panoLayout)
     readonly property var panoShown: panoDragId !== "" && panoDropId !== "" ? swapped(panoBase, panoDragId, panoDropId) : panoBase
@@ -1459,6 +1468,11 @@ PluginComponent {
     // rest stays empty, as it always did. On a short page the top card gives way so the bottom one keeps
     // its least height (`minimum`: a usage grid of the smallest readable squares, the agents title and
     // one row): the top card takes at most page − that − the gap, and no card's height goes below zero.
+    // The limit card is the exception, so its rows never spill onto the card below: its least height is
+    // its compact height (window rows without their detail line), which it keeps while the page has it.
+    // The order of giving way: the limit card's full height, then the other card down to its least
+    // height, then the limit card down to its compact height, last the other card below its least
+    // height (a usage grid's squares shrink to fit; the agents card shows fewer rows).
     function panoRects(ids, width, height, leftWidth, natural, minimum) {
         const s = Theme.spacingM;
         const out = {};
@@ -1472,14 +1486,24 @@ PluginComponent {
             const a = ids[0], b = ids[1];
             const na = a === "agents" ? 1 : natural(a), nb = b === "agents" ? 1 : natural(b);
             const gap = na > 0 && nb > 0 ? s : 0;
+            const avail = height - gap;
             const ma = na > 0 ? minimum(a) : 0, mb = nb > 0 ? minimum(b) : 0;
+            // A card's floor: only the limit card has one (its compact height, as far as the page goes)
+            const floor = (id, m) => id === "limit" ? Math.min(m, Math.max(0, avail)) : 0;
+            // A natural-height card beside another: its natural height, giving way down to its floor
+            // so that the other keeps its least height
+            const fit = (n, f, otherMin) => Math.max(0, Math.min(n, Math.max(avail - otherMin, f)));
             let ha, hb;
             if (a === "agents") {
-                hb = Math.max(0, Math.min(nb, height - gap - ma));
-                ha = Math.max(0, height - gap - hb);
+                hb = fit(nb, floor(b, mb), ma);
+                ha = Math.max(0, avail - hb);
+            } else if (b === "limit") {
+                // The limit card below the usage grid is sized first, so the grid gives way first
+                hb = fit(nb, floor(b, mb), ma);
+                ha = Math.max(0, Math.min(na, avail - hb));
             } else {
-                ha = Math.max(0, Math.min(na, height - gap - mb));
-                hb = Math.max(0, b === "agents" ? height - gap - ha : Math.min(nb, height - gap - ha));
+                ha = fit(na, floor(a, ma), mb);
+                hb = Math.max(0, b === "agents" ? avail - ha : Math.min(nb, avail - ha));
             }
             out[a] = { "x": 0, "y": 0, "w": leftWidth, "h": ha };
             out[b] = { "x": 0, "y": ha + gap, "w": leftWidth, "h": hb };
@@ -1998,11 +2022,16 @@ PluginComponent {
             }
         }
 
-        Row {
+        // Each cell sits at its column's own x, as the column names above do: a window the account does
+        // not have still takes its column (it shows a dash), so the next window never slides under the
+        // wrong name (a Row would skip a zero-height cell and shift the rest left).
+        Item {
             id: larWins
             x: Theme.spacingM + lar.headWidth + lar.columnGap
+            width: lar.cellsWidth
+            implicitHeight: childrenRect.height
+            height: implicitHeight
             anchors.verticalCenter: parent.verticalCenter
-            spacing: lar.columnGap
             visible: lar.hasWindows
             Repeater {
                 model: lar.columns.length
@@ -2010,8 +2039,17 @@ PluginComponent {
                     id: cell
                     required property int index
                     readonly property var win: root.windowOf(lar.p, (lar.columns[index] || {}).id)
+                    x: index * (lar.columnWidth + lar.columnGap)
                     width: lar.columnWidth
-                    height: win ? cellRow.implicitHeight : 0
+                    height: win ? cellRow.implicitHeight : cellDash.implicitHeight
+                    StyledText {
+                        id: cellDash
+                        visible: cell.win === null
+                        anchors.right: parent.right
+                        text: "—"
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
                     WindowRow {
                         id: cellRow
                         visible: cell.win !== null
@@ -2041,13 +2079,15 @@ PluginComponent {
         }
 
         // A click opens the chart with this account highlighted. A long press does nothing: a handled
-        // pressAndHold keeps MouseArea from reporting the release as a click.
+        // pressAndHold keeps MouseArea from reporting the release as a click. An account with no window
+        // the chart can show is not clickable (normal cursor, no hover layer).
         StateLayer {
             anchors.fill: parent
             z: 2
+            enabled: root.limitChartable(lar.p)
             cornerRadius: lar.radius
             stateColor: Theme.surfaceText
-            cursorShape: Qt.PointingHandCursor
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: root.openLimitChart(lar.p)
             onPressAndHold: {}
         }
@@ -2092,18 +2132,27 @@ PluginComponent {
         limitT1 = 0;
         limitFocus = "";
     }
-    readonly property string limitWindowId: limitViewIndex === 0 ? "session" : "weekly"
-    // A Limit row's click: the chart with that account highlighted, on a window the account has. An
-    // account without a 5-hour window but with a weekly one opens on "1 week" (the 5-hour chart would be
-    // empty); one with only a 5-hour window leaves a weekly view for "5 hours".
+    // The one place that maps the chart's views to window ids: 5 hours → the 5-hour window, 1 week and
+    // 1 month → the weekly window (the history log keeps only these two)
+    readonly property var limitViewWindows: ["session", "weekly", "weekly"]
+    readonly property string limitWindowId: limitViewWindows[limitViewIndex] || "session"
+    // The chart views that can show something of this account: those whose window it has
+    function limitViewsOf(p) {
+        return limitViewWindows.map((wid, i) => windowOf(p, wid) !== null ? i : -1).filter(i => i >= 0);
+    }
+    function limitChartable(p) {
+        return limitViewsOf(p).length > 0;
+    }
+    // A Limit row's click: the chart with that account highlighted, on a window the account has. The
+    // current view stays if the account has its window; otherwise the first view it has (an account
+    // without a 5-hour window opens on "1 week", one with only a 5-hour window on "5 hours"). An account
+    // with neither window (e.g. only a 24-hour one) has nothing to chart: the row does not open it.
     function openLimitChart(p) {
+        const views = limitViewsOf(p);
+        if (views.length === 0)
+            return;
         limitFocus = accountId(p);
-        const hasSession = windowOf(p, "session") !== null, hasWeekly = windowOf(p, "weekly") !== null;
-        let view = limitViewIndex;
-        if (limitWindowId === "session" && !hasSession && hasWeekly)
-            view = 1;
-        else if (limitWindowId === "weekly" && !hasWeekly && hasSession)
-            view = 0;
+        const view = views.indexOf(limitViewIndex) >= 0 ? limitViewIndex : views[0];
         if (view !== limitViewIndex) {
             limitViewIndex = view;
             limitT0 = 0;
@@ -2309,11 +2358,14 @@ PluginComponent {
     }
     function modelTier(n) {
         const model = ((n.model || "") + " " + (n.model_label || "")).toLowerCase();
-        if (/fable|astra/.test(model))
+        // The Codex tier names (astra, terra, sol, luna) count only as whole words: a letter or a
+        // digit next to one makes it part of another name ("gpt-sol2" is not Sol, "gpt-6.2-sol" is)
+        const word = name => new RegExp("(^|[^a-z0-9])" + name + "([^a-z0-9]|$)").test(model);
+        if (/fable/.test(model) || word("astra"))
             return 0;
-        if (/opus|terra|(^|[^a-z])sol([^a-z]|$)/.test(model))
+        if (/opus/.test(model) || word("terra") || word("sol"))
             return 1;
-        return 2;
+        return 2;       // haiku, luna and any unknown model
     }
     // An idle Claude session is in the tree only as the parent of a running worker: it says so
     function statusLabel(n) {
@@ -2767,13 +2819,16 @@ PluginComponent {
                     readonly property real naturalHeight: Math.max(root.minPageHeight, limitHeight + gridHeight + (limitHeight > 0 && gridHeight > 0 ? Theme.spacingM : 0))
                     readonly property real pageHeight: Math.min(naturalHeight, pageBox.maxHeight)
                     // In the layout the limit card asks for the shown account's own height (another
-                    // account can have more windows); the page around it keeps its size
+                    // account can have more windows); the page around it keeps its size. Its heights
+                    // are measured on probes, as the shown card itself turns compact in a short slot.
                     function natural(id) {
-                        return id === "limit" ? (root.panoProvider !== null ? limitCard.naturalHeight : 0)
+                        return id === "limit" ? (root.panoProvider !== null ? limitFullProbe.naturalHeight : 0)
                              : id === "grid" ? panoPage.gridHeight : 0;
                     }
                     function minimum(id) {
-                        return id === "grid" ? root.usageMinHeight : id === "agents" ? panoAgents.minHeight : natural(id);
+                        return id === "grid" ? root.usageMinHeight : id === "agents" ? panoAgents.minHeight
+                             : id === "limit" ? (root.panoProvider !== null ? limitCompactProbe.naturalHeight : 0)
+                             : natural(id);
                     }
                     readonly property var rects: root.panoRects(root.panoShown, width, pageHeight, root.cardWidth, panoPage.natural, panoPage.minimum)
                     readonly property var baseRects: root.panoRects(root.panoBase, width, pageHeight, root.cardWidth, panoPage.natural, panoPage.minimum)
@@ -2786,6 +2841,22 @@ PluginComponent {
                         enabled: false
                         width: root.cardWidth
                         p: root.panoDefaultProvider || ({ id: "", name: "", windows: [] })
+                    }
+                    // The shown account's limit card at its layout width: full and compact heights
+                    ProviderCard {
+                        id: limitFullProbe
+                        opacity: 0
+                        enabled: false
+                        width: root.cardWidth
+                        p: root.panoProvider || ({ id: "", name: "", windows: [] })
+                    }
+                    ProviderCard {
+                        id: limitCompactProbe
+                        opacity: 0
+                        enabled: false
+                        width: root.cardWidth
+                        compactRows: true
+                        p: root.panoProvider || ({ id: "", name: "", windows: [] })
                     }
 
                     // Where the dragged card will land (DEditableGrid's placeholder): the slot under the
@@ -2855,6 +2926,10 @@ PluginComponent {
                             height: parent.height
                             visible: root.panoProvider !== null
                             p: root.panoProvider || ({ id: "", name: "", windows: [] })
+                            // Shorter than its full height: rows without detail lines (the layout keeps
+                            // at least that height); the clip only guards a page shorter than even that
+                            compactRows: height < limitFullProbe.naturalHeight - 0.5
+                            clip: true
                             editing: root.editMode
                             headInset: limitSlot.headInset
                         }

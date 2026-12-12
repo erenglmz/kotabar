@@ -181,6 +181,39 @@ class CollectTests(unittest.TestCase):
         codex.collect(s, f.deps(), force=True)
         self.assertEqual(f.app_calls, 2)
 
+    def test_needs_auth_shortens_earlier_thirty_minute_stand_down(self):
+        f = Fake(responses=[(500, {}, None)] + [(401, {}, None)] * 4)
+        s = codex.collect({}, f.deps())
+        self.assertEqual(f.app_calls, 1)
+        self.assertEqual(s["app_server_off_until"], NOW + codex.APP_SERVER_STAND_DOWN)
+        f.t = NOW + 60
+        codex.collect(s, f.deps(), force=True)          # 401: stand-down cut to now + 5 min
+        self.assertEqual(len(f.http_calls), 2)
+        self.assertEqual(f.app_calls, 1)
+        self.assertEqual(s["app_server_off_until"], NOW + 60 + codex.APP_SERVER_AUTH_STAND_DOWN)
+        f.t = NOW + 120
+        codex.collect(s, f.deps(), force=True)          # another 401 does not push it further out
+        self.assertEqual(len(f.http_calls), 3)
+        self.assertEqual(s["app_server_off_until"], NOW + 60 + codex.APP_SERVER_AUTH_STAND_DOWN)
+        f.t = NOW + 60 + codex.APP_SERVER_AUTH_STAND_DOWN
+        codex.collect(s, f.deps(), force=True)
+        self.assertEqual(f.app_calls, 2)
+        self.assertLess(s["app_server_off_until"], NOW + codex.APP_SERVER_STAND_DOWN)
+
+    def test_running_429_wait_keeps_its_error_in_view(self):
+        f = Fake(responses=[(429, {"Retry-After": "3600"}, None)])
+        s = codex.collect({}, f.deps())
+        later = NOW + codex.STALE_AFTER + 1
+        v = codex.view(s, later)
+        self.assertEqual(v["error"]["code"], "rate_limited")
+        self.assertEqual(v["retry_after"], iso(NOW + 3600))
+        v = codex.view(s, NOW + 3599)
+        self.assertEqual(v["error"]["code"], "rate_limited")
+        # Once the wait is over the error ages out as before.
+        v = codex.view(s, NOW + 3600)
+        self.assertIsNone(v["error"])
+        self.assertIsNone(v["retry_after"])
+
     def test_429_no_app_server_and_backoff(self):
         f = Fake(responses=[(429, {"Retry-After": "120"}, None)], app=load("app_server_ok.json"))
         s = codex.collect({}, f.deps())

@@ -263,6 +263,34 @@ class ObservationTests(unittest.TestCase):
         claude.collect(s, f.deps())
         self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
 
+    def test_kept_statusline_percent_keeps_its_own_source_and_time(self):
+        # Status line 70 %, then 33 min later the API says 60 % in the same window: 70 stays
+        # (usage never goes down), but as a status line value measured 33 min ago, not a fresh API one.
+        reset = parse_iso("2026-11-17T02:50:00.495460+00:00")
+        f = Fake(responses=[ok()])
+        s = claude.collect({}, f.deps())
+        f.t += 5
+        obs_t = f.t
+        f.obs = self.obs(obs_t, five=70.0, seven=17.0, five_reset=reset)
+        claude.collect(s, f.deps())
+        body = fixture("usage_ok.json")
+        for item in body["limits"]:
+            if item["kind"] == "session":
+                item["percent"] = 60
+        f.responses = [(200, {}, body)]
+        f.t = obs_t + 33 * 60
+        claude.collect(s, f.deps())
+        v = claude.view(s, f.t)
+        ws = {w["id"]: w for w in v["windows"]}
+        self.assertEqual(ws["session"]["percent"], 70.0)
+        self.assertEqual(ws["session"]["source"], "statusline")
+        self.assertEqual(ws["session"]["measured_at"], common.iso(obs_t))
+        self.assertTrue(ws["session"]["stale"])
+        # The API's own fresh windows carry the API source and time.
+        self.assertEqual((ws["weekly:Fable"]["source"], ws["weekly:Fable"]["measured_at"]),
+                         ("api", common.iso(f.t)))
+        self.assertFalse(ws["weekly:Fable"]["stale"])
+
     def test_older_statusline_ignored(self):
         f = Fake(responses=[ok()])
         f.obs = self.obs(NOW - 600, five=99.0, seven=99.0)

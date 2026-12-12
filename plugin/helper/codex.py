@@ -433,6 +433,11 @@ def _fetch_remote(store, deps, auth, now):
         _set_error(store, "bad_response", now, detail=f"HTTP {status}")
 
     # Fallback: Codex's own client (it can refresh its own login).
+    if store["error"]["code"] == "needs_auth":
+        # A login problem is retried after 5 min even if an earlier, different error stood the
+        # app-server down for 30 min: the stand-down ends at min(current, now + 5 min).
+        store["app_server_off_until"] = min(store.get("app_server_off_until", 0),
+                                            now + APP_SERVER_AUTH_STAND_DOWN)
     if now < store.get("app_server_off_until", 0):
         return None
     cli = deps.cli()
@@ -535,7 +540,11 @@ def view(store, now=None):
         windows.append(out)
     err = store.get("last_error") or store.get("error")
     error = None
-    if err and now - err["at"] <= STALE_AFTER:
+    backoff_until = store.get("backoff_until", 0)
+    # A 429 whose wait is still running keeps explaining the wait until it ends, however long
+    # Retry-After made it; other errors age out of the view after STALE_AFTER.
+    waiting = bool(err) and err["code"] == "rate_limited" and backoff_until > now
+    if err and (waiting or now - err["at"] <= STALE_AFTER):
         code, detail = err["code"], err.get("detail")
         message = ERRORS.get(code, code)
         if detail:

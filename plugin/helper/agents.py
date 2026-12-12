@@ -131,8 +131,12 @@ def _ancestors(pid):
     return out
 
 
-def _proc_env(pid, key):
-    """Read a single NUL-delimited environment entry, keeping only the requested value."""
+UNREADABLE = object()   # the process environment could not be read (permission, process gone)
+
+
+def _proc_env(pid, key, unreadable=None):
+    """Read a single NUL-delimited environment entry, keeping only the requested value.
+    → the value, None when the key is absent, `unreadable` when the file cannot be read."""
     carry = b""
     try:
         with open(f"/proc/{pid}/environ", "rb") as fh:
@@ -150,7 +154,7 @@ def _proc_env(pid, key):
                 if not (key.startswith(carry) or carry.startswith(key)):
                     carry = None  # Skip the rest of this unrelated entry at the next boundary.
     except OSError:
-        return None
+        return unreadable
     if carry and carry.startswith(key):
         return carry[len(key):] or None
     return None
@@ -162,9 +166,10 @@ def _env_session(pid):
 
 
 def _env_codex_home(pid):
-    value = _proc_env(pid, b"CODEX_HOME=")
-    if value is None:
-        return None
+    """→ the worker's CODEX_HOME, None when it has none, UNREADABLE when its environment is unreadable."""
+    value = _proc_env(pid, b"CODEX_HOME=", UNREADABLE)
+    if value is None or value is UNREADABLE:
+        return value
     home = os.fsdecode(value)
     # Relative paths are resolved from the worker's working directory.
     return os.path.join(f"/proc/{pid}/cwd", home)
@@ -502,19 +507,37 @@ def _rollouts_of_tree(pid):
     return hits
 
 
+def _most_specific_owner(path, folders, exact):
+    """The account whose folder is the longest (most specific) match for `path`, or None.
+    `exact`: `path` must be the folder itself (a CODEX_HOME); otherwise it must lie inside it
+    (a session log). With nested folders (`main` and `main/alt`) both lookups pick `main/alt`,
+    whatever order the account list has."""
+    real = os.path.realpath(path)
+    best, best_len = None, -1
+    for aid, folder in folders:
+        base = os.path.realpath(folder)
+        hit = real == base if exact else real.startswith(base.rstrip(os.sep) + os.sep)
+        if hit and len(base) > best_len:
+            best, best_len = aid, len(base)
+    return best
+
+
 def _codex_account(path, pid, deps):
     if path:
-        return accounts.owner(path, "codex")
+        # Same folder list as accounts.owner (legacy default included), longest match wins.
+        return _most_specific_owner(path, accounts.folders("codex"), exact=False)
     home = deps.env_codex_home(pid)
+    if home is UNREADABLE:
+        return None  # an unread environment may hold any CODEX_HOME: no account is assumed
     items = [a for a in accounts.configured() if a["provider"] == "codex"]
     # folders() supplies a legacy default when the provider is absent from the account list.
     folders = accounts.folders("codex", items) if items else []
     if not home:
+        # Read and without CODEX_HOME: Codex uses ~/.codex, assumed only with a single followed folder.
         if len(folders) != 1:
             return None
         home = os.path.expanduser("~/.codex")
-    real = os.path.realpath(home)
-    return next((aid for aid, folder in folders if os.path.realpath(folder) == real), None)
+    return _most_specific_owner(home, folders, exact=True)
 
 
 def _node(kind, aid, **kw):

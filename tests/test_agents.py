@@ -792,6 +792,43 @@ class CollectTests(Tmp):
         worker, = self.collect()["tree"]
         self.assertIsNone(worker["account"])
 
+    def test_codex_account_nested_folders_pick_most_specific_for_log_and_env(self):
+        # The main folder holds the second account's folder and comes first in the list: a log under
+        # the inner folder and a worker whose CODEX_HOME is the inner folder both belong to it.
+        main = os.path.join(self.dir, "fixture", "main")
+        alt = os.path.join(main, "alt")
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "codex-main", "provider": "codex", "dir": main},
+            {"id": "codex-alt", "provider": "codex", "dir": alt},
+        ]}))
+        self.store = {}
+        self.codex(9030, parent_sid=None, folder=os.path.join("fixture", "main", "alt", "sessions"))
+        self.f.env_codex_homes[9030] = alt
+        self.codex(9031, parent_sid=None, folder=os.path.join("fixture", "main", "sessions"))
+        self.ephemeral_codex(9032, alt)
+        accounts_by_id = {n["id"]: n["account"] for n in agents_flatten(self.collect()["tree"])}
+        self.assertEqual(accounts_by_id["codex:9030@42"], "codex-alt")
+        self.assertEqual(accounts_by_id["codex:9031@42"], "codex-main")
+        self.assertEqual(accounts_by_id["codex:9032@42"], "codex-alt")
+
+    def test_unreadable_worker_environment_assumes_no_account(self):
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "codex-default", "provider": "codex", "dir": os.path.expanduser("~/.codex")},
+        ]}))
+        self.store = {}
+        self.ephemeral_codex(9022)
+        self.f.env_codex_homes[9022] = agents.UNREADABLE
+        worker, = self.collect()["tree"]
+        self.assertIsNone(worker["account"])
+
+    def test_env_codex_home_permission_error_is_unreadable_not_absent(self):
+        with patch("builtins.open", side_effect=PermissionError):
+            self.assertIs(agents._env_codex_home(1234), agents.UNREADABLE)
+        with patch("builtins.open", return_value=io.BytesIO(b"A=1\0B=2\0")):
+            self.assertIsNone(agents._env_codex_home(1234))
+        with patch("builtins.open", side_effect=PermissionError):
+            self.assertIsNone(agents._env_session(1234))
+
     def test_ephemeral_codex_without_env_does_not_use_watchers_codex_home(self):
         self.store = {}
         self.ephemeral_codex(9022)

@@ -276,7 +276,7 @@ def _api_round(store, deps, creds, now, force):
         if not windows:
             _set_error(store, "bad_response", now)
             return
-        store["reading"] = {"windows": _monotonic_api(store.get("reading"), windows),
+        store["reading"] = {"windows": _monotonic_api(store.get("reading"), windows, now),
                             "measured_at": now, "source": "api"}
         clear_backoff(store)
         store["error"] = None
@@ -320,15 +320,22 @@ def _verdict(old, new_pct, new_reset):
     return "newer" if new_reset > o_r else "stale"
 
 
-def _monotonic_api(old_reading, windows):
-    """The API reading is fresh but rounding can leave it 1 point behind the status line; the highest
-    known value in the same window is kept (with the API's measurement time, i.e. fresh)."""
-    old = {w["id"]: w for w in (old_reading or {}).get("windows") or []}
+def _monotonic_api(old_reading, windows, now):
+    """The API reading is fresh but rounding (or a status line that ran later) can leave it behind
+    the status line; usage never goes down within a window, so the highest known value in the same
+    window is kept. A kept value keeps its own source and measurement time: it is not relabelled as
+    a fresh API measurement, so the footnote and the staleness flag describe where it came from.
+    Every API window carries `source`/`measured_at` itself."""
+    old_reading = old_reading or {}
+    old = {w["id"]: w for w in old_reading.get("windows") or []}
     for w in windows:
+        w["source"], w["measured_at"] = "api", now
         if _verdict(old.get(w["id"]), w.get("percent") or 0, w.get("resets_at")) == "stale":
             o = old[w["id"]]
             if abs((o.get("resets_at") or 0) - (w.get("resets_at") or 0)) <= RESET_MATCH:
                 w["percent"] = o["percent"]
+                w["source"] = o.get("source", old_reading.get("source"))
+                w["measured_at"] = o.get("measured_at", old_reading.get("measured_at"))
     return windows
 
 
