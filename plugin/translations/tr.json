@@ -29,6 +29,9 @@
     "%1 d ago": {
         "%1 d ago": "%1 gün önce"
     },
+    "just now": {
+        "just now": "az önce"
+    },
     "last known · %1": {
         "last known · %1": "son bilinen · %1"
     },
@@ -307,9 +310,6 @@
     },
     "Edit dashboard": {
         "Edit dashboard": "Panoyu düzenle"
-    },
-    "Edit limits": {
-        "Edit limits": "Limitleri düzenle"
     },
     "Reset to default": {
         "Reset to default": "Varsayılana dön"

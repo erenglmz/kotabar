@@ -455,43 +455,6 @@ PluginComponent {
         color: Theme.widgetInactiveIconColor
     }
 
-    // Edit mode: a card that can be moved sways very slightly (±root.editSwayDegrees), slowly. Neighbors
-    // start in opposite directions with slightly different periods so they never sway in step. Dux has
-    // no such motion; it is kept tiny and stops when the theme turns animations off.
-    component Wobble: SequentialAnimation {
-        id: wob
-        property Item item
-        property int phase: 0
-        readonly property real tilt: phase % 2 ? -root.editSwayDegrees : root.editSwayDegrees
-        readonly property real period: Theme.expressiveDurations["expressiveSlowSpatial"] * (4 + (phase % 3) * 0.5)
-        loops: Animation.Infinite
-        onRunningChanged: if (!running && item) item.rotation = 0
-        NumberAnimation {
-            target: wob.item
-            property: "rotation"
-            to: wob.tilt
-            duration: wob.period / 4
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-        }
-        NumberAnimation {
-            target: wob.item
-            property: "rotation"
-            to: -wob.tilt
-            duration: wob.period / 2
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-        }
-        NumberAnimation {
-            target: wob.item
-            property: "rotation"
-            to: 0
-            duration: wob.period / 4
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-        }
-    }
-
     // Edit mode outline around a movable card, as Dux's DGridEditChrome draws it (tinted while dragged)
     component EditOutline: Rectangle {
         property bool dragging: false
@@ -649,6 +612,8 @@ PluginComponent {
         property var win
         property bool showPace: false       // the Limit tab: ⇡ when well ahead of a pace that lasts to the reset
         property bool compact: false        // no detail line (many accounts)
+        property bool showLabel: true       // the Limit table names its columns once, above the rows
+        property bool wrapDetail: false     // the Limit table's cells: a long detail wraps inside the cell
         readonly property bool known: win && win.percent !== null && win.percent !== undefined
         readonly property var pace: showPace && known && !(provider && provider.stale) && !win.stale ? root.paceDelta(win) : null
 
@@ -660,6 +625,7 @@ PluginComponent {
             height: Math.max(label.implicitHeight, value.implicitHeight)
             StyledText {
                 id: label
+                visible: wr.showLabel
                 text: root.windowLabel(wr.win)
                 font.pixelSize: Theme.fontSizeMedium
                 color: Theme.surfaceText
@@ -713,6 +679,8 @@ PluginComponent {
 
         StyledText {
             visible: text !== "" && !wr.compact
+            width: wr.wrapDetail ? parent.width : implicitWidth
+            wrapMode: wr.wrapDetail ? Text.WordWrap : Text.NoWrap
             text: root.windowDetail(wr.win, wr.provider)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
@@ -1368,33 +1336,22 @@ PluginComponent {
             root.showSupport = root.readSupport();
             root.panoLayout = root.readPanoLayout();
             root.panoAccount = root.readPanoAccount();
-            root.limitOrder = root.readLimitOrder();
         }
     }
 
     // ---------- edit mode ----------
-    // Entered from the tab bar's own pencil (Pano and Limit only) or by holding a card; left with Finish,
-    // by closing the panel or by switching tabs. The Pano's cards swap places, hide and come back, and
-    // its limit card's account is picked; the Limit tab's rows are dragged up or down. The layout lives
-    // in the plugin's data (PluginService save/loadPluginData).
+    // Pano only. Entered from the tab bar's own pencil (on the Pano) or by holding a card; left with
+    // Finish, by closing the panel or by switching tabs. The cards swap places, hide and come back, and
+    // the limit card's account is picked. While editing, a card has only Dux's edit chrome (an outline
+    // and a remove button, as DGridEditChrome draws them). The layout lives in the plugin's data
+    // (PluginService save/loadPluginData).
     property bool editMode: false
     readonly property bool motion: !SettingsData.reduceMotion && Theme.currentAnimationSpeed !== SettingsData.AnimationSpeed.None
-    // The two edit-mode motion values with no Dux counterpart, kept here in one place. The sway is
-    // Eren's explicit request; Dux has no sway (no rotation token in Theme, none in DGridEditChrome).
-    // Dux has no scale for a dragged item either: Theme only has enter/press scales (pressScale,
-    // popupEnterScale…), all below 1, and its own drag targets (e.g. the workspace overview) do not
-    // grow. Both are kept tiny.
-    readonly property real editSwayDegrees: 0.6     // a movable card's tilt each way while it sways
-    readonly property real editLiftScale: 1.02      // a dragged Pano card, lifted slightly
-    onEditModeChanged: {
-        if (editMode && currentTab === "limit")
-            limitChart = false;        // the chart is a drag area: no editing there
-        if (!editMode) {
-            cancelPanoDrag();
-            limitDragId = "";
-            limitDragTo = -1;
-        }
-    }
+    // The one edit-mode motion value with no Dux counterpart: Dux has no scale for a dragged item
+    // (Theme only has enter/press scales, pressScale, popupEnterScale…, all below 1). A dragged Pano
+    // card is lifted by this much, kept tiny.
+    readonly property real editLiftScale: 1.02
+    onEditModeChanged: if (!editMode) cancelPanoDrag()
 
     function saveData(key, value) {
         (pluginService || PluginService).savePluginData(pluginId, key, value);
@@ -1433,7 +1390,7 @@ PluginComponent {
     function panoCardName(id) {
         return id === "limit" ? I18n.trFor("kotaBar", "Limits") : id === "grid" ? I18n.trFor("kotaBar", "Usage") : I18n.trFor("kotaBar", "Agents");
     }
-    // The limit card's account steps through the accounts in the Limit tab's order
+    // The limit card's account steps through the accounts in the Limit tab's order (the helper's)
     function stepPanoAccount(step) {
         const ids = limitIds;
         if (ids.length === 0)
@@ -1450,8 +1407,10 @@ PluginComponent {
         saveData("panoAccount", "");
     }
 
-    // Pano drag: the dragged card follows the pointer; dropped on another card, the two swap places.
-    // While it hovers over one, the layout shows the swap (the other card already in its new place).
+    // Pano drag, as Dux's DEditableGrid: the dragged card follows the pointer (the grab offset kept),
+    // the slot under the pointer is the target and shows a placeholder, and the card there already
+    // glides into the dragged card's old slot. Dropped, the two swap and the card settles into its new
+    // slot, taking that slot's size; dropped outside any other slot (or canceled), it goes back.
     property string panoDragId: ""
     property string panoDropId: ""
     property real panoDragX: 0
@@ -1538,78 +1497,55 @@ PluginComponent {
         return "";
     }
 
-    // Limit tab: the rows' order (accountIds). Accounts not listed (new ones) follow in their own order;
-    // listed accounts that are gone are skipped.
-    property var limitOrder: readLimitOrder()
-    function readLimitOrder() {
-        const v = loadData("limitOrder", []);
-        return Array.isArray(v) ? v.filter(id => typeof id === "string") : [];
-    }
-    readonly property var limitProviders: {
-        const order = limitOrder || [];
-        const rank = p => {
-            const i = order.indexOf(accountId(p));
-            return i < 0 ? order.length : i;
-        };
-        return providers.map((p, i) => ({ "p": p, "i": i }))
-            .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map(x => x.p);
-    }
+    // Limit tab: the accounts in the helper's order (the rows, the chart's lines and its tooltip)
+    readonly property var limitProviders: providers
     readonly property var limitIds: limitProviders.map(p => accountId(p))
-    function setLimitOrder(ids) {
-        limitOrder = ids;
-        saveData("limitOrder", ids);
-    }
-    function resetLimits() {
-        limitDragId = "";
-        limitDragTo = -1;
-        limitOrder = [];
-        saveData("limitOrder", []);
-    }
 
-    // Limit drag: the dragged row follows the pointer, the others make room, a placeholder marks the slot
-    property string limitDragId: ""
-    property int limitDragTo: -1
-    property real limitDragY: 0             // the dragged row's top
-    property real limitGrab: 0              // pointer to the row's top when the drag began
-    // The slot a row shows in while another row is dragged
-    function limitShownSlot(slot) {
-        const from = limitIds.indexOf(limitDragId), to = limitDragTo;
-        if (from < 0 || to < 0 || slot === from)
-            return slot;
-        if (from < to && slot > from && slot <= to)
-            return slot - 1;
-        if (to < from && slot >= to && slot < from)
-            return slot + 1;
-        return slot;
+    // The Limit table's columns: every window id the accounts have, 5-hour first, then weekly, then any
+    // other window in the order met. Each is named once, above the rows, from the first window with it.
+    readonly property var limitColumns: {
+        const seen = [];
+        for (const p of limitProviders)
+            for (const w of p.windows || [])
+                if (w && w.id && !seen.some(c => c.id === w.id))
+                    seen.push(w);
+        const rank = id => id === "session" ? 0 : id === "weekly" ? 1 : 2;
+        return seen.map((w, i) => ({ "w": w, "i": i }))
+            .sort((a, b) => rank(a.w.id) - rank(b.w.id) || a.i - b.i)
+            .map(x => ({ "id": x.w.id, "label": windowLabel(x.w) }));
     }
-    function beginLimitDrag(id, pointerY, step) {
-        const from = limitIds.indexOf(id);
-        if (from < 0)
-            return;
-        limitGrab = pointerY - from * step;
-        limitDragY = from * step;
-        limitDragTo = from;
-        limitDragId = id;
+    // How long ago a reading was taken, to the minute ("just now" under a minute); "" without a time
+    function measuredAgo(measuredAt) {
+        const t = Date.parse(measuredAt || "");
+        if (isNaN(t))
+            return "";
+        const m = Math.round((now - t) / 60000);
+        if (m < 1)
+            return I18n.trFor("kotaBar", "just now");
+        if (m < 60)
+            return I18n.trFor("kotaBar", "%1 min ago").arg(m);
+        if (m < 1440)
+            return I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
+        return I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
     }
-    // `shown`: the rows on screen (with more accounts than fit, the last slot is the "more" row and the
-    // accounts after it are not shown): a row lands among the shown ones
-    function moveLimitDrag(pointerY, step, shown) {
-        if (limitDragId === "")
-            return;
-        const last = Math.max(0, Math.min(limitIds.length, shown) - 1);
-        limitDragY = Math.max(0, Math.min(last * step, pointerY - limitGrab));
-        limitDragTo = Math.max(0, Math.min(last, Math.round(limitDragY / Math.max(1, step))));
+    // A Limit row's second line: the plan (if any) and the reading's age, the same in every row
+    function limitSubline(p) {
+        return [p.plan, ageText(p) || measuredAgo(p.measured_at)].filter(x => x).join(" · ");
     }
-    function finishLimitDrag() {
-        const from = limitIds.indexOf(limitDragId), to = limitDragTo;
-        limitDragId = "";
-        limitDragTo = -1;
-        if (from < 0 || to < 0 || from === to)
-            return;
-        const ids = limitIds.slice();
-        ids.splice(to, 0, ids.splice(from, 1)[0]);
-        setLimitOrder(ids);
-    }
+    // The Limit table's footnote: each account's measurement source and age, from its windows' own
+    // source and measured_at (a Claude account can mix the statusline and the API). Nothing is written
+    // for a window without a source.
+    readonly property string limitSources: limitProviders.map(p => {
+        const parts = [];
+        for (const w of p.windows || []) {
+            if (!w || !w.source)
+                continue;
+            const s = w.source + (w.measured_at ? ", " + measuredAgo(w.measured_at) : "");
+            if (parts.indexOf(s) < 0)
+                parts.push(s);
+        }
+        return parts.length ? (p.account ? p.account.name : p.name) + ": " + parts.join("; ") : "";
+    }).filter(x => x).join("  ·  ")
     readonly property var tabIds: showSupport ? ["pano", "limit", "agent", "usage", "support"] : ["pano", "limit", "agent", "usage"]
     property string currentTab: "pano"
     onTabIdsChanged: if (tabIds.indexOf(currentTab) < 0) currentTab = "pano"
@@ -1996,61 +1932,66 @@ PluginComponent {
         }
     }
 
-    // One account on the Limit tab: name on the left, its windows side by side; click opens the chart
-    // with this account highlighted
+    // One account on the Limit tab, a row of the table: on the left its logo in a disc of its color,
+    // its name and under it the plan and the reading's age (the same line in every row); then one cell
+    // per table column (percentage on the right with ⇡ before it, the bar, the reset below). The column
+    // names sit once above the rows. A click opens the chart with this account highlighted.
+    // `naturalHeight` does not depend on the row's height, so the table can size every row alike.
     component LimitAccountRow: StyledRect {
         id: lar
         property var p
-        property bool compact: false
-        property bool dragging: false
-        property int phase: 0
-        signal dragBegan(real pointerY)
-        signal dragMoved(real pointerY)
-        signal dragEnded
-        signal dragCanceled
+        property var columns: []            // [{ id, label }]: the table's window columns
+        property real headWidth: 0
+        property real columnGap: 0
+        property bool compact: false        // many accounts: one-line title, no detail lines
+        readonly property real pad: compact ? Theme.spacingS : Theme.spacingM
+        readonly property real disc: compact ? Theme.iconSize : Theme.iconSizeLarge
+        readonly property bool hasWindows: !!(p.windows && p.windows.length)
+        readonly property real cellsWidth: width - Theme.spacingM * 2 - headWidth - columnGap
+        readonly property real columnWidth: (cellsWidth - columnGap * Math.max(0, columns.length - 1)) / Math.max(1, columns.length)
+        readonly property real naturalHeight: Math.max(larHead.implicitHeight, hasWindows ? larWins.implicitHeight : larError.implicitHeight) + pad * 2
         radius: Theme.cornerRadius
         color: Theme.chipSurface
 
-        Wobble {
-            item: lar
-            phase: lar.phase
-            running: root.editMode && root.motion && !lar.dragging && lar.visible
-        }
-
-        Item {
+        Row {
             id: larHead
             x: Theme.spacingM
-            width: Theme.listItemHeight * 2.4
-            height: parent.height
-            Column {
+            width: lar.headWidth
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spacingS
+
+            Rectangle {
+                width: lar.disc
+                height: lar.disc
+                radius: width / 2
+                color: Theme.withAlpha(root.accountColor(lar.p), 0.18)
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width
-                spacing: Theme.spacingXS
-                Row {
-                    spacing: Theme.spacingS
-                    DSVGIcon {
-                        source: root.logoFor(lar.p.id)
-                        size: Theme.iconSizeSmall
-                        colorOverride: root.accountColor(lar.p)
-                        asynchronous: false
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    StyledText {
-                        width: larHead.width - Theme.iconSizeSmall - Theme.spacingS
-                        elide: Text.ElideRight
-                        text: lar.p.account ? lar.p.account.name : lar.p.name
-                        font.pixelSize: Theme.fontSizeMedium
-                        font.weight: Font.Medium
-                        color: Theme.surfaceText
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                DSVGIcon {
+                    anchors.centerIn: parent
+                    source: root.logoFor(lar.p.id)
+                    size: Theme.iconSizeSmall
+                    colorOverride: root.accountColor(lar.p)
+                    asynchronous: false
+                }
+            }
+            Column {
+                width: lar.headWidth - lar.disc - Theme.spacingS
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacingXXS
+                StyledText {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: lar.p.account ? lar.p.account.name : lar.p.name
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Font.Medium
+                    color: Theme.surfaceText
                 }
                 // Compact (many accounts): the title is one line, the plan and age line is left out
                 StyledText {
                     visible: !lar.compact
                     width: parent.width
                     elide: Text.ElideRight
-                    text: [lar.p.plan, root.ageText(lar.p)].filter(x => x).join(" · ")
+                    text: root.limitSubline(lar.p)
                     font.pixelSize: Theme.fontSizeSmall
                     color: lar.p.stale ? Theme.warning : Theme.surfaceVariantText
                 }
@@ -2059,32 +2000,37 @@ PluginComponent {
 
         Row {
             id: larWins
-            anchors.left: larHead.right
-            anchors.leftMargin: Theme.spacingL
-            anchors.right: parent.right
-            anchors.rightMargin: Theme.spacingM
+            x: Theme.spacingM + lar.headWidth + lar.columnGap
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingL
-            readonly property int count: lar.p.windows ? lar.p.windows.length : 0
-            visible: count > 0
+            spacing: lar.columnGap
+            visible: lar.hasWindows
             Repeater {
-                model: larWins.count
-                WindowRow {
+                model: lar.columns.length
+                Item {
+                    id: cell
                     required property int index
-                    width: (larWins.width - larWins.spacing * Math.max(0, larWins.count - 1)) / Math.max(1, larWins.count)
-                    provider: lar.p
-                    win: (lar.p.windows && lar.p.windows[index]) || ({})
-                    showPace: true
-                    compact: lar.compact
+                    readonly property var win: root.windowOf(lar.p, (lar.columns[index] || {}).id)
+                    width: lar.columnWidth
+                    height: win ? cellRow.implicitHeight : 0
+                    WindowRow {
+                        id: cellRow
+                        visible: cell.win !== null
+                        width: cell.width
+                        provider: lar.p
+                        win: cell.win || ({})
+                        showPace: true
+                        showLabel: false
+                        wrapDetail: true
+                        compact: lar.compact
+                    }
                 }
             }
         }
         StyledText {
-            visible: !larWins.visible
-            anchors.left: larHead.right
-            anchors.leftMargin: Theme.spacingL
-            anchors.right: parent.right
-            anchors.rightMargin: Theme.spacingM
+            id: larError
+            visible: !lar.hasWindows
+            x: larWins.x
+            width: lar.cellsWidth
             anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.WordWrap
             maximumLineCount: lar.compact ? 1 : 2
@@ -2094,50 +2040,16 @@ PluginComponent {
             color: Theme.surfaceVariantText
         }
 
-        EditOutline {
-            dragging: lar.dragging
-            z: 1
-        }
-
-        // A click opens the chart; a long press enters edit mode, where the row is dragged up or down
-        // instead (clicks do nothing there). Pointer positions are reported in the list's coordinates.
+        // A click opens the chart with this account highlighted. A long press does nothing: a handled
+        // pressAndHold keeps MouseArea from reporting the release as a click.
         StateLayer {
-            id: larHit
-            property real pressY: 0
-            property bool moving: false
             anchors.fill: parent
             z: 2
             cornerRadius: lar.radius
             stateColor: Theme.surfaceText
-            disabled: root.editMode
-            preventStealing: root.editMode
-            cursorShape: root.editMode ? (lar.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
-            onPressed: mouse => {
-                pressY = mapToItem(lar.parent, mouse.x, mouse.y).y;
-                moving = false;
-            }
-            onPositionChanged: mouse => {
-                if (!root.editMode || !pressed)
-                    return;
-                const y = mapToItem(lar.parent, mouse.x, mouse.y).y;
-                if (!moving) {
-                    if (Math.abs(y - pressY) < Qt.styleHints.startDragDistance)
-                        return;
-                    moving = true;
-                    lar.dragBegan(pressY);
-                }
-                lar.dragMoved(y);
-            }
-            onReleased: if (moving) {
-                moving = false;
-                lar.dragEnded();
-            }
-            onCanceled: if (moving) {
-                moving = false;
-                lar.dragCanceled();
-            }
-            onPressAndHold: if (!root.editMode) root.editMode = true
-            onClicked: if (!root.editMode) root.openLimitChart(lar.p)
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.openLimitChart(lar.p)
+            onPressAndHold: {}
         }
     }
 
@@ -2470,13 +2382,13 @@ PluginComponent {
     }
 
     // One Pano card in its place (rects: where every card sits, as the layout is shown; baseRects: as
-    // it is saved). Edit mode: an outline, a hide button at the top left (not on the last card) and the
-    // slight sway; dragging it anywhere moves it, dropped on another card the two swap. Clicks inside
-    // do nothing then. Outside edit mode a long press where nothing else takes the press enters it.
+    // it is saved). Edit mode: Dux's edit chrome only (an outline and a remove button at the top left,
+    // not on the last card); pressed anywhere else the card is dragged (DEditableGridSlot's feel: it
+    // follows the pointer on top, lifted, and settles into the slot it is dropped on). Clicks inside do
+    // nothing then. Outside edit mode a long press where nothing else takes the press enters it.
     component PanoSlot: Item {
         id: slot
         property string cardId
-        property int phase: 0
         property var rects: ({})
         property var baseRects: ({})
         readonly property var rect: rects[cardId] || null
@@ -2485,15 +2397,28 @@ PluginComponent {
         readonly property bool closable: root.editMode && root.panoLayout.length > 1
         // the card's title moves right of the hide button
         readonly property real headInset: closable ? hideButton.x + hideButton.width + Theme.spacingS - Theme.spacingM : 0
-        readonly property bool animate: root.editMode && root.motion && !dragging
+        // `held`: the card follows the pointer, so its place and size are not animated. Set before the
+        // drag takes over its place and cleared before it lets go, so both switches happen with the
+        // animations already in the right state (a binding's order of evaluation is not defined).
+        property bool held: false
+        // On top from the drag's start until it has settled into its slot after the drop
+        property bool lifted: false
+        readonly property bool animate: root.editMode && root.motion && !held
 
         visible: rect !== null
         x: dragging ? root.panoDragX : (rect ? rect.x : 0)
         y: dragging ? root.panoDragY : (rect ? rect.y : 0)
+        // While dragged the card keeps its own slot's size; dropped, it takes the new slot's
         width: dragging && baseRect ? baseRect.w : (rect ? rect.w : 0)
         height: dragging && baseRect ? baseRect.h : (rect ? rect.h : 0)
-        z: dragging ? 10 : 0
+        z: lifted ? 10 : 0
         scale: dragging ? root.editLiftScale : 1
+
+        Timer {
+            id: settle
+            interval: Theme.expressiveDurations["expressiveDefaultSpatial"]
+            onTriggered: slot.lifted = false
+        }
 
         // Moves as Dux's grid slots do: place on the default spatial curve, size on the fast one
         Behavior on x {
@@ -2537,14 +2462,10 @@ PluginComponent {
             }
         }
 
-        Wobble {
-            item: slot
-            phase: slot.phase
-            running: root.editMode && root.currentTab === "pano" && root.motion && !slot.dragging && slot.visible
-        }
-
         // The drag, in the page's coordinates. Fed by the grip below, or by a press the card itself took
         // and held to enter edit mode (a usage day): that press goes on to move the card, no second press.
+        // As in DEditableGridSlot.moveDrag the card's place is its place at the press plus the pointer's
+        // way since, so the point grabbed stays under the pointer.
         property point dragStart
         property point dragOrigin
         property bool moving: false
@@ -2560,23 +2481,35 @@ PluginComponent {
                 if (Math.hypot(p.x - dragStart.x, p.y - dragStart.y) < Qt.styleHints.startDragDistance)
                     return;
                 moving = true;
+                settle.stop();
+                held = true;
+                lifted = true;
+                root.panoDragX = dragOrigin.x + p.x - dragStart.x;
+                root.panoDragY = dragOrigin.y + p.y - dragStart.y;
                 root.panoDragId = slot.cardId;
             }
             root.panoDragX = dragOrigin.x + p.x - dragStart.x;
             root.panoDragY = dragOrigin.y + p.y - dragStart.y;
+            // the slot under the pointer (in the saved layout) is the target; its own slot or none: back
             root.panoDropId = root.panoCardAt(slot.baseRects, p.x, p.y, slot.cardId);
         }
-        function release() {
-            if (moving) {
-                moving = false;
+        // Dropped (swap) or canceled (back): either way the card glides from the pointer into its slot
+        function letGo(drop) {
+            if (!moving)
+                return;
+            moving = false;
+            held = false;
+            if (drop)
                 root.finishPanoDrag();
-            }
+            else
+                root.cancelPanoDrag();
+            settle.restart();
+        }
+        function release() {
+            letGo(true);
         }
         function cancel() {
-            if (moving) {
-                moving = false;
-                root.cancelPanoDrag();
-            }
+            letGo(false);
         }
         // A point given in scene coordinates, in the page's
         function fromScene(sp) {
@@ -2635,12 +2568,11 @@ PluginComponent {
         }
     }
 
-    // Edit mode bar, in the tab bar's place at its height (Dux's DashEditControls): the page's title and
-    // the hidden cards to bring back on the left, Reset to default and Finish on the right. Too narrow
-    // for every label, the two buttons keep only their icons, as Dux's edit controls do.
+    // Edit mode bar (the Pano's), in the tab bar's place at its height (Dux's DashEditControls): the
+    // title and the hidden cards to bring back on the left, Reset to default and Finish on the right. Too
+    // narrow for every label, the two buttons keep only their icons, as Dux's edit controls do.
     component EditBar: Item {
         id: eb
-        readonly property bool pano: root.currentTab === "pano"
         readonly property string resetText: I18n.trFor("kotaBar", "Reset to default")
         readonly property string finishText: I18n.trFor("kotaBar", "Finish")
         readonly property bool iconOnly: lead.implicitWidth + Theme.spacingM + resetProbe.implicitWidth + ends.spacing + finishProbe.implicitWidth > width
@@ -2652,14 +2584,14 @@ PluginComponent {
             spacing: Theme.spacingS
 
             StyledText {
-                text: eb.pano ? I18n.trFor("kotaBar", "Edit dashboard") : I18n.trFor("kotaBar", "Edit limits")
+                text: I18n.trFor("kotaBar", "Edit dashboard")
                 font.pixelSize: Theme.fontSizeLarge
                 font.weight: Font.Medium
                 color: Theme.surfaceText
                 anchors.verticalCenter: parent.verticalCenter
             }
             Repeater {
-                model: eb.pano ? root.panoHidden : []
+                model: root.panoHidden
                 DButton {
                     required property string modelData
                     variant: "tonal"
@@ -2702,7 +2634,7 @@ PluginComponent {
                 iconName: "settings_backup_restore"
                 text: eb.iconOnly ? "" : eb.resetText
                 tooltipText: eb.iconOnly ? eb.resetText : null
-                onClicked: eb.pano ? root.resetPano() : root.resetLimits()
+                onClicked: root.resetPano()
             }
             DButton {
                 iconName: "check"
@@ -2770,8 +2702,8 @@ PluginComponent {
                     model: root.tabModel
                     currentIndex: root.tabIds.indexOf(root.currentTab)
                     onActivated: index => root.currentTab = root.tabIds[index] || "pano"
-                    // Dux's own pencil on the selected tab (and F2); only where cards can be arranged
-                    editable: root.currentTab === "pano" || root.currentTab === "limit"
+                    // Dux's own pencil on the selected tab (and F2); only on the Pano, where cards are arranged
+                    editable: root.currentTab === "pano"
                     onEditRequested: root.editMode = true
 
                     // Running and waiting agents (workers included) as a badge on the Agent tab's icon. Dux's
@@ -2851,9 +2783,20 @@ PluginComponent {
                         p: root.panoDefaultProvider || ({ id: "", name: "", windows: [] })
                     }
 
-                    // Where the dragged card will land
+                    // Where the dragged card will land (DEditableGrid's placeholder): the slot under the
+                    // pointer, or its own slot when it would go back. Moves on Dux's fast spatial curve.
                     Rectangle {
+                        id: dropMark
                         readonly property var r: root.panoDragId !== "" ? panoPage.rects[root.panoDragId] || null : null
+                        // Armed once it is on screen: it appears in place, then moves (shown and placed
+                        // in the same step, an always-on animation would fly in from the corner)
+                        property bool armed: false
+                        readonly property bool animate: root.motion && armed
+                        onVisibleChanged: {
+                            armed = false;
+                            if (visible)
+                                Qt.callLater(() => dropMark.armed = dropMark.visible);
+                        }
                         visible: r !== null
                         x: r ? r.x : 0
                         y: r ? r.y : 0
@@ -2861,12 +2804,43 @@ PluginComponent {
                         height: r ? r.h : 0
                         radius: Theme.cornerRadius
                         color: Theme.withAlpha(Theme.primary, Theme.stateLayerDrag)
+                        Behavior on x {
+                            enabled: dropMark.animate
+                            NumberAnimation {
+                                duration: Theme.expressiveDurations["expressiveFastSpatial"]
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
+                            }
+                        }
+                        Behavior on y {
+                            enabled: dropMark.animate
+                            NumberAnimation {
+                                duration: Theme.expressiveDurations["expressiveFastSpatial"]
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
+                            }
+                        }
+                        Behavior on width {
+                            enabled: dropMark.animate
+                            NumberAnimation {
+                                duration: Theme.expressiveDurations["expressiveFastSpatial"]
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
+                            }
+                        }
+                        Behavior on height {
+                            enabled: dropMark.animate
+                            NumberAnimation {
+                                duration: Theme.expressiveDurations["expressiveFastSpatial"]
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
+                            }
+                        }
                     }
 
                     PanoSlot {
                         id: limitSlot
                         cardId: "limit"
-                        phase: 0
                         rects: panoPage.rects
                         baseRects: panoPage.baseRects
 
@@ -2910,7 +2884,6 @@ PluginComponent {
                     PanoSlot {
                         id: gridSlot
                         cardId: "grid"
-                        phase: 1
                         rects: panoPage.rects
                         baseRects: panoPage.baseRects
 
@@ -2939,7 +2912,6 @@ PluginComponent {
                     PanoSlot {
                         id: agentsSlot
                         cardId: "agents"
-                        phase: 2
                         rects: panoPage.rects
                         baseRects: panoPage.baseRects
 
@@ -2964,7 +2936,6 @@ PluginComponent {
 
                         DButtonGroup {
                             id: modePick
-                            enabled: !root.editMode         // the chart is a drag area: no editing there
                             size: "small"
                             model: [I18n.trFor("kotaBar", "Limits"), I18n.trFor("kotaBar", "Chart")]
                             currentIndex: root.limitChart ? 1 : 0
@@ -2974,11 +2945,11 @@ PluginComponent {
                             }
                         }
 
+                        // The chart's views, at the right end
                         DButtonGroup {
                             id: viewPick
                             visible: root.limitChart
-                            anchors.left: modePick.right
-                            anchors.leftMargin: Theme.spacingM
+                            anchors.right: parent.right
                             size: "small"
                             model: [I18n.trFor("kotaBar", "5 hours"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
                             currentIndex: root.limitViewIndex
@@ -2992,27 +2963,50 @@ PluginComponent {
                         }
                     }
 
-                    // Limits: every account as a row in the saved order, all at the same scale; rows share the
-                    // height (capped). In edit mode a row is dragged up or down: the others make room and a
-                    // placeholder marks where it lands (Dux's settings reorder rows move the same way).
+                    // Limits: a table. The window columns are named once at the top; every account is a
+                    // row card below, all at one natural height (the tallest full row's, never stretched)
+                    // with a small gap between them. With more accounts than fit, the rows go compact
+                    // (one-line title, no detail lines) and if still too many, the last slot becomes
+                    // "N more accounts" (opens the chart). Below the rows, only where there is room, a
+                    // footnote names each account's measurement source and age.
                     Item {
                         id: limitRows
                         visible: !root.limitChart
                         width: parent.width
+                        height: parent.height - limitTop.height - Theme.spacingM
                         readonly property real spacing: Theme.spacingS
-                        readonly property int count: root.providers.length
-                        readonly property real room: parent.height - limitTop.height - Theme.spacingM
-                        // A row is never shorter than a compact one: its one-line title or its bars (the
-                        // tallest, measured below) with a small margin above and below
-                        readonly property real rowMin: Math.max(Theme.iconSizeSmall, rowProbe.implicitHeight) + Theme.spacingS * 2
-                        readonly property int fit: Math.max(1, Math.floor((room + spacing) / (rowMin + spacing)))
+                        readonly property real headWidth: Theme.listItemHeight * 2.4
+                        readonly property real columnGap: Theme.spacingL
+                        readonly property var columns: root.limitColumns
+                        // Same geometry as the rows' cells (LimitAccountRow), so a name sits over its column
+                        readonly property real cellsX: Theme.spacingM + headWidth + columnGap
+                        readonly property real columnWidth: (width - cellsX - Theme.spacingM - columnGap * Math.max(0, columns.length - 1)) / Math.max(1, columns.length)
+                        readonly property int count: root.limitProviders.length
+                        readonly property real rowsTop: header.height + spacing
+                        readonly property real room: height - rowsTop
+                        // The tallest full row, measured on hidden full rows (so whether the rows go compact
+                        // never feeds back into it). A compact row: its one-line title or its bars (the
+                        // taller, measured) with a small margin above and below.
+                        property real fullHeight: 0
+                        readonly property real compactHeight: Math.max(Theme.iconSize, rowProbe.implicitHeight) + Theme.spacingS * 2
+                        readonly property bool compact: fullHeight > 0 && count * (fullHeight + spacing) - spacing > room
+                        readonly property real rowH: compact ? compactHeight : Math.max(compactHeight, fullHeight)
+                        readonly property real step: rowH + spacing
+                        readonly property int fit: Math.max(1, Math.floor((room + spacing) / step))
                         // More accounts than fit: the last slot becomes "N more accounts" (opens the chart)
                         readonly property bool overflow: count > fit
                         readonly property int slots: Math.max(1, Math.min(count, fit))
                         readonly property int shown: overflow ? slots - 1 : count
-                        readonly property real rowH: Math.max(rowMin, Math.min(Theme.listItemHeight * 2, (room - spacing * (slots - 1)) / slots))
-                        readonly property real step: rowH + spacing
-                        height: Math.max(0, Math.min(count, slots) * step - spacing)
+                        readonly property real rowsBottom: rowsTop + Math.min(count, slots) * step - spacing
+                        function measure() {
+                            let h = 0;
+                            for (let i = 0; i < fullProbes.count; i++) {
+                                const it = fullProbes.itemAt(i);
+                                if (it)
+                                    h = Math.max(h, it.naturalHeight);
+                            }
+                            fullHeight = h;
+                        }
 
                         // A compact row's bars, measured (opacity: kept out of sight, still laid out)
                         WindowRow {
@@ -3020,13 +3014,57 @@ PluginComponent {
                             opacity: 0
                             enabled: false
                             compact: true
+                            showLabel: false
                             provider: null
                             win: ({ "id": "session", "percent": 0 })
+                        }
+                        // Every account's full row, measured the same way
+                        Repeater {
+                            id: fullProbes
+                            model: limitRows.count
+                            onItemAdded: Qt.callLater(limitRows.measure)
+                            onItemRemoved: Qt.callLater(limitRows.measure)
+                            LimitAccountRow {
+                                required property int index
+                                opacity: 0
+                                enabled: false
+                                z: -1
+                                width: limitRows.width
+                                height: naturalHeight
+                                p: root.limitProviders[index] || ({ id: "", name: "", windows: [] })
+                                columns: limitRows.columns
+                                headWidth: limitRows.headWidth
+                                columnGap: limitRows.columnGap
+                                onNaturalHeightChanged: Qt.callLater(limitRows.measure)
+                            }
+                        }
+
+                        // The column names, once
+                        Item {
+                            id: header
+                            width: parent.width
+                            height: headerProbe.implicitHeight
+                            SectionLabel {
+                                id: headerProbe
+                                visible: false
+                                text: "M"
+                            }
+                            Repeater {
+                                model: limitRows.columns
+                                SectionLabel {
+                                    required property var modelData
+                                    required property int index
+                                    x: limitRows.cellsX + index * (limitRows.columnWidth + limitRows.columnGap)
+                                    width: limitRows.columnWidth
+                                    elide: Text.ElideRight
+                                    text: modelData.label
+                                }
+                            }
                         }
 
                         StyledRect {
                             visible: limitRows.overflow
-                            y: limitRows.shown * limitRows.step
+                            y: limitRows.rowsTop + limitRows.shown * limitRows.step
                             width: parent.width
                             height: limitRows.rowH
                             radius: Theme.cornerRadius
@@ -3042,63 +3080,38 @@ PluginComponent {
                                 anchors.fill: parent
                                 cornerRadius: parent.radius
                                 stateColor: Theme.surfaceText
-                                disabled: root.editMode      // no chart while editing
-                                onClicked: if (!root.editMode) root.limitChart = true
+                                onClicked: root.limitChart = true
                             }
                         }
 
-                        Rectangle {
-                            visible: root.limitDragId !== ""
-                            width: parent.width
-                            height: limitRows.rowH
-                            y: Math.max(0, root.limitDragTo) * limitRows.step
-                            radius: Theme.cornerRadius
-                            color: Theme.withAlpha(Theme.primary, Theme.stateLayerDrag)
-                            Behavior on y {
-                                enabled: root.motion
-                                NumberAnimation {
-                                    duration: Theme.expressiveDurations["expressiveFastSpatial"]
-                                    easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
-                                }
-                            }
-                        }
-
-                        // Count model: a row stays with its account, so new data updates it in place and a new
-                        // order only moves it
+                        // Count model: a row stays with its account, so new data updates it in place
                         Repeater {
                             model: limitRows.count
                             LimitAccountRow {
-                                id: limitRow
                                 required property int index
-                                readonly property string aid: root.accountId(p)
-                                readonly property int slot: root.limitIds.indexOf(aid)
-                                p: root.providers[index] || ({ id: "", name: "", windows: [] })
-                                phase: index
-                                dragging: root.limitDragId !== "" && root.limitDragId === aid
+                                p: root.limitProviders[index] || ({ id: "", name: "", windows: [] })
+                                columns: limitRows.columns
+                                headWidth: limitRows.headWidth
+                                columnGap: limitRows.columnGap
+                                compact: limitRows.compact
                                 // past the shown rows (more accounts than fit): counted in the "more" row
-                                visible: slot >= 0 && slot < limitRows.shown
+                                visible: index < limitRows.shown
+                                y: limitRows.rowsTop + index * limitRows.step
                                 width: limitRows.width
                                 height: limitRows.rowH
-                                z: dragging ? 10 : 0
-                                y: dragging ? root.limitDragY : root.limitShownSlot(slot) * limitRows.step
-                                compact: limitRows.rowH < Theme.listItemHeight * 1.5
-                                Behavior on y {
-                                    enabled: root.editMode && root.motion && !limitRow.dragging
-                                    NumberAnimation {
-                                        duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
-                                        easing.type: Easing.BezierSpline
-                                        easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
-                                    }
-                                }
-                                onDragBegan: pointerY => root.beginLimitDrag(aid, pointerY, limitRows.step)
-                                onDragMoved: pointerY => root.moveLimitDrag(pointerY, limitRows.step, limitRows.shown)
-                                onDragEnded: root.finishLimitDrag()
-                                onDragCanceled: {
-                                    root.limitDragId = "";
-                                    root.limitDragTo = -1;
-                                }
                             }
+                        }
+
+                        // Where each reading came from and how old it is, in the room left under the rows
+                        StyledText {
+                            anchors.bottom: parent.bottom
+                            x: Theme.spacingM
+                            width: parent.width - Theme.spacingM * 2
+                            visible: text !== "" && limitRows.height - limitRows.rowsBottom >= implicitHeight + Theme.spacingM
+                            wrapMode: Text.WordWrap
+                            text: root.limitSources
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
                         }
                     }
 
