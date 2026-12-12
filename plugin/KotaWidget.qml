@@ -1078,10 +1078,37 @@ PluginComponent {
         color: Theme.surfaceVariantText
     }
 
-    // Pano's agent card: its height is set by the Pano. It shows as many agents as fit (running first,
-    // then recently finished) and counts the rest, so a row is never cut off and nothing scrolls.
+    // Agent tab's list: a soft highlight behind one row and a click target that opens its details.
+    // Sits under the row's content (z: -1) and reaches a little past it, within the row spacing.
+    component RowPick: Item {
+        id: rp
+        property string nodeId
+        anchors.fill: parent
+        anchors.margins: -Theme.spacingXS
+        z: -1
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.cornerRadiusSmall
+            color: Theme.withAlpha(Theme.primary, 0.12)
+            visible: root.agentSel === rp.nodeId
+        }
+        StateLayer {
+            anchors.fill: parent
+            cornerRadius: Theme.cornerRadiusSmall
+            stateColor: Theme.surfaceText
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.agentSel = root.agentSel === rp.nodeId ? "" : rp.nodeId
+        }
+    }
+
+    // Agent card: its height is set by its place (Pano or the Agent tab). It shows as many agents as fit
+    // (running first, then recently finished) and counts the rest, so a row is never cut off and nothing
+    // scrolls. In the Agent tab its rows can be picked to open their details (both off on the Pano).
     component AgentCard: StyledRect {
         id: agc
+        property bool inAgentTab: false
+        property bool selectable: false
         readonly property var runRows: root.flatten(root.agTree, 0)
         readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
         readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
@@ -1142,9 +1169,14 @@ PluginComponent {
             Repeater {
                 model: agc.runRows.slice(0, agc.runShown)
                 AgentRow {
+                    id: runRow
                     required property var modelData
                     node: modelData.node
                     depth: modelData.depth
+                    RowPick {
+                        visible: agc.selectable
+                        nodeId: runRow.modelData.node.id
+                    }
                 }
             }
 
@@ -1155,8 +1187,13 @@ PluginComponent {
             Repeater {
                 model: root.agFresh.slice(0, agc.doneShown)
                 AgentRow {
+                    id: doneRow
                     required property var modelData
                     node: modelData
+                    RowPick {
+                        visible: agc.selectable
+                        nodeId: doneRow.modelData.id
+                    }
                 }
             }
         }
@@ -1167,7 +1204,7 @@ PluginComponent {
             anchors.bottom: parent.bottom
             anchors.margins: Theme.spacingM
             opacity: agc.hidden > 0 ? 1 : 0
-            text: I18n.trFor("kotaBar", "+%1 more in the Agent tab").arg(agc.hidden)
+            text: (agc.inAgentTab ? I18n.trFor("kotaBar", "+%1 more") : I18n.trFor("kotaBar", "+%1 more in the Agent tab")).arg(agc.hidden)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
         }
@@ -2125,217 +2162,249 @@ PluginComponent {
                     }
                 }
 
-                // Agent: a space to pan and zoom with every agent as a tree; click a node for its details
+                // Agent: on the left the agents as a list (pick a row), on the right a space to pan with every
+                // agent as a tree (click a node); either opens the node's details. Split like the Pano.
                 TabPage {
                     tabId: "agent"
 
-                    StyledRect {
-                        id: space
+                    Row {
                         width: parent.width
                         height: parent.height
-                        radius: Theme.cornerRadius
-                        color: Theme.chipSurface
-                        clip: true
+                        spacing: Theme.spacingM
 
-                        readonly property real colW: Theme.listItemHeight * 2
-                        readonly property real rowH: Theme.listItemHeight * 2
-                        readonly property real worldW: root.agentLayout.cols * colW
-                        readonly property real worldH: root.agentLayout.levels * rowH
-                        property real zoom: 1
-                        property real panX: 0
-                        property real panY: 0
-                        property bool moved: false
-
-                        // Fit the whole forest (never larger than 1:1) and center it
-                        function fit() {
-                            const m = Theme.spacingL;
-                            zoom = Math.min(1, (width - m * 2) / Math.max(1, worldW), (height - m * 2) / Math.max(1, worldH));
-                            panX = (width - worldW * zoom) / 2;
-                            panY = Math.max(m, (height - worldH * zoom) / 2);
-                            moved = false;
-                        }
-                        function zoomAt(px, py, f) {
-                            const z = Math.max(0.3, Math.min(2.5, zoom * f));
-                            panX = px - (px - panX) * z / zoom;
-                            panY = py - (py - panY) * z / zoom;
-                            zoom = z;
-                            moved = true;
-                        }
-                        onWorldWChanged: if (!moved) Qt.callLater(fit)
-                        onWorldHChanged: if (!moved) Qt.callLater(fit)
-                        onVisibleChanged: if (visible) {
-                            root.agentSel = "";
-                            Qt.callLater(fit);
+                        AgentCard {
+                            width: Math.round((parent.width - parent.spacing) / 2)
+                            height: parent.height
+                            inAgentTab: true
+                            selectable: true
                         }
 
-                        // background: drag to pan, wheel to zoom, click to close the details, double-click to fit
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                            property real lx: 0
-                            property real ly: 0
-                            onPressed: mouse => {
-                                lx = mouse.x;
-                                ly = mouse.y;
+                        StyledRect {
+                            id: space
+                            width: parent.width - parent.spacing - Math.round((parent.width - parent.spacing) / 2)
+                            height: parent.height
+                            radius: Theme.cornerRadius
+                            color: Theme.chipSurface
+                            clip: true
+
+                            readonly property real colW: Theme.listItemHeight * 2
+                            readonly property real rowH: Theme.listItemHeight * 2
+                            readonly property real worldW: root.agentLayout.cols * colW
+                            readonly property real worldH: root.agentLayout.levels * rowH
+                            property real panX: 0
+                            property real panY: 0
+                            property bool moved: false
+
+                            // Always 1:1. A forest smaller than the space sits in its middle; a larger one
+                            // starts at the top left with a margin, the rest is reached by dragging.
+                            function fit() {
+                                const m = Theme.spacingL;
+                                panX = Math.round(worldW + m * 2 <= width ? (width - worldW) / 2 : m);
+                                panY = Math.round(worldH + m * 2 <= height ? (height - worldH) / 2 : m);
+                                moved = false;
                             }
-                            onPositionChanged: mouse => {
-                                space.panX += mouse.x - lx;
-                                space.panY += mouse.y - ly;
-                                lx = mouse.x;
-                                ly = mouse.y;
-                                space.moved = true;
+                            onWorldWChanged: if (!moved) Qt.callLater(fit)
+                            onWorldHChanged: if (!moved) Qt.callLater(fit)
+                            onWidthChanged: if (!moved) Qt.callLater(fit)
+                            onHeightChanged: if (!moved) Qt.callLater(fit)
+                            onVisibleChanged: if (visible) {
+                                root.agentSel = "";
+                                Qt.callLater(fit);
                             }
-                            onClicked: root.agentSel = ""
-                            onDoubleClicked: space.fit()
-                            onWheel: wheel => {
-                                const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
-                                if (steps !== 0)
-                                    space.zoomAt(wheel.x, wheel.y, Math.pow(1.2, steps));
-                            }
-                        }
 
-                        Item {
-                            id: world
-                            x: space.panX
-                            y: space.panY
-                            width: space.worldW
-                            height: space.worldH
-                            scale: space.zoom
-                            transformOrigin: Item.TopLeft
-
+                            // Drawing-board grid behind the tree. It moves with the pan: the lines cover the
+                            // space plus a cell on each side and shift by the pan modulo the cell, so it looks endless.
                             Shape {
-                                anchors.fill: parent
-                                preferredRendererType: Shape.CurveRenderer
+                                id: grid
+                                readonly property real cell: Theme.spacingXL
+                                x: Math.round(((space.panX % cell) + cell) % cell) - cell
+                                y: Math.round(((space.panY % cell) + cell) % cell) - cell
+                                width: space.width + cell * 2
+                                height: space.height + cell * 2
                                 ShapePath {
-                                    strokeColor: Theme.outlineVariant
+                                    strokeColor: Theme.withAlpha(Theme.outlineVariant, 0.5)
                                     strokeWidth: Theme.outlineWidth
                                     fillColor: "transparent"
                                     PathSvg {
                                         path: {
                                             let d = "";
-                                            const cw = space.colW, rh = space.rowH, r = (Theme.iconSizeLarge + Theme.spacingS) / 2;
-                                            for (const e of root.agentLayout.edges) {
-                                                // from under the parent's label (up to two lines) to the child's top
-                                                const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + Theme.fontSizeSmall * 2.8;
-                                                const bx = (e.b.col + 0.5) * cw, by = e.b.depth * rh - Theme.spacingXS;
-                                                const my = (ay + by) / 2;
-                                                d += " M " + ax + " " + ay + " C " + ax + " " + my + " " + bx + " " + my + " " + bx + " " + by;
-                                            }
+                                            const c = grid.cell;
+                                            for (let gx = 0; gx <= grid.width; gx += c)
+                                                d += " M " + gx + " 0 L " + gx + " " + grid.height;
+                                            for (let gy = 0; gy <= grid.height; gy += c)
+                                                d += " M 0 " + gy + " L " + grid.width + " " + gy;
                                             return d;
                                         }
                                     }
                                 }
                             }
 
-                            Repeater {
-                                model: root.agentLayout.nodes
-                                Item {
-                                    id: slot
-                                    required property var modelData
-                                    x: modelData.col * space.colW
-                                    y: modelData.depth * space.rowH
-                                    width: space.colW
-                                    height: space.rowH
+                            // background: drag to pan, click to close the details, double-click to center again
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                property real lx: 0
+                                property real ly: 0
+                                onPressed: mouse => {
+                                    lx = mouse.x;
+                                    ly = mouse.y;
+                                }
+                                onPositionChanged: mouse => {
+                                    space.panX += mouse.x - lx;
+                                    space.panY += mouse.y - ly;
+                                    lx = mouse.x;
+                                    ly = mouse.y;
+                                    space.moved = true;
+                                }
+                                onClicked: root.agentSel = ""
+                                onDoubleClicked: space.fit()
+                            }
 
-                                    AgentNode {
-                                        id: dot
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        node: slot.modelData.node
-                                        opacity: slot.modelData.node.status === "done" ? 0.6 : 1
+                            Item {
+                                id: world
+                                x: space.panX
+                                y: space.panY
+                                width: space.worldW
+                                height: space.worldH
+
+                                Shape {
+                                    anchors.fill: parent
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeColor: Theme.outlineVariant
+                                        strokeWidth: Theme.outlineWidth
+                                        fillColor: "transparent"
+                                        PathSvg {
+                                            path: {
+                                                let d = "";
+                                                const cw = space.colW, rh = space.rowH, r = (Theme.iconSizeLarge + Theme.spacingS) / 2;
+                                                for (const e of root.agentLayout.edges) {
+                                                    // from under the parent's label (up to two lines) to the child's top
+                                                    const ax = (e.a.col + 0.5) * cw, ay = e.a.depth * rh + r * 2 + Theme.spacingXS + Theme.fontSizeSmall * 2.8;
+                                                    const bx = (e.b.col + 0.5) * cw, by = e.b.depth * rh - Theme.spacingXS;
+                                                    const my = (ay + by) / 2;
+                                                    d += " M " + ax + " " + ay + " C " + ax + " " + my + " " + bx + " " + my + " " + bx + " " + by;
+                                                }
+                                                return d;
+                                            }
+                                        }
                                     }
-                                    StyledText {
-                                        anchors.top: dot.bottom
-                                        anchors.topMargin: Theme.spacingXS
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        width: parent.width - Theme.spacingS
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
-                                        maximumLineCount: 2
-                                        wrapMode: Text.Wrap
-                                        text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
-                                        font.pixelSize: Theme.fontSizeSmall
-                                        color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
-                                    }
-                                    MouseArea {
-                                        anchors.fill: dot
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.agentSel = root.agentSel === slot.modelData.node.id ? "" : slot.modelData.node.id
+                                }
+
+                                Repeater {
+                                    model: root.agentLayout.nodes
+                                    Item {
+                                        id: slot
+                                        required property var modelData
+                                        x: modelData.col * space.colW
+                                        y: modelData.depth * space.rowH
+                                        width: space.colW
+                                        height: space.rowH
+
+                                        AgentNode {
+                                            id: dot
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            node: slot.modelData.node
+                                            opacity: slot.modelData.node.status === "done" ? 0.6 : 1
+                                        }
+                                        StyledText {
+                                            anchors.top: dot.bottom
+                                            anchors.topMargin: Theme.spacingXS
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: parent.width - Theme.spacingS
+                                            horizontalAlignment: Text.AlignHCenter
+                                            elide: Text.ElideRight
+                                            maximumLineCount: 2
+                                            wrapMode: Text.Wrap
+                                            text: slot.modelData.node.name || slot.modelData.node.model_label || root.kindLabel(slot.modelData.node)
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            color: slot.modelData.node.status === "done" ? Theme.surfaceVariantText : Theme.surfaceText
+                                        }
+                                        MouseArea {
+                                            anchors.fill: dot
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.agentSel = root.agentSel === slot.modelData.node.id ? "" : slot.modelData.node.id
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        StyledText {
-                            anchors.centerIn: parent
-                            visible: root.agentLayout.nodes.length === 0
-                            text: I18n.trFor("kotaBar", "No agents running")
-                            font.pixelSize: Theme.fontSizeMedium
-                            color: Theme.surfaceVariantText
-                        }
+                            StyledText {
+                                anchors.centerIn: parent
+                                visible: root.agentLayout.nodes.length === 0
+                                text: I18n.trFor("kotaBar", "No agents running")
+                                font.pixelSize: Theme.fontSizeMedium
+                                color: Theme.surfaceVariantText
+                            }
 
-                        StyledText {
-                            anchors.left: parent.left
-                            anchors.bottom: parent.bottom
-                            anchors.margins: Theme.spacingM
-                            visible: root.agentLayout.nodes.length > 0 && !root.agentSelNode
-                            text: I18n.trFor("kotaBar", "Circle: session · square: subagent · diamond: Codex. Click a node for details.")
-                            font.pixelSize: Theme.fontSizeSmall
-                            color: Theme.surfaceVariantText
-                        }
+                            StyledText {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: Theme.spacingM
+                                wrapMode: Text.Wrap
+                                visible: root.agentLayout.nodes.length > 0 && !root.agentSelNode
+                                text: I18n.trFor("kotaBar", "Circle: session · square: subagent · diamond: Codex. Click a node for details.")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceVariantText
+                            }
 
-                        // details of the clicked node
-                        StyledRect {
-                            visible: root.agentSelNode !== null
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Theme.spacingM
-                            width: Math.min(parent.width / 2, Theme.listItemHeight * 5)
-                            height: detCol.implicitHeight + Theme.spacingM * 2
-                            radius: Theme.cornerRadius
-                            color: Theme.surfaceContainerHighest
+                            // details of the picked node
+                            StyledRect {
+                                visible: root.agentSelNode !== null
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: Theme.spacingM
+                                // the space is half the page: as wide as it allows, never taller than it
+                                width: Math.min(parent.width - Theme.spacingM * 2, Theme.listItemHeight * 5)
+                                height: Math.min(parent.height - Theme.spacingM * 2, detCol.implicitHeight + Theme.spacingM * 2)
+                                radius: Theme.cornerRadius
+                                color: Theme.surfaceContainerHighest
+                                clip: true
 
-                            Column {
-                                id: detCol
-                                readonly property var n: root.agentSelNode
-                                x: Theme.spacingM
-                                y: Theme.spacingM
-                                width: parent.width - Theme.spacingM * 2
-                                spacing: Theme.spacingS
+                                Column {
+                                    id: detCol
+                                    readonly property var n: root.agentSelNode
+                                    x: Theme.spacingM
+                                    y: Theme.spacingM
+                                    width: parent.width - Theme.spacingM * 2
+                                    spacing: Theme.spacingS
 
-                                StyledText {
-                                    width: parent.width
-                                    elide: Text.ElideRight
-                                    text: detCol.n ? (detCol.n.name || root.kindLabel(detCol.n)) : ""
-                                    font.pixelSize: Theme.fontSizeMedium
-                                    font.weight: Font.Medium
-                                    color: Theme.surfaceText
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Kind")
-                                    value: detCol.n ? root.kindLabel(detCol.n) + (detCol.n.agent_type ? " · " + detCol.n.agent_type : "") : ""
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Model")
-                                    value: detCol.n ? [detCol.n.model_label || detCol.n.model || "—", detCol.n.effort].filter(x => x).join(" · ") : ""
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Account")
-                                    value: {
-                                        const p = detCol.n ? root.providers.find(x => root.accountId(x) === root.nodeAccount(detCol.n)) : null;
-                                        return p ? (p.account ? p.account.name : p.name) : "—";
+                                    StyledText {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: detCol.n ? (detCol.n.name || root.kindLabel(detCol.n)) : ""
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        font.weight: Font.Medium
+                                        color: Theme.surfaceText
                                     }
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Status")
-                                    value: detCol.n ? root.statusLabel(detCol.n) + " · " + root.agentDur(detCol.n) : ""
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Tokens")
-                                    value: detCol.n && detCol.n.tokens ? root.fmtTokens(detCol.n.tokens) : "—"
-                                }
-                                StatLine {
-                                    label: I18n.trFor("kotaBar", "Started")
-                                    value: detCol.n && detCol.n.started_at ? new Date(detCol.n.started_at).toLocaleTimeString(I18n.locale(), "HH:mm") : "—"
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Kind")
+                                        value: detCol.n ? root.kindLabel(detCol.n) + (detCol.n.agent_type ? " · " + detCol.n.agent_type : "") : ""
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Model")
+                                        value: detCol.n ? [detCol.n.model_label || detCol.n.model || "—", detCol.n.effort].filter(x => x).join(" · ") : ""
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Account")
+                                        value: {
+                                            const p = detCol.n ? root.providers.find(x => root.accountId(x) === root.nodeAccount(detCol.n)) : null;
+                                            return p ? (p.account ? p.account.name : p.name) : "—";
+                                        }
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Status")
+                                        value: detCol.n ? root.statusLabel(detCol.n) + " · " + root.agentDur(detCol.n) : ""
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Tokens")
+                                        value: detCol.n && detCol.n.tokens ? root.fmtTokens(detCol.n.tokens) : "—"
+                                    }
+                                    StatLine {
+                                        label: I18n.trFor("kotaBar", "Started")
+                                        value: detCol.n && detCol.n.started_at ? new Date(detCol.n.started_at).toLocaleTimeString(I18n.locale(), "HH:mm") : "—"
+                                    }
                                 }
                             }
                         }

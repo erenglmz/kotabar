@@ -215,6 +215,9 @@
     "+%1 more in the Agent tab": {
         "+%1 more in the Agent tab": "+%1 tane daha, Agent sekmesinde"
     },
+    "+%1 more": {
+        "+%1 more": "+%1 tane daha"
+    },
     "5 hours": {
         "5 hours": "5 saat"
     },
