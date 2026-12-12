@@ -1075,9 +1075,8 @@ PluginComponent {
         readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
         readonly property int capacity: Math.max(0, Math.floor(room / rowStep))
         readonly property int runShown: Math.min(runRows.length, capacity)
-        // the "Recently finished" label takes a row's place when it is shown under running agents
-        readonly property int doneShown: Math.min(root.agFresh.length,
-            Math.max(0, capacity - runShown - (runShown > 0 ? 1 : 0)))
+        // the "Recently finished" label takes a row's place
+        readonly property int doneShown: Math.min(root.agFresh.length, Math.max(0, capacity - runShown - 1))
         readonly property int hidden: runRows.length - runShown + root.agFresh.length - doneShown
 
         width: parent ? parent.width : 0
@@ -1085,14 +1084,14 @@ PluginComponent {
         color: Theme.chipSurface
         clip: true
 
-        // Measures one row (rows of the same kind have the same height)
+        // Measures the tallest kind of row (with a name: two lines), so no row is ever cut off
         Loader {
             id: probe
             active: agc.runRows.length + root.agFresh.length > 0
             visible: false
             width: parent.width - Theme.spacingM * 2
             sourceComponent: AgentRow {
-                node: agc.runRows.length > 0 ? agc.runRows[0].node : root.agFresh[0]
+                node: Object.assign({}, agc.runRows.length > 0 ? agc.runRows[0].node : root.agFresh[0], { "name": "M" })
             }
         }
 
@@ -1598,11 +1597,17 @@ PluginComponent {
             return [{ "id": accountId(p), "name": p ? (p.account ? p.account.name : p.name) : "Claude",
                       "color": p ? accountColor(p) : accent("orange"), "tokens": c.tokens }];
         }
-        return Object.keys(by).map(aid => {
+        const rows = Object.keys(by).map(aid => {
             const p = accountById(aid);
             return { "id": aid, "name": p ? (p.account ? p.account.name : p.name) : aid,
                      "color": p ? accountColor(p) : Theme.outline, "tokens": by[aid] };
         }).sort((a, b) => b.tokens - a.tokens);
+        if (rows.length <= 3)
+            return rows;
+        // the card has room for three rows: the rest are summed so nothing runs off the page
+        const rest = rows.slice(2);
+        return rows.slice(0, 2).concat([{ "id": "", "name": I18n.trFor("kotaBar", "%1 more accounts").arg(rest.length),
+            "color": Theme.outline, "tokens": rest.reduce((a, r) => a + r.tokens, 0) }]);
     }
     // Totals of one grid page's billing period (the days that belong to it)
     function periodStats(index) {
@@ -1821,6 +1826,7 @@ PluginComponent {
             Item {
                 width: parent.width
                 height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - nav.height - Theme.spacingM - Theme.spacingXL
+                clip: true      // last resort on a very short screen (the panel is capped at 80% of it)
 
                 // Pano. Hidden with opacity, not `visible`: its height sizes the panel in every tab and
                 // a hidden Row/Column would collapse to nothing. Nothing scrolls: every tab fits this box.
@@ -1892,7 +1898,8 @@ PluginComponent {
                                     required property var modelData
                                     readonly property string aid: root.accountId(modelData)
                                     readonly property var w: root.windowOf(modelData, root.limitWindowId)
-                                    readonly property var pace: root.paceDelta(w)
+                                    readonly property bool stale: !!(modelData.stale || (w && w.stale))
+                                    readonly property var pace: stale ? null : root.paceDelta(w)
                                     readonly property bool focused: root.limitFocusId === aid
                                     width: chipRow.implicitWidth + Theme.spacingS * 2
                                     height: Theme.buttonHeightXS
@@ -1910,11 +1917,14 @@ PluginComponent {
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                         StyledText {
-                                            text: (chip.modelData.account ? chip.modelData.account.name : chip.modelData.name)
-                                                + "  " + (chip.w && chip.w.percent !== null && chip.w.percent !== undefined ? Math.round(chip.w.percent) + "%" : "—")
+                                            // more than three accounts: color and value only, so the row fits
+                                            text: (root.providers.length > 3 ? "" : (chip.modelData.account ? chip.modelData.account.name : chip.modelData.name) + "  ")
+                                                + (chip.w && chip.w.percent !== null && chip.w.percent !== undefined ? Math.round(chip.w.percent) + "%" : "—")
                                                 + (chip.pace !== null && chip.pace >= 10 ? "  ⇡" + Math.round(chip.pace) : "")
                                             font.pixelSize: Theme.fontSizeSmall
-                                            color: chip.focused ? Theme.surfaceText : Theme.onSurfaceVariant
+                                            // a stale value never looks fresh: greyed, and no pace arrow
+                                            color: chip.stale ? Theme.surfaceVariantText : chip.focused ? Theme.surfaceText : Theme.onSurfaceVariant
+                                            opacity: chip.stale ? 0.6 : 1
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                     }
@@ -2196,6 +2206,14 @@ PluginComponent {
                             maxGridHeight: parent.height - Theme.spacingM * 2
                             selectable: true
                             navOnTop: true
+                            // it stays alive between visits: come back to the current period
+                            Connections {
+                                target: root
+                                function onCurrentTabChanged() {
+                                    if (root.currentTab === "usage")
+                                        usageBig.showCurrent();
+                                }
+                            }
                             selectedDate: root.usageCell ? root.usageCell.date : ""
                             onDaySelected: c => root.usageDate = c.date
                         }
@@ -2229,7 +2247,8 @@ PluginComponent {
                                         readonly property var c: root.usageCell
                                         text: !c ? "" : c.state === "used"
                                             ? (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(root.fmtTokens(c.tokens)) : root.fmtTokens(c.tokens))
-                                              + (c.responses ? "  ·  " + I18n.trFor("kotaBar", "%1 replies").arg(c.responses) : "")
+                                              + (c.responses ? "  ·  " + (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(I18n.trFor("kotaBar", "%1 replies").arg(c.responses))
+                                                                                   : I18n.trFor("kotaBar", "%1 replies").arg(c.responses)) : "")
                                             : c.state === "norecord" ? I18n.trFor("kotaBar", "no record") : I18n.trFor("kotaBar", "not used")
                                         font.pixelSize: Theme.fontSizeSmall
                                         color: Theme.surfaceVariantText
@@ -2294,11 +2313,12 @@ PluginComponent {
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Daily average")
-                                        value: periodCol.st && periodCol.st.active ? root.fmtTokens(periodCol.st.average) : "—"
+                                        value: periodCol.st && periodCol.st.active ? (periodCol.st.partial ? I18n.trFor("kotaBar", "at least %1").arg(root.fmtTokens(periodCol.st.average)) : root.fmtTokens(periodCol.st.average)) : "—"
                                     }
                                     StatLine {
                                         label: I18n.trFor("kotaBar", "Busiest day")
-                                        value: periodCol.st && periodCol.st.top ? root.longDate(periodCol.st.top.date, "d MMM") + "  ·  " + root.fmtTokens(periodCol.st.top.tokens) : "—"
+                                        value: periodCol.st && periodCol.st.top ? root.longDate(periodCol.st.top.date, "d MMM") + "  ·  "
+                                            + (periodCol.st.partial ? I18n.trFor("kotaBar", "at least %1").arg(root.fmtTokens(periodCol.st.top.tokens)) : root.fmtTokens(periodCol.st.top.tokens)) : "—"
                                     }
                                 }
                             }

@@ -283,5 +283,8 @@
     },
     "Started": {
         "Started": "Başladı"
+    },
+    "%1 more accounts": {
+        "%1 more accounts": "%1 hesap daha"
     }
 }
