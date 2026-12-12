@@ -2364,7 +2364,7 @@ PluginComponent {
         return p ? (p.account ? p.account.name : p.name) : I18n.trFor("kotaBar", "unknown account");
     }
     function kindLabel(n) {
-        return n.kind === "claude-sub" ? I18n.trFor("kotaBar", "Subagent")
+        return n.kind === "claude-sub" || String(n.id || "").startsWith("codex-sub:") ? I18n.trFor("kotaBar", "Subagent")
              : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session")
              : n.parent ? I18n.trFor("kotaBar", "Claude Code worker") : I18n.trFor("kotaBar", "Claude Code session");
     }

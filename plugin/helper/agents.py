@@ -320,6 +320,15 @@ def _codex_line(x, cache):
     if typ == "session_meta":
         cache["start"] = parse_iso(p.get("timestamp")) or ts
         cache["cwd"] = p.get("cwd") if isinstance(p.get("cwd"), str) else None
+        # A multi-agent subagent runs in the same process with its own log, which names the thread
+        # that started it; the main thread has no parent
+        spawn = _dict(_dict(_dict(p.get("source")).get("subagent")).get("thread_spawn"))
+        parent = p.get("parent_thread_id") or spawn.get("parent_thread_id")
+        cache["thread"] = p.get("id") if isinstance(p.get("id"), str) else None
+        cache["parent_thread"] = parent if isinstance(parent, str) else None
+        path = p.get("agent_path") or spawn.get("agent_path")
+        cache["agent_name"] = path.rstrip("/").rsplit("/", 1)[-1] if isinstance(path, str) and path.strip("/") else (
+            p.get("agent_nickname") if isinstance(p.get("agent_nickname"), str) else None)
     elif typ == "turn_context":
         if isinstance(p.get("model"), str):
             cache["model"] = p["model"]
@@ -734,12 +743,15 @@ def collect(store, deps=None, force=False):
     for w in workers:
         key = f"{w['pid']}@{w['start_ticks']}"
         path = pids.get(key)
+        hits = deps.rollouts_of(w["pid"])
+        infos = {h: scan_codex_rollout(h, _cache("rollouts", h, now)) for h in hits}
         if not path:
-            hits = deps.rollouts_of(w["pid"])
-            path = hits[0] if hits else None
+            # The main thread's log: the one with no parent thread (subagent logs open beside it)
+            mains = [h for h in hits if not infos[h].get("parent_thread")]
+            path = (mains or hits or [None])[0]
             if path:
                 pids[key] = path
-        info = scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {}
+        info = infos.get(path) or (scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {})
         parent = _nearest_agent(w["pid"], agent_by_pid, deps, f"codex:{key}")
         if parent is None:
             env_sid = deps.env_session(w["pid"])  # tree broken: an orphaned worker
@@ -753,6 +765,19 @@ def collect(store, deps=None, force=False):
                      parent=parent, rollout=path, account=_codex_account(path, w["pid"], deps))
         _carry_parent(node, prev.get(node["id"]), read_ids, carried, prev, w["pid"], agent_by_pid, deps)
         live[node["id"]] = node
+        # Multi-agent subagents of this worker: each open subagent log is a running child, under the
+        # thread that started it (the worker itself or another subagent)
+        main_thread = info.get("thread")
+        subs = {i["thread"]: i for h, i in infos.items() if h != path and i.get("thread") and i.get("parent_thread")}
+        for tid, si in subs.items():
+            pt = si["parent_thread"]
+            # kind "codex" (logo, account, process lifetime); the id marks it as a subagent
+            sub = _node("codex", f"codex-sub:{tid}", name=si.get("agent_name"),
+                        model=si.get("model") or node.get("model"), effort=si.get("effort"),
+                        status="running", started_at=si.get("start"), tokens=si.get("tokens"),
+                        parent=node["id"] if pt == main_thread or pt not in subs else f"codex-sub:{pt}",
+                        account=node.get("account"))
+            live[sub["id"]] = sub
 
     _settle(store, live, deps, now, turns_done)
     # A parent kept from last round that is not kept any more (gone for good): the node hangs under

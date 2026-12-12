@@ -289,6 +289,31 @@ class CollectTests(Tmp):
         agents.collect(self.store, self.f.deps())
         self.assertEqual(self.store["running"]["claude-sub:a2"]["status"], "running")
 
+    def test_codex_multi_agent_subagents_hang_under_their_thread(self):
+        self.store = {}
+        self.session("busy")
+        main = self.codex(9100)
+        meta = lambda tid, parent, path: {"timestamp": "2026-11-17T15:59:35Z", "type": "session_meta",
+                                          "payload": {"id": tid, "timestamp": "2026-11-17T15:59:35Z", "cwd": "/w",
+                                                      "parent_thread_id": parent, "agent_path": path,
+                                                      "agent_nickname": "Bohr"}}
+        with open(main) as fh:
+            lines = fh.read().splitlines()
+        first = json.loads(lines[0])
+        first["payload"]["id"] = "T0"
+        with open(main, "w") as fh:
+            fh.write("\n".join([json.dumps(first)] + lines[1:]) + "\n")
+        c1 = self.file("rollout-c1.jsonl", jl(meta("T1", "T0", "/root/qml")))
+        c2 = self.file("rollout-c2.jsonl", jl(meta("T2", "T1", "/root/qml/deep")))
+        self.f.rollouts[9100] = [c1, main, c2]          # the main log need not be listed first
+        agents.collect(self.store, self.f.deps())
+        run = self.store["running"]
+        w = next(n for n in run.values() if n["id"].startswith("codex:"))
+        self.assertEqual(w["rollout"], main)
+        self.assertEqual((run["codex-sub:T1"]["parent"], run["codex-sub:T1"]["name"]), (w["id"], "qml"))
+        self.assertEqual(run["codex-sub:T2"]["parent"], "codex-sub:T1")
+        self.assertEqual(run["codex-sub:T1"]["kind"], "codex")
+
     def test_subagent_model_from_meta_before_its_log_names_it(self):
         self.assertEqual(agents.model_label("sonnet"), "Sonnet")
 
