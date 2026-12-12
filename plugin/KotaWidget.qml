@@ -1259,7 +1259,7 @@ PluginComponent {
                         model: root.currentTab === "limit" ? root.providers.length : 0
                         ProviderCard {
                             required property int index
-                            width: root.cardWidth
+                            width: parent ? parent.width : 0
                             p: root.providers[index] || ({ id: "", name: "", windows: [] })
                         }
                     }
@@ -1269,9 +1269,9 @@ PluginComponent {
                     tabId: "agent"
                     Loader {
                         active: root.currentTab === "agent"
-                        width: root.cardWidth
+                        width: parent ? parent.width : 0
                         sourceComponent: AgentCard {
-                            width: root.cardWidth
+                            width: parent ? parent.width : 0
                         }
                     }
                 }
@@ -1280,14 +1280,14 @@ PluginComponent {
                     tabId: "usage"
                     Loader {
                         active: root.currentTab === "usage" && root.claudeGrid !== null
-                        width: root.cardWidth
+                        width: parent ? parent.width : 0
                         sourceComponent: UsageCard {
-                            width: root.cardWidth
+                            width: parent ? parent.width : 0
                         }
                     }
                     StyledText {
                         visible: root.claudeGrid === null
-                        width: root.cardWidth
+                        width: parent ? parent.width : 0
                         text: I18n.trFor("kotaBar", "No Claude Code usage found yet")
                         wrapMode: Text.WordWrap
                         font.pixelSize: Theme.fontSizeSmall
@@ -1298,7 +1298,7 @@ PluginComponent {
                 TabPage {
                     tabId: "support"
                     StyledRect {
-                        width: root.cardWidth
+                        width: parent ? parent.width : 0
                         height: supportCol.implicitHeight + Theme.spacingL * 2
                         radius: Theme.cornerRadius
                         color: Theme.chipSurface
