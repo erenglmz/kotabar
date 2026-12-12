@@ -116,9 +116,6 @@
     "Recently finished": {
         "Recently finished": "Yeni biten"
     },
-    "Quota": {
-        "Quota": "Kota"
-    },
     "No Claude or Codex login found": {
         "No Claude or Codex login found": "Claude ya da Codex girişi bulunamadı"
     },
@@ -178,5 +175,38 @@
     },
     "To follow a second Claude subscription, log in to it once in a folder of its own:": {
         "To follow a second Claude subscription, log in to it once in a folder of its own:": "İkinci bir Claude aboneliğini takip etmek için ona kendi klasöründe bir kez giriş yap:"
+    },
+    "Limit": {
+        "Limit": "Limit"
+    },
+    "Agent": {
+        "Agent": "Agent"
+    },
+    "Usage": {
+        "Usage": "Kullanım"
+    },
+    "Support": {
+        "Support": "Destek"
+    },
+    "Dashboard": {
+        "Dashboard": "Pano"
+    },
+    "No Claude Code usage found yet": {
+        "No Claude Code usage found yet": "Henüz Claude Code kullanımı bulunamadı"
+    },
+    "Free and open source. A star, a bug report or an idea on GitHub helps.": {
+        "Free and open source. A star, a bug report or an idea on GitHub helps.": "Özgür ve açık kaynak. GitHub'da bir yıldız, hata bildirimi ya da fikir işe yarar."
+    },
+    "Open on GitHub": {
+        "Open on GitHub": "GitHub'da aç"
+    },
+    "Report a problem": {
+        "Report a problem": "Sorun bildir"
+    },
+    "Support tab": {
+        "Support tab": "Destek sekmesi"
+    },
+    "Show the version and the GitHub link in the panel": {
+        "Show the version and the GitHub link in the panel": "Panelde sürümü ve GitHub bağlantısını göster"
     }
 }

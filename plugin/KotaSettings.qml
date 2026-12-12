@@ -114,6 +114,13 @@ PluginSettings {
         defaultValue: true
     }
 
+    ToggleSetting {
+        settingKey: "supportTab"
+        label: I18n.trFor("kotaBar", "Support tab")
+        description: I18n.trFor("kotaBar", "Show the version and the GitHub link in the panel")
+        defaultValue: true
+    }
+
     Column {
         width: parent ? parent.width : 0
         spacing: Theme.spacingS

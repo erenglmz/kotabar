@@ -4,6 +4,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.Services
 
 // Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
 // no refresh button, values update on their own. All visual values come from the Dux theme.
@@ -1098,26 +1099,80 @@ PluginComponent {
         }
     }
 
+    // ---------- tabs ----------
+    // Pano is always there and is where the panel opens; Support can be turned off in the settings.
+    property bool showSupport: readSupport()
+    function readSupport() {
+        const svc = pluginService || PluginService;
+        return svc.loadPluginData(pluginId, "supportTab", true) !== false;
+    }
+    Connections {
+        target: root.pluginService || PluginService
+        function onPluginDataChanged(changedId) {
+            if (changedId === root.pluginId)
+                root.showSupport = root.readSupport();
+        }
+    }
+    readonly property var tabIds: showSupport ? ["pano", "limit", "agent", "usage", "support"] : ["pano", "limit", "agent", "usage"]
+    property string currentTab: "pano"
+    onTabIdsChanged: if (tabIds.indexOf(currentTab) < 0) currentTab = "pano"
+    function tabEntry(id) {
+        switch (id) {
+        case "limit":
+            return { icon: "speed", text: I18n.trFor("kotaBar", "Limit") };
+        case "agent":
+            return { icon: "smart_toy", text: I18n.trFor("kotaBar", "Agent") };
+        case "usage":
+            return { icon: "calendar_view_month", text: I18n.trFor("kotaBar", "Usage") };
+        case "support":
+            return { icon: "favorite", text: I18n.trFor("kotaBar", "Support") };
+        default:
+            return { icon: "dashboard", text: I18n.trFor("kotaBar", "Dashboard") };
+        }
+    }
+    readonly property var tabModel: tabIds.map(id => tabEntry(id))
+    readonly property string pluginVersion: ((pluginService || PluginService).availablePlugins[pluginId] || {}).version || ""
+    readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
+
+    // A tab other than the Pano: same size as the Pano (no resize when switching), scrolls if longer
+    component TabPage: DFlickable {
+        property string tabId
+        default property alias content: pageCol.data
+        anchors.fill: parent
+        visible: root.currentTab === tabId
+        contentHeight: pageCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: pageCol
+            width: parent.width
+            spacing: Theme.spacingM
+        }
+    }
+
     popoutContent: Component {
         PopoutComponent {
-            headerText: I18n.trFor("kotaBar", "Quota")
             detailsText: root.providers.length === 0
                 ? (root.state ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "Loading…"))
                 : ""
 
             id: pop
 
-            // When the panel closes, recently finished agents count as seen and are removed from the list.
+            // When the panel closes, recently finished agents count as seen and are removed from the list,
+            // and the next open starts on the Pano again.
             // Dux keeps this content alive while the panel is hidden, so closing is the moment the popout
             // stops being visible; destruction only happens on reload or a screen change.
             Connections {
                 target: pop.parentPopout
                 function onShouldBeVisibleChanged() {
-                    if (!pop.parentPopout.shouldBeVisible)
+                    if (!pop.parentPopout.shouldBeVisible) {
                         root.markSeen();
+                        root.currentTab = "pano";
+                    }
                 }
             }
-            Component.onDestruction: root.markSeen()
+            // On a reload `root` may already be gone (seen in the shell log as a TypeError)
+            Component.onDestruction: if (root) root.markSeen()
 
             // On screen from opening until Dux hides the content after the close animation
             Binding {
@@ -1127,52 +1182,171 @@ PluginComponent {
             }
             Component.onCompleted: root.settleLayout(pop)
 
-            // Height follows the content; scrolls if it exceeds 80% of the screen
+            // Height follows the Pano's content in every tab; scrolls if it exceeds 80% of the screen
             Binding {
                 target: root
                 property: "popoutHeight"
-                value: Math.min(Screen.height * 0.8, body.implicitHeight + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
+                value: Math.min(Screen.height * 0.8, body.implicitHeight + nav.height + Theme.spacingM + pop.headerHeight + pop.detailsHeight + Theme.spacingXL * 2)
             }
 
-            DFlickable {
+            DNavigationBar {
+                id: nav
                 width: parent.width
-                height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - Theme.spacingXL
-                contentHeight: body.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
+                model: root.tabModel
+                currentIndex: root.tabIds.indexOf(root.currentTab)
+                onActivated: index => root.currentTab = root.tabIds[index] || "pano"
+            }
 
-                Row {
-                    id: body
-                    width: parent.width
-                    spacing: Theme.spacingM
+            Item {
+                width: parent.width
+                height: Theme.spacingM
+            }
 
-                    // Left: quota cards stacked (aligned to the top)
-                    Column {
-                        id: leftCol
-                        width: root.cardWidth
+            Item {
+                width: parent.width
+                height: root.popoutHeight - pop.headerHeight - pop.detailsHeight - nav.height - Theme.spacingM - Theme.spacingXL
+
+                // Pano. Hidden with opacity, not `visible`: its height sizes the panel in every tab and
+                // a hidden Row/Column would collapse to nothing.
+                DFlickable {
+                    anchors.fill: parent
+                    opacity: root.currentTab === "pano" ? 1 : 0
+                    enabled: root.currentTab === "pano"
+                    contentHeight: body.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Row {
+                        id: body
+                        width: parent.width
                         spacing: Theme.spacingM
 
-                        Repeater {
-                            model: root.providers.length     // count: cards update in place
-                            ProviderCard {
-                                required property int index
-                                p: root.providers[index] || ({ id: "", name: "", windows: [] })
+                        // Left: quota cards stacked (aligned to the top)
+                        Column {
+                            id: leftCol
+                            width: root.cardWidth
+                            spacing: Theme.spacingM
+
+                            Repeater {
+                                model: root.providers.length     // count: cards update in place
+                                ProviderCard {
+                                    required property int index
+                                    p: root.providers[index] || ({ id: "", name: "", windows: [] })
+                                }
+                            }
+
+                            // Claude usage grid: its own card, under the Claude card
+                            UsageCard {
+                                visible: root.claudeGrid !== null
                             }
                         }
 
-                        // Claude usage grid: its own card, under the Claude card
-                        UsageCard {
-                            visible: root.claudeGrid !== null
+                        // Right: agents. Revealed to the right as the panel widens (the DFlickable clips),
+                        // appearing at the same time; the reverse on close.
+                        AgentCard {
+                            visible: root.agentReveal > 0
+                            opacity: root.agentReveal
+                            width: root.cardWidth
+                            minHeight: leftCol.height
                         }
                     }
+                }
 
-                    // Right: agents. Revealed to the right as the panel widens (the DFlickable clips),
-                    // appearing at the same time; the reverse on close.
-                    AgentCard {
-                        visible: root.agentReveal > 0
-                        opacity: root.agentReveal
+                // Limit: every account's windows for now; the chart of recorded measurements comes here
+                TabPage {
+                    tabId: "limit"
+                    Repeater {
+                        model: root.currentTab === "limit" ? root.providers.length : 0
+                        ProviderCard {
+                            required property int index
+                            width: root.cardWidth
+                            p: root.providers[index] || ({ id: "", name: "", windows: [] })
+                        }
+                    }
+                }
+
+                TabPage {
+                    tabId: "agent"
+                    Loader {
+                        active: root.currentTab === "agent"
                         width: root.cardWidth
-                        minHeight: leftCol.height
+                        sourceComponent: AgentCard {
+                            width: root.cardWidth
+                        }
+                    }
+                }
+
+                TabPage {
+                    tabId: "usage"
+                    Loader {
+                        active: root.currentTab === "usage" && root.claudeGrid !== null
+                        width: root.cardWidth
+                        sourceComponent: UsageCard {
+                            width: root.cardWidth
+                        }
+                    }
+                    StyledText {
+                        visible: root.claudeGrid === null
+                        width: root.cardWidth
+                        text: I18n.trFor("kotaBar", "No Claude Code usage found yet")
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+                }
+
+                TabPage {
+                    tabId: "support"
+                    StyledRect {
+                        width: root.cardWidth
+                        height: supportCol.implicitHeight + Theme.spacingL * 2
+                        radius: Theme.cornerRadius
+                        color: Theme.chipSurface
+
+                        Column {
+                            id: supportCol
+                            anchors.centerIn: parent
+                            width: parent.width - Theme.spacingL * 2
+                            spacing: Theme.spacingM
+
+                            DSVGIcon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                source: root.iconDir + "github.svg"
+                                size: Theme.iconSizeLarge * 2
+                                colorOverride: Theme.surfaceText
+                                asynchronous: false
+                            }
+                            StyledText {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: root.pluginVersion ? "kotabar " + root.pluginVersion : "kotabar"
+                                font.pixelSize: Theme.fontSizeLarge
+                                font.weight: Font.Medium
+                                color: Theme.surfaceText
+                            }
+                            StyledText {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceVariantText
+                            }
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: Theme.spacingS
+                                DButton {
+                                    text: I18n.trFor("kotaBar", "Open on GitHub")
+                                    iconName: "open_in_new"
+                                    onClicked: Qt.openUrlExternally(root.repoUrl)
+                                }
+                                DButton {
+                                    text: I18n.trFor("kotaBar", "Report a problem")
+                                    iconName: "bug_report"
+                                    variant: "outlined"
+                                    onClicked: Qt.openUrlExternally(root.repoUrl + "/issues")
+                                }
+                            }
+                        }
                     }
                 }
             }
