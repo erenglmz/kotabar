@@ -1472,7 +1472,8 @@ PluginComponent {
     // its compact height (window rows without their detail line), which it keeps while the page has it.
     // The order of giving way: the limit card's full height, then the other card down to its least
     // height, then the limit card down to its compact height, last the other card below its least
-    // height (a usage grid's squares shrink to fit; the agents card shows fewer rows).
+    // height (a usage grid's squares shrink to fit; the agents card shows fewer rows). So with the limit
+    // card on top, a compact height above the bottom card's share can push that card below its least.
     function panoRects(ids, width, height, leftWidth, natural, minimum) {
         const s = Theme.spacingM;
         const out = {};
@@ -1552,9 +1553,18 @@ PluginComponent {
             return I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
         return I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
     }
-    // A Limit row's second line: the plan (if any) and the reading's age, the same in every row
+    // A Limit row's second line: the plan (if any) and the age of its oldest window reading (provider time as fallback)
     function limitSubline(p) {
-        return [p.plan, ageText(p) || measuredAgo(p.measured_at)].filter(x => x).join(" · ");
+        let oldest = "";
+        let oldestT = Infinity;
+        for (const w of (p.windows || [])) {
+            const t = Date.parse((w && w.measured_at) || "");
+            if (!isNaN(t) && t < oldestT) {
+                oldestT = t;
+                oldest = w.measured_at;
+            }
+        }
+        return [p.plan, ageText(p) || measuredAgo(oldest || p.measured_at)].filter(x => x).join(" · ");
     }
     // The Limit table's footnote: each account's measurement source and age, from its windows' own
     // source and measured_at (a Claude account can mix the statusline and the API). Nothing is written
