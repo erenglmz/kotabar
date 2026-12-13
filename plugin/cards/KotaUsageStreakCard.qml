@@ -1,0 +1,108 @@
+// Adapted from DankMaterialShell Modules/DDash/Overview/MetricCard.qml (MIT).
+import QtQuick
+import qs.Common
+import qs.DCommon.Widgets
+import qs.Modules.DDash
+import qs.Modules.DDash.Overview
+import "KotaUsageData.js" as UsageData
+
+Card {
+    id: card
+
+    property string widgetId: ""
+    property var widgetOptions: ({})
+    property bool live: false
+    property var kota: null
+
+    readonly property bool wide: width >= DashMetrics.gridRowUnit * 2
+    readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
+    readonly property bool detailed: wide && tall
+    readonly property var streak: kota?.claudeGrid?.streak
+    readonly property var activeDays: kota?.currentUsagePage?.active_days
+    readonly property var periodDays: UsageData.dayCount(kota?.currentUsagePage)
+    readonly property var recentDays: detailed && kota
+        ? UsageData.windowCells(kota.usageDays, kota.usageToday - 13, kota.usageToday + 1) : []
+    readonly property bool hasRecentDays: recentDays.some(cell => cell?.state === "used" || UsageData.isIdle(cell))
+    readonly property string noData: I18n.trFor("kotaBar", "No data")
+
+    tone: widgetOptions.tone ?? ""
+    clipContent: true
+
+    Column {
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width
+        spacing: Theme.spacingXXS
+
+        StyledText {
+            width: parent.width
+            text: UsageData.isCount(card.streak?.current) ? String(card.streak.current) : card.noData
+            font.pixelSize: !UsageData.isCount(card.streak?.current) ? Theme.fontSizeMedium
+                : card.detailed ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
+            font.weight: Theme.fontWeightMedium
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
+            color: UsageData.isCount(card.streak?.current) ? card.contentColor : card.mutedColor
+        }
+        StyledText {
+            width: parent.width
+            text: I18n.trFor("kotaBar", "day streak")
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
+            color: card.mutedColor
+        }
+        StyledText {
+            width: parent.width
+            visible: card.wide
+            text: I18n.trFor("kotaBar", "Longest streak: %1").arg(UsageData.isCount(card.streak?.longest)
+                ? I18n.trFor("kotaBar", "%1 days").arg(card.streak.longest) : card.noData)
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            color: card.mutedColor
+        }
+        StyledText {
+            width: parent.width
+            visible: card.detailed
+            text: UsageData.isCount(card.activeDays) && card.periodDays !== null
+                ? I18n.trFor("kotaBar", "%1 / %2 active days").arg(card.activeDays).arg(card.periodDays)
+                : I18n.trFor("kotaBar", "Active days: %1").arg(card.noData)
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            color: card.mutedColor
+        }
+        Row {
+            id: dots
+            width: parent.width
+            spacing: Theme.spacingXS
+            visible: card.detailed && card.hasRecentDays
+
+            Repeater {
+                model: card.recentDays
+
+                Rectangle {
+                    required property var modelData
+                    readonly property bool used: modelData?.state === "used"
+                    readonly property bool idle: UsageData.isIdle(modelData)
+
+                    width: Math.min(Theme.spacingS, Math.max(0, (dots.width - dots.spacing * 13) / 14))
+                    height: width
+                    radius: Math.min(Theme.cornerRadiusS, width / 2)
+                    color: used ? card.accentColor : idle ? Theme.withAlpha(card.contentColor, Theme.stateLayerHover) : "transparent"
+                    border.width: used || idle ? 0 : Theme.outlineWidth
+                    border.color: Theme.withAlpha(card.contentColor, Theme.stateLayerHover)
+                    Accessible.name: modelData?.date ? card.kota.gridTip(modelData) : card.noData
+                }
+            }
+        }
+        StyledText {
+            width: parent.width
+            visible: card.detailed && !card.hasRecentDays
+            text: I18n.trFor("kotaBar", "Last 14 days: %1").arg(card.noData)
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            color: card.mutedColor
+        }
+    }
+}

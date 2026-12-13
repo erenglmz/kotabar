@@ -1,0 +1,131 @@
+// Adapted from DankMaterialShell Modules/DDash/Overview/WellbeingOverviewCard.qml (MIT).
+import QtQuick
+import QtQuick.Layouts
+import Quickshell.Widgets
+import qs.Common
+import qs.DCommon.Widgets
+import qs.Modules.DDash
+import qs.Modules.DDash.Overview
+import "KotaUsageData.js" as UsageData
+
+Card {
+    id: card
+
+    property string widgetId: ""
+    property var widgetOptions: ({})
+    property bool live: false
+    property var kota: null
+
+    readonly property bool wide: width >= DashMetrics.gridRowUnit * 2
+    readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
+    readonly property bool detailed: wide && tall
+    readonly property var models: UsageData.modelTotals(kota?.currentUsageDays ?? [])
+    readonly property real total: models.reduce((sum, row) => sum + row.tokens, 0)
+    readonly property int maxRows: 5
+    readonly property var rows: {
+        if (models.length <= maxRows)
+            return models;
+        const named = models.slice(0, maxRows - 1);
+        const other = models.slice(maxRows - 1).reduce((sum, row) => sum + row.tokens, 0);
+        return named.concat([{id: "", tokens: other}]);
+    }
+    readonly property var palette: [Theme.primary, Theme.secondary, Theme.tertiary,
+        Theme.withAlpha(Theme.primary, Theme.tonalTintAlpha),
+        Theme.withAlpha(Theme.tertiary, Theme.tonalTintAlpha)]
+
+    tone: widgetOptions.tone ?? ""
+    clipContent: true
+
+    function label(row) {
+        return row.id ? UsageData.modelLabel(row.id) : I18n.trFor("kotaBar", "Other models");
+    }
+
+    function percent(tokens) {
+        return I18n.trFor("kotaBar", "%1%").arg(Math.round(tokens / total * 100));
+    }
+
+    Column {
+        width: parent.width
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Theme.spacingS
+
+        StyledText {
+            width: parent.width
+            visible: !card.detailed || !card.models.length
+            text: card.models.length
+                ? I18n.trFor("kotaBar", "%1 · %2").arg(card.label(card.models[0])).arg(card.percent(card.models[0].tokens))
+                : I18n.trFor("kotaBar", "Model usage: %1").arg(I18n.trFor("kotaBar", "No data"))
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Theme.fontWeightMedium
+            elide: Text.ElideRight
+            color: card.models.length ? card.contentColor : card.mutedColor
+        }
+
+        ClippingRectangle {
+            id: bar
+            width: parent.width
+            height: Theme.spacingS
+            radius: Math.min(Theme.cornerRadiusS, height / 2)
+            color: Theme.withAlpha(card.contentColor, Theme.stateLayerHover)
+            visible: card.models.length > 0
+
+            Row {
+                anchors.fill: parent
+
+                Repeater {
+                    model: card.rows
+
+                    Rectangle {
+                        required property int index
+                        required property var modelData
+                        width: bar.width * (modelData.tokens / card.total)
+                        height: bar.height
+                        color: card.palette[index]
+                    }
+                }
+            }
+        }
+
+        Column {
+            width: parent.width
+            spacing: Theme.spacingXS
+            visible: card.detailed && card.models.length > 0
+
+            Repeater {
+                model: card.detailed ? card.rows : []
+
+                RowLayout {
+                    required property int index
+                    required property var modelData
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    Rectangle {
+                        Layout.preferredWidth: Theme.spacingS
+                        Layout.preferredHeight: Theme.spacingS
+                        radius: Math.min(Theme.cornerRadiusS, width / 2)
+                        color: card.palette[index]
+                    }
+                    StyledText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: card.label(modelData)
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: card.contentColor
+                        elide: Text.ElideRight
+                    }
+                    StyledText {
+                        text: card.kota.fmtTokens(modelData.tokens)
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: card.mutedColor
+                    }
+                    StyledText {
+                        text: card.percent(modelData.tokens)
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: card.mutedColor
+                    }
+                }
+            }
+        }
+    }
+}

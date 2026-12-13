@@ -448,5 +448,68 @@
     },
     "No measurements yet": {
         "No measurements yet": "Henüz ölçüm yok"
+    },
+    "No data": {
+        "No data": "Veri yok"
+    },
+    "Token total": {
+        "Token total": "Token toplamı"
+    },
+    "Period": {
+        "Period": "Dönem"
+    },
+    "This period": {
+        "This period": "Bu dönem"
+    },
+    "Today": {
+        "Today": "Bugün"
+    },
+    "Last 7 days": {
+        "Last 7 days": "Son 7 gün"
+    },
+    "Tokens today": {
+        "Tokens today": "Bugünkü token"
+    },
+    "Tokens in the last 7 days": {
+        "Tokens in the last 7 days": "Son 7 günün token'ı"
+    },
+    "Tokens this period": {
+        "Tokens this period": "Bu dönemin token'ı"
+    },
+    "%1 vs previous": {
+        "%1 vs previous": "Önceki aralığa göre %1"
+    },
+    "Usage streak": {
+        "Usage streak": "Kullanım serisi"
+    },
+    "day streak": {
+        "day streak": "gün"
+    },
+    "Longest streak: %1": {
+        "Longest streak: %1": "En uzun seri: %1"
+    },
+    "%1 / %2 active days": {
+        "%1 / %2 active days": "%1 / %2 aktif gün"
+    },
+    "Active days: %1": {
+        "Active days: %1": "Aktif gün: %1"
+    },
+    "Last 14 days: %1": {
+        "Last 14 days: %1": "Son 14 gün: %1"
+    },
+    "Model usage": {
+        "Model usage": "Model kullanımı"
+    },
+    "Other models": {
+        "Other models": "Diğer"
+    },
+    "%1%": {
+        "%1%": "%%1"
+    },
+    "%1 · %2": {
+        "%1 · %2": "%1 · %2"
+    },
+    "Model usage: %1": {
+        "Model usage: %1": "Model kullanımı: %1"
     }
 }

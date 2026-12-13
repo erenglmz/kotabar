@@ -35,6 +35,15 @@ QtObject {
     readonly property Component usageBody: Component {
         KotaUsageCard {}
     }
+    readonly property Component usageTotalBody: Component {
+        KotaUsageTotalCard {}
+    }
+    readonly property Component usageStreakBody: Component {
+        KotaUsageStreakCard {}
+    }
+    readonly property Component usageModelsBody: Component {
+        KotaUsageModelsCard {}
+    }
 
     // The account choice: "" follows the default account (the Claude login in the default folder).
     // Rebuilt only when the accounts change: new state arrives every few seconds, and new definitions
@@ -198,6 +207,52 @@ QtObject {
             "maxH": 4,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]
+        },
+        {
+            "type": "usage-total",
+            "text": I18n.trFor("kotaBar", "Token total"),
+            "icon": "functions",
+            "component": usageTotalBody,
+            "w": 2,
+            "h": 1,
+            "minW": 1,
+            "minH": 1,
+            "maxW": 3,
+            "maxH": 2,
+            "options": [DashRegistry.choice("period", I18n.trFor("kotaBar", "Period"), "current", [
+                    {"value": "current", "text": I18n.trFor("kotaBar", "This period")},
+                    {"value": "today", "text": I18n.trFor("kotaBar", "Today")},
+                    {"value": "week", "text": I18n.trFor("kotaBar", "Last 7 days")}
+                ]), DashRegistry.toneOption()],
+            "tabs": ["usage"]
+        },
+        {
+            "type": "usage-streak",
+            "text": I18n.trFor("kotaBar", "Usage streak"),
+            "icon": "local_fire_department",
+            "component": usageStreakBody,
+            "w": 2,
+            "h": 1,
+            "minW": 1,
+            "minH": 1,
+            "maxW": 3,
+            "maxH": 2,
+            "options": [DashRegistry.toneOption()],
+            "tabs": ["usage"]
+        },
+        {
+            "type": "usage-models",
+            "text": I18n.trFor("kotaBar", "Model usage"),
+            "icon": "stacked_bar_chart",
+            "component": usageModelsBody,
+            "w": 2,
+            "h": 2,
+            "minW": 2,
+            "minH": 1,
+            "maxW": 4,
+            "maxH": 3,
+            "options": [DashRegistry.toneOption()],
+            "tabs": ["usage"]
         }
     ]
 
@@ -213,6 +268,13 @@ QtObject {
             return [{"id": "limit#1", "account": accountChoices[1]?.value ?? ""}];
         if (tabId === "agent")
             return [{"id": "agents-canvas#1"}];
+        if (tabId === "usage")
+            return [
+                {"id": "usage#1", "w": 4, "h": 3},
+                {"id": "usage-total#1"},
+                {"id": "usage-streak#1"},
+                {"id": "usage-models#1"}
+            ];
         return null;
     }
 }

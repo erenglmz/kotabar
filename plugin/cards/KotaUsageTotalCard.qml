@@ -1,0 +1,110 @@
+// Adapted from DankMaterialShell Modules/DDash/Overview/MetricCard.qml (MIT).
+import QtQuick
+import qs.Common
+import qs.DCommon.Widgets
+import qs.Modules.DDash
+import qs.Modules.DDash.Overview
+import "KotaUsageData.js" as UsageData
+
+Card {
+    id: card
+
+    property string widgetId: ""
+    property var widgetOptions: ({})
+    property bool live: false
+    property var kota: null
+
+    readonly property bool wide: width >= DashMetrics.gridRowUnit * 2
+    readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
+    readonly property bool showTrend: wide && tall && total.value !== null
+    readonly property string period: widgetOptions.period ?? "current"
+    readonly property real start: period === "today" ? kota?.usageToday ?? NaN
+        : period === "week" ? (kota?.usageToday ?? NaN) - 6 : UsageData.dayNumber(kota?.currentUsagePage?.start)
+    readonly property var days: {
+        if (!kota)
+            return [];
+        if (period === "current")
+            return kota.currentUsageDays;
+        return UsageData.windowCells(kota.usageDays, start, kota.usageToday + 1);
+    }
+    readonly property var total: UsageData.totals(days)
+    readonly property var difference: {
+        if (!wide || total.value === null || total.partial)
+            return null;
+        const previous = UsageData.totals(UsageData.windowCells(kota.usageDays, start - days.length, start));
+        return previous.value === null || previous.partial ? null : total.value - previous.value;
+    }
+    readonly property string periodLabel: {
+        switch (period) {
+        case "today":
+            return I18n.trFor("kotaBar", "Tokens today");
+        case "week":
+            return I18n.trFor("kotaBar", "Tokens in the last 7 days");
+        default:
+            return I18n.trFor("kotaBar", "Tokens this period");
+        }
+    }
+
+    tone: widgetOptions.tone ?? ""
+    clipContent: true
+
+    Column {
+        id: summary
+        width: parent.width
+        y: card.showTrend ? 0 : Math.max(0, (parent.height - height) / 2)
+        spacing: Theme.spacingXXS
+
+        StyledText {
+            width: parent.width
+            text: card.total.value === null ? I18n.trFor("kotaBar", "No data")
+                : (card.total.partial ? "≥" : "") + card.kota.compactTokens(card.total.value, 1)
+            font.pixelSize: card.total.value === null ? Theme.fontSizeMedium
+                : card.showTrend ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
+            font.weight: Theme.fontWeightMedium
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
+            color: card.total.value === null ? card.mutedColor : card.contentColor
+        }
+        StyledText {
+            width: parent.width
+            text: card.periodLabel
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
+            color: card.mutedColor
+        }
+        StyledText {
+            width: parent.width
+            visible: card.difference !== null
+            text: {
+                if (card.difference === null)
+                    return "";
+                const sign = card.difference < 0 ? "−" : card.difference > 0 ? "+" : "";
+                return I18n.trFor("kotaBar", "%1 vs previous").arg(sign + card.kota.compactTokens(Math.abs(card.difference), 1));
+            }
+            font.pixelSize: Theme.fontSizeSmall
+            elide: Text.ElideRight
+            color: card.mutedColor
+        }
+    }
+
+    DSparkline {
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.outlineWidthFocused
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.outlineWidthFocused
+        anchors.bottom: parent.bottom
+        anchors.top: summary.bottom
+        anchors.topMargin: Theme.spacingS
+        visible: card.showTrend && height > 0
+        values: visible ? card.total.values : []
+        curved: false
+        showDots: values.filter(value => value !== null).length === 1
+        dotRadius: Theme.outlineWidthFocused
+        lineColor: card.accentColor
+        lineWidth: Theme.outlineWidthFocused
+        fillOpacity: DashMetrics.tileTrendFillAlpha
+    }
+}

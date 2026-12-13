@@ -9,6 +9,7 @@ import qs.Modules.Plugins
 import qs.Modules.DDash
 import qs.Services
 import "KotaCards.js" as KotaCards
+import "cards/KotaUsageData.js" as UsageData
 
 // Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
 // no refresh button, values update on their own. All visual values come from the Dux theme.
@@ -87,15 +88,19 @@ PluginComponent {
 
     // ---------- helpers ----------
 
-    function fmtTokens(n) {
+    function compactTokens(n, millionDecimals) {
         if (n === null || n === undefined)
             return "";
-        let v = String(n);
         if (n >= 1000000)
-            v = (n / 1000000).toFixed(n >= 10000000 ? 0 : 1) + "M";
-        else if (n >= 1000)
-            v = Math.round(n / 1000) + "k";
-        return I18n.trFor("kotaBar", "%1 tokens").arg(v);
+            return (n / 1000000).toFixed(millionDecimals ?? (n >= 10000000 ? 0 : 1)) + "M";
+        if (n >= 1000)
+            return Math.round(n / 1000) + "k";
+        return String(n);
+    }
+
+    function fmtTokens(n) {
+        const value = compactTokens(n);
+        return value ? I18n.trFor("kotaBar", "%1 tokens").arg(value) : "";
     }
 
     function fmtDur(sec) {
@@ -1522,6 +1527,11 @@ PluginComponent {
     }
 
     // ---------- Usage tab ----------
+    readonly property var usageDays: UsageData.cellsByDay(claudeGrid)
+    readonly property real usageToday: UsageData.dayNumber(gridCell("")?.date)
+    readonly property var currentUsagePage: claudeGrid?.pages?.[claudeGrid.current_page] ?? null
+    readonly property var currentUsageDays: UsageData.periodWindow(usageDays, currentUsagePage, usageToday)
+
     property string usageDate: ""           // the day clicked in the grid; "" = today
     function gridCell(date) {
         const pages = claudeGrid && claudeGrid.pages ? claudeGrid.pages : [];
