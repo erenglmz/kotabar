@@ -175,8 +175,8 @@ QtObject {
             "h": 3,
             "minW": 1,
             "minH": 1,
-            "maxW": 4,
-            "maxH": 4,
+            "maxW": DashMetrics.maximumGridColumns,
+            "maxH": DashMetrics.maximumGridRows,
             "options": [DashRegistry.toneOption()],
             "tabs": ["agent"]
         },
