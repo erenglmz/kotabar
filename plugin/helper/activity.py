@@ -198,9 +198,11 @@ def fresh_days(aid):
 
 
 def merge(store, fresh, since):
-    """Merge with the persisted totals: per day the larger one wins (tokens, replies and the per-model
-    split together), times
-    take the latest; coverage only extends backwards."""
+    """Merge with the persisted totals: the larger daily total wins with its per-model split.
+
+    Matching token and reply counts can fill in a missing split. Keep the latest times
+    and extend coverage only backwards.
+    """
     days = store.setdefault("days", {})
     for day, rec in fresh.items():
         old = days.get(day) or {}
@@ -212,6 +214,9 @@ def merge(store, fresh, since):
                 new["by_model"] = dict(rec["by_model"])
             else:
                 new.pop("by_model", None)    # the old split belonged to the old total
+        elif ("by_model" not in old and "by_model" in rec
+              and rec["tokens"] == old.get("tokens") and rec["responses"] == old.get("responses")):
+            new["by_model"] = dict(rec["by_model"])
         for k in ("last_ok", "last_err"):
             if rec.get(k) is not None:
                 new[k] = max(old.get(k, rec[k]), rec[k])

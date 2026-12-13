@@ -120,6 +120,28 @@ class ByModelTest(Base):
         activity.merge(store, {"2026-12-01": {"tokens": 200, "responses": 4}}, None)
         self.assertNotIn("by_model", store["days"]["2026-12-01"])                     # no stale split
 
+    def test_merge_fills_missing_split_when_counts_match(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2}}}
+        fresh = {day: {"tokens": 100, "responses": 2, "by_model": {"a": 60, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day]["by_model"], {"a": 60, "b": 40})
+        self.assertIsNot(store["days"][day]["by_model"], fresh[day]["by_model"])
+
+    def test_merge_keeps_existing_split_when_counts_match(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2, "by_model": {"a": 100}}}}
+        fresh = {day: {"tokens": 100, "responses": 2, "by_model": {"a": 60, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day]["by_model"], {"a": 100})
+
+    def test_merge_leaves_split_missing_when_token_total_is_smaller(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2}}}
+        fresh = {day: {"tokens": 90, "responses": 2, "by_model": {"a": 50, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day], {"tokens": 100, "responses": 2})
+
     def test_survives_the_persisted_store_and_restart(self):
         p = self.write("old.jsonl", [asst("m1", "2026-11-20T08:00:00Z", model="claude-opus-5-5"),
                                      asst("m2", "2026-11-20T09:00:00Z", model="claude-sonnet-5-5")])
