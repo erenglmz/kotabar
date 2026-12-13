@@ -2318,9 +2318,12 @@ PluginComponent {
     readonly property var agentLayout: {
         const roots = [], nodes = [], branches = [];
         let next = 0, depth = 0;
+        const active = n => n.status === "running" || n.status === "waiting";
+        // An idle session whose workers run is still their orchestrator: it stays above them
+        const runsBelow = n => (n.children || []).some(k => active(k) || runsBelow(k));
         function collect(children, siblings) {
             for (const n of children || []) {
-                if (n.status === "running" || n.status === "waiting") {
+                if (active(n) || (n.status === "idle" && runsBelow(n))) {
                     const entry = { "node": n, "children": [] };
                     siblings.push(entry);
                     collect(n.children, entry.children);
