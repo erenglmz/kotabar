@@ -22,6 +22,8 @@ Card {
     readonly property bool stale: !!win && (win.stale === undefined ? !!(provider && provider.stale) : !!win.stale)
     readonly property real resetAt: win && win.resets_at ? Date.parse(win.resets_at) : NaN
     property real nowMs: Date.now()
+    // Passed by the clock as well: the helper marks it on its next turn, the countdown should not wait at zero.
+    readonly property bool passed: !!win && (!!win.reset_passed || (Number.isFinite(resetAt) && resetAt <= nowMs))
     Timer {
         interval: 1000
         running: card.live && Number.isFinite(card.resetAt)
@@ -48,7 +50,7 @@ Card {
             return I18n.trFor("kotaBar", "No login");
         if (!win)
             return "—";
-        if (win.reset_passed)
+        if (passed)
             return I18n.trFor("kotaBar", "Reset");
         if (win.not_started)
             return I18n.trFor("kotaBar", "Not started");
@@ -142,7 +144,7 @@ Card {
         }
         StyledText {
             visible: card.tall && text !== ""
-            text: card.kota && card.win?.resets_at && !card.win.reset_passed ? "→ " + card.kota.clockText(card.win.resets_at) : ""
+            text: card.kota && card.win?.resets_at && !card.passed ? "→ " + card.kota.clockText(card.win.resets_at) : ""
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
         }
