@@ -25,6 +25,8 @@ Card {
         ? UsageData.windowCells(kota.usageDays, kota.usageToday - 13, kota.usageToday + 1) : []
     readonly property bool hasRecentDays: recentDays.some(cell => cell?.state === "used" || UsageData.isIdle(cell))
     readonly property string noData: I18n.trFor("kotaBar", "No data")
+    // While the first scan of the logs runs, older days may still add to these: shown as at least.
+    readonly property string atLeast: kota?.claudeGrid?.complete === false ? "≥" : ""
 
     tone: widgetOptions.tone ?? ""
     clipContent: true
@@ -36,7 +38,7 @@ Card {
 
         StyledText {
             width: parent.width
-            text: UsageData.isCount(card.streak?.current) ? String(card.streak.current) : card.noData
+            text: UsageData.isCount(card.streak?.current) ? card.atLeast + card.streak.current : card.noData
             font.pixelSize: !UsageData.isCount(card.streak?.current) ? Theme.fontSizeMedium
                 : card.detailed ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium
@@ -58,7 +60,7 @@ Card {
             width: parent.width
             visible: card.wide
             text: I18n.trFor("kotaBar", "Longest streak: %1").arg(UsageData.isCount(card.streak?.longest)
-                ? I18n.trFor("kotaBar", "%1 days").arg(card.streak.longest) : card.noData)
+                ? I18n.trFor("kotaBar", "%1 days").arg(card.atLeast + card.streak.longest) : card.noData)
             font.pixelSize: Theme.fontSizeSmall
             elide: Text.ElideRight
             color: card.mutedColor
@@ -67,7 +69,7 @@ Card {
             width: parent.width
             visible: card.detailed
             text: UsageData.isCount(card.activeDays) && card.periodDays !== null
-                ? I18n.trFor("kotaBar", "%1 / %2 active days").arg(card.activeDays).arg(card.periodDays)
+                ? I18n.trFor("kotaBar", "%1 / %2 active days").arg(card.atLeast + card.activeDays).arg(card.periodDays)
                 : I18n.trFor("kotaBar", "Active days: %1").arg(card.noData)
             font.pixelSize: Theme.fontSizeSmall
             elide: Text.ElideRight

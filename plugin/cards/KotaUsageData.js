@@ -63,7 +63,12 @@ function hasModelSplit(cell) {
     if (!byModel || typeof byModel !== "object" || Array.isArray(byModel))
         return false;
     const entries = Object.entries(byModel);
-    return entries.length > 0 && !entries.some(([id, tokens]) => !id || !isCount(tokens));
+    if (entries.length === 0 || entries.some(([id, tokens]) => !id || !isCount(tokens)))
+        return false;
+    // A reply without a model id counts in the day's total only: a split that does not add up to the
+    // total would give the named models a larger share than they had, so that day counts as unknown.
+    const named = entries.reduce((sum, [id, tokens]) => sum + tokens, 0);
+    return !isCount(cell.tokens) || named >= cell.tokens;
 }
 
 // Used days of the period and how many of them carry a model split: { used, known }
