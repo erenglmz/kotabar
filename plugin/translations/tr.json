@@ -212,11 +212,50 @@
     "Report a problem": {
         "Report a problem": "Sorun bildir"
     },
-    "Support tab": {
-        "Support tab": "Destek sekmesi"
+    "No widgets": {
+        "No widgets": "Kart yok"
     },
-    "Show the version and the GitHub link in the panel": {
-        "Show the version and the GitHub link in the panel": "Panelde sürümü ve GitHub bağlantısını göster"
+    "Add widget": {
+        "Add widget": "Kart ekle"
+    },
+    "Options": {
+        "Options": "Seçenekler"
+    },
+    "Default account": {
+        "Default account": "Varsayılan hesap"
+    },
+    "Edit": {
+        "Edit": "Düzenle"
+    },
+    "No tabs enabled": {
+        "No tabs enabled": "Açık sekme yok"
+    },
+    "Settings": {
+        "Settings": "Ayarlar"
+    },
+    "Tabs": {
+        "Tabs": "Sekmeler"
+    },
+    "Position": {
+        "Position": "Konum"
+    },
+    "Auto": {
+        "Auto": "Otomatik"
+    },
+    "Left": {
+        "Left": "Sol"
+    },
+    "Right": {
+        "Right": "Sağ"
+    },
+    "Bottom": {
+        "Bottom": "Alt"
+    },
+    "Center": {
+        "Center": "Orta"
+    },
+    "Evenly space tabs": {
+        "Evenly space tabs": "Sekmeleri eşit aralıkla diz"
     },
     "No agents running": {
         "No agents running": "Çalışan agent yok"

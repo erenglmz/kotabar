@@ -1,9 +1,12 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.Modules.Settings.Widgets
+import "KotaCards.js" as KotaCards
 
 // Settings → Plugins → kotabar. A disabled provider disappears from the bar and the panel; no
 // request is ever sent for it (including token refresh and app-server). Agent tracking is unaffected.
@@ -116,11 +119,178 @@ PluginSettings {
         defaultValue: true
     }
 
-    ToggleSetting {
-        settingKey: "supportTab"
-        label: I18n.trFor("kotaBar", "Support tab")
-        description: I18n.trFor("kotaBar", "Show the version and the GitHub link in the panel")
-        defaultValue: true
+    // ---------- panel tabs ----------
+    // Adapted from DankMaterialShell Modules/Settings/DDashTab.qml, the Tabs card (MIT): the panel's
+    // tabs in order (drag to reorder), each turned on or off, the tab bar's position and spacing, and a
+    // reset. Kept in the plugin's data ("tabs", "tabPosition", "tabsEvenlySpaced"), which the panel
+    // reads. Dux's per-row edit button (it opens Dux Dash's editor) has no counterpart here.
+    readonly property var tabDefaults: KotaCards.TAB_IDS.map(id => ({
+                "id": id,
+                "enabled": true
+            }))
+    property var tabs: readTabs()
+    property string tabPosition: readTabPosition()
+    property bool tabsEvenlySpaced: loadValue("tabsEvenlySpaced", true) !== false
+
+    function tabText(id) {
+        switch (id) {
+        case "limit":
+            return I18n.trFor("kotaBar", "Limit");
+        case "agent":
+            return I18n.trFor("kotaBar", "Agent");
+        case "usage":
+            return I18n.trFor("kotaBar", "Usage");
+        case "support":
+            return I18n.trFor("kotaBar", "Support");
+        default:
+            return I18n.trFor("kotaBar", "Dashboard");
+        }
+    }
+
+    // As the panel reads them (KotaWidget.readTabs): the saved order, then any tab it does not list;
+    // until "tabs" is first saved the old "supportTab" switch seeds the Support tab
+    function readTabs() {
+        const v = loadValue("tabs", null);
+        const out = [];
+        if (Array.isArray(v)) {
+            for (const t of v)
+                if (t && KotaCards.TAB_IDS.indexOf(t.id) >= 0 && !out.some(o => o.id === t.id))
+                    out.push({ "id": t.id, "enabled": t.enabled !== false });
+        } else if (loadValue("supportTab", true) === false) {
+            out.push({ "id": "support", "enabled": false });
+        }
+        for (const id of KotaCards.TAB_IDS)
+            if (!out.some(o => o.id === id))
+                out.push({ "id": id, "enabled": true });
+        if (!Array.isArray(v))
+            out.sort((a, b) => KotaCards.TAB_IDS.indexOf(a.id) - KotaCards.TAB_IDS.indexOf(b.id));
+        return out.map(t => Object.assign({
+                "icon": KotaCards.TAB_ICONS[t.id],
+                "text": tabText(t.id)
+            }, t));
+    }
+    function readTabPosition() {
+        const v = loadValue("tabPosition", "auto");
+        return KotaCards.TAB_POSITIONS.indexOf(v) >= 0 ? v : "auto";
+    }
+    function saveTabs(list) {
+        saveValue("tabs", list.map(t => ({
+                    "id": t.id,
+                    "enabled": t.enabled
+                })));
+    }
+    // As SettingsData.setDashTabOrder / setDashTabEnabled
+    function setTabOrder(ids) {
+        const ordered = ids.map(id => tabs.find(t => t.id === id)).filter(t => !!t);
+        saveTabs(ordered.concat(tabs.filter(t => ids.indexOf(t.id) < 0)));
+    }
+    function setTabEnabled(id, on) {
+        saveTabs(tabs.map(t => t.id === id ? Object.assign({}, t, {
+                "enabled": on
+            }) : t));
+    }
+    function resetTabs() {
+        saveValue("tabs", tabDefaults);
+        saveValue("tabPosition", "auto");
+        saveValue("tabsEvenlySpaced", true);
+    }
+
+    Connections {
+        target: root.pluginService
+        function onPluginDataChanged(changedId) {
+            if (changedId !== root.pluginId)
+                return;
+            root.tabs = root.readTabs();
+            root.tabPosition = root.readTabPosition();
+            root.tabsEvenlySpaced = root.loadValue("tabsEvenlySpaced", true) !== false;
+        }
+    }
+    onPluginServiceChanged: {
+        tabs = readTabs();
+        tabPosition = readTabPosition();
+        tabsEvenlySpaced = loadValue("tabsEvenlySpaced", true) !== false;
+    }
+
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Tabs")
+
+        headerActions: DActionButton {
+            iconName: "refresh"
+            iconSize: Theme.iconSizeSmall
+            tooltipText: I18n.trFor("kotaBar", "Reset to default")
+            onClicked: root.resetTabs()
+        }
+
+        SettingsDropdownRow {
+            text: I18n.trFor("kotaBar", "Position")
+            readonly property var positions: [
+                {
+                    value: "auto",
+                    text: I18n.trFor("kotaBar", "Auto")
+                },
+                {
+                    value: "left",
+                    text: I18n.trFor("kotaBar", "Left")
+                },
+                {
+                    value: "right",
+                    text: I18n.trFor("kotaBar", "Right")
+                },
+                {
+                    value: "bottom",
+                    text: I18n.trFor("kotaBar", "Bottom")
+                },
+                {
+                    value: "center",
+                    text: I18n.trFor("kotaBar", "Center")
+                }
+            ]
+            currentValue: (positions.find(option => option.value === root.tabPosition) ?? positions[0]).text
+            options: positions.map(option => option.text)
+            onValueChanged: value => {
+                const option = positions.find(option => option.text === value);
+                if (option)
+                    root.saveValue("tabPosition", option.value);
+            }
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "Evenly space tabs")
+            checked: root.tabsEvenlySpaced
+            onToggled: checked => root.saveValue("tabsEvenlySpaced", checked)
+        }
+
+        SettingsReorderList {
+            id: tabList
+
+            model: ScriptModel {
+                values: root.tabs
+                objectProp: "id"
+            }
+            onReordered: indices => root.setTabOrder(indices.map(i => root.tabs[i].id))
+
+            delegate: SettingsReorderRow {
+                id: tabRow
+
+                required property var modelData
+
+                reorderList: tabList
+
+                iconName: modelData.icon
+                iconColor: modelData.enabled ? Theme.primary : Theme.onSurface_38
+                titleColor: Theme.surfaceText
+                title: modelData.text
+                clickable: true
+                onClicked: root.setTabEnabled(modelData.id, !modelData.enabled)
+
+                DToggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    hideText: true
+                    checked: tabRow.modelData.enabled
+                    onToggled: checked => root.setTabEnabled(tabRow.modelData.id, checked)
+                }
+            }
+        }
     }
 
     Column {

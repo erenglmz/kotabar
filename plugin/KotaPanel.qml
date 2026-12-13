@@ -1,0 +1,745 @@
+// Adapted from DankMaterialShell Modules/DDash/DDashPopout.qml, Modules/DDash/DashTabHost.qml,
+// Modules/DDash/DashPageTitle.qml and Modules/DDash/DashPageActions.qml (MIT)
+//
+// kotaBar's panel: Dux Dash's editable panel inside the plugin's own popout (Dux's PluginPopout).
+// What changed from DDashPopout:
+// - It is the popout's content, not a DPopout: the dash surface's own settings (surface padding for the
+//   edit chrome, input margin, hover dismiss, resize motion, minimum surface width) are bound on the
+//   plugin popout it is given (parentPopout). The plugin popout pads its content by
+//   PopoutMetrics.contentPadding; the panel lays itself out on the whole surface (`surface`, reaching
+//   over that padding) so its geometry is the dash's own (DashMetrics.contentPadding around).
+// - Tabs, their order, position and spacing, the layouts and each tab's panel size come from kotaBar's
+//   plugin data (KotaWidget), not from DashRegistry / SettingsData. Every tab is a KotaGrid.
+// - No detail tabs, tab actions or tab options sheet (kotaBar's tabs have none). The empty state's
+//   Settings button opens kotaBar's settings page.
+// - The opening deadline (present when ready) is left to the plugin popout.
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Common
+import qs.Services
+import qs.DCommon.Widgets
+import qs.Widgets
+import qs.Modules.ControlCenter.Widgets
+import qs.Modules.DDash
+import qs.Modules.DDash.Overview
+import "cards"
+import "KotaCards.js" as KotaCards
+
+FocusScope {
+    id: root
+
+    // KotaWidget: data, helpers and the plugin data the panel reads and writes
+    property var kota: null
+    // Set by Dux's PluginPopout when the content is loaded
+    property var parentPopout: null
+    property var closePopout: null
+
+    readonly property var popout: parentPopout
+    readonly property bool presented: popout ? (popout.shouldBeVisible || popout.isClosing) : true
+
+    property string currentTabId: defaultTabId
+    property bool editMode: false
+    // A panel size being dragged: { id, columns, rows } (Dux's DashMetrics.panelPreview)
+    property var panelPreview: null
+
+    // ---------- tabs ----------
+    readonly property var tabEntries: kota ? kota.tabsSetting : []
+    readonly property var visibleTabIds: tabEntries.filter(t => t.enabled).map(t => t.id)
+    // The panel opens on the Pano; with the Pano off, on the first tab shown
+    readonly property string defaultTabId: visibleTabIds.indexOf("pano") >= 0 ? "pano" : (visibleTabIds[0] ?? "")
+    readonly property string activeTabId: currentTabId
+    readonly property int currentTabIndex: visibleTabIds.indexOf(currentTabId)
+    readonly property bool showTabs: visibleTabIds.length > 1 && currentTabIndex >= 0
+    readonly property bool showHeader: true
+    readonly property var tabBarModel: visibleTabIds.map(id => ({
+                "icon": KotaCards.TAB_ICONS[id] ?? "dashboard",
+                "text": root.tabText(id),
+                "action": false
+            }))
+
+    function tabText(id) {
+        return kota ? kota.tabText(id) : "";
+    }
+
+    readonly property string visibleTabKey: visibleTabIds.join("\n")
+    onVisibleTabKeyChanged: {
+        if (visibleTabIds.indexOf(currentTabId) < 0)
+            currentTabId = defaultTabId;
+    }
+
+    // auto: a side bar puts the tabs on the far side, a top or bottom bar on its own edge
+    readonly property int effectiveBarPosition: popout ? popout.effectiveBarPosition : SettingsData.Top
+    readonly property int navigationEdge: {
+        switch (kota ? kota.tabPosition : "auto") {
+        case "left":
+            return SettingsData.Left;
+        case "right":
+            return SettingsData.Right;
+        case "bottom":
+            return SettingsData.Bottom;
+        case "center":
+            return SettingsData.Top;
+        }
+        switch (effectiveBarPosition % 4) {
+        case SettingsData.Left:
+            return SettingsData.Right;
+        case SettingsData.Right:
+            return SettingsData.Left;
+        default:
+            return effectiveBarPosition % 4;
+        }
+    }
+    readonly property bool verticalNavigation: showTabs && (navigationEdge === SettingsData.Left || navigationEdge === SettingsData.Right)
+    readonly property real navigationWidth: verticalNavigation ? Theme.navigationRailWidth + DashMetrics.contentGap : 0
+
+    // ---------- panel size ----------
+    readonly property var popoutScreen: popout ? popout.screen : null
+    readonly property real screenWidth: popoutScreen ? popoutScreen.width : NaN
+    readonly property real screenHeight: popoutScreen ? popoutScreen.height : NaN
+    readonly property int columnCap: DashMetrics.columnCapFor(screenWidth - navigationWidth, false)
+    readonly property real editGutter: editMode ? PopoutMetrics.editOverflow : 0
+    readonly property real popupWidth: panelWidthFor(panelColumnsFor(activeTabId))
+    readonly property int widestPanelColumns: Math.max(DashMetrics.defaultGridColumns, ...visibleTabIds.map(id => panelColumnsFor(id)))
+    readonly property real dpr: popout ? popout.dpr : 1
+
+    function panelWidthFor(columns) {
+        return DashMetrics.widthFor(false, screenWidth - navigationWidth, columns) + navigationWidth;
+    }
+
+    function storedPanel(id) {
+        const all = kota ? kota.panelSizes : null;
+        const mine = all ? all[id] : null;
+        return mine && typeof mine === "object" ? mine : {};
+    }
+
+    function panelColumnsFor(id) {
+        if (panelPreview && panelPreview.id === id)
+            return panelPreview.columns;
+        const value = Number(storedPanel(id).columns);
+        return Number.isFinite(value) && value > 0 ? DashMetrics.clampColumns(value) : DashMetrics.defaultGridColumns;
+    }
+
+    function panelFloorRowsFor(id) {
+        if (panelPreview && panelPreview.id === id)
+            return panelPreview.rows;
+        const value = Number(storedPanel(id).rows);
+        return Number.isFinite(value) && value > 0 ? DashMetrics.clampRows(value) : DashMetrics.defaultTabRows;
+    }
+
+    // As DashMetrics.panelRowsToStore: a height the content itself sets is not stored
+    function panelRowsToStore(rows, contentRows) {
+        if (rows < DashMetrics.defaultTabRows || rows > Math.max(DashMetrics.defaultTabRows, contentRows))
+            return rows;
+        return DashMetrics.defaultTabRows;
+    }
+
+    // As DashRegistry.setOptions for panelColumns/panelRows: a default value is dropped from the data
+    function setPanelSize(id, values) {
+        const mine = Object.assign({}, storedPanel(id));
+        if ("columns" in values) {
+            if (values.columns === DashMetrics.defaultGridColumns)
+                delete mine.columns;
+            else
+                mine.columns = values.columns;
+        }
+        if ("rows" in values) {
+            if (values.rows === DashMetrics.defaultTabRows)
+                delete mine.rows;
+            else
+                mine.rows = values.rows;
+        }
+        kota?.setPanelSize(id, Object.keys(mine).length > 0 ? mine : null);
+    }
+
+    function resetPanelSize(id) {
+        const stored = storedPanel(id);
+        if (!("columns" in stored) && !("rows" in stored))
+            return;
+        kota?.setPanelSize(id, null);
+    }
+
+    readonly property real hostInset: PopoutMetrics.contentPadding
+    readonly property real horizontalChromeHeight: verticalNavigation || !showHeader ? 0 : (showTabs ? tabBar.implicitHeight : Theme.minimumTouchTargetSize) + DashMetrics.contentGap
+    readonly property real surfaceImplicitHeight: horizontalChromeHeight + pages.implicitHeight + DashMetrics.contentPadding * 2
+    readonly property bool navigationFocused: tabBar.activeFocus
+
+    readonly property bool panelResizing: panelResizer.resizing
+    readonly property bool cardResizing: pages.currentItem?.cardResizing ?? false
+    property int cardResizeColumns: 0
+    property int cardResizeRows: 0
+    readonly property bool panelShifted: cardResizing && (panelColumns !== cardResizeColumns || panelRows !== cardResizeRows)
+    onCardResizingChanged: {
+        if (!cardResizing)
+            return;
+        cardResizeColumns = panelColumns;
+        cardResizeRows = panelRows;
+    }
+    readonly property int panelColumns: panelColumnsFor(activeTabId)
+    readonly property int contentRows: DashMetrics.rowsForHeight(pages.currentHostImplicitHeight)
+    readonly property int panelRows: Math.max(panelFloorRowsFor(activeTabId), contentRows)
+    readonly property bool panelAtDefault: panelColumns === DashMetrics.defaultGridColumns && panelRows === Math.max(DashMetrics.defaultTabRows, contentRows)
+    readonly property DPanelResizer panelResizer: DPanelResizer {
+        popout: root.popout
+        stepWidth: DashMetrics.preferredColumnWidth + DashMetrics.gridGap
+        widthFor: columns => root.panelWidthFor(columns)
+        currentStep: () => root.panelColumns
+        currentRows: () => root.panelRows
+        minStep: Math.max(DashMetrics.minimumGridColumns, pages.currentItem?.usedColumns ?? 0)
+        maxStep: root.columnCap
+        rowUnit: DashMetrics.gridRowUnit + DashMetrics.gridGap
+        minRows: root.contentRows
+        maxRows: Math.min(pages.rowBudget, DashMetrics.maximumGridRows)
+        onPreview: (columns, rows) => root.panelPreview = {
+                "id": root.activeTabId,
+                "columns": columns,
+                "rows": rows
+            }
+        onCommitted: (columns, rows, columnsChanged, rowsChanged) => {
+            const values = {};
+            if (columnsChanged)
+                values.columns = columns;
+            if (rowsChanged)
+                values.rows = root.panelRowsToStore(rows, root.contentRows);
+            root.setPanelSize(root.activeTabId, values);
+            root.panelPreview = null;
+        }
+        onCanceled: root.panelPreview = null
+    }
+
+    implicitHeight: surfaceImplicitHeight - hostInset * 2
+    LayoutMirroring.enabled: I18n.isRtl
+    LayoutMirroring.childrenInherit: true
+    focus: true
+
+    // ---------- what the dash sets on its own popout ----------
+    Binding {
+        target: root.kota
+        property: "popoutWidth"
+        value: root.popupWidth
+        when: root.kota !== null
+    }
+    Binding {
+        target: root.popout
+        property: "surfacePadding"
+        value: PopoutMetrics.editOverflow * 2
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "inputMargin"
+        value: root.editGutter * 2
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "hoverDismissSuspended"
+        value: root.editMode
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "resizing"
+        value: root.panelResizing
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "minimumSurfaceWidth"
+        value: root.panelWidthFor(root.editMode ? root.columnCap : root.widestPanelColumns)
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "resizeMotion"
+        value: true
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "resizeCurve"
+        value: Theme.expressiveCurves.standard
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "resizeDuration"
+        value: Theme.expressiveDurations.expressiveFastSpatial
+        when: root.popout !== null
+    }
+
+    // The tab shown and whether the panel is on screen, for KotaWidget's own timers
+    Binding {
+        target: root.kota
+        property: "currentTab"
+        value: root.activeTabId
+        when: root.kota !== null
+    }
+    Binding {
+        target: root.kota
+        property: "panelShown"
+        value: root.visible
+        when: root.kota !== null
+    }
+
+    // ---------- open, close, focus ----------
+    function cycleTab(dir) {
+        const ids = visibleTabIds;
+        if (ids.length === 0)
+            return;
+        const pos = ids.indexOf(currentTabId);
+        const next = pos < 0 ? (dir > 0 ? 0 : ids.length - 1) : (pos + dir + ids.length) % ids.length;
+        currentTabId = ids[next];
+    }
+
+    function close() {
+        if (typeof closePopout === "function")
+            closePopout();
+        else
+            popout?.close();
+    }
+
+    function focusInitial() {
+        if (activeTabId === "") {
+            emptySettings.forceActiveFocus(Qt.OtherFocusReason);
+            return;
+        }
+        tabBar.focus = false;
+        titleIcon.focus = false;
+        editControls.clearFocus();
+        if (pages.currentHost)
+            pages.currentHost.focus = false;
+        root.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    function dismissOptions() {
+        pages.currentItem?.dismissOptions();
+        editControls.cancelConfirmation();
+    }
+
+    onEditModeChanged: {
+        if (!editMode)
+            panelResizer.cancel();
+        if (!presented)
+            return;
+        Qt.callLater(() => root.focusInitial());
+    }
+
+    onActiveTabIdChanged: {
+        editMode = false;
+        dismissOptions();
+        pages.contentY = 0;
+        if (presented && !navigationFocused)
+            focusInitial();
+    }
+
+    // Dux's PluginPopout takes the focus itself a moment after it opens; the panel takes it back after
+    // that, so the dash's keys (F2, Escape in its order) reach it.
+    Timer {
+        id: focusTimer
+        interval: 0
+        onTriggered: {
+            if (root.popout?.shouldBeVisible ?? true)
+                root.focusInitial();
+        }
+    }
+
+    Connections {
+        target: root.popout
+        ignoreUnknownSignals: true
+
+        function onShouldBeVisibleChanged() {
+            if (root.popout.shouldBeVisible) {
+                Qt.callLater(() => focusTimer.restart());
+                return;
+            }
+            // Closed: edit mode ends, the next open starts on the Pano, recently finished agents are seen
+            root.editMode = false;
+            root.dismissOptions();
+            root.currentTabId = root.defaultTabId;
+            root.kota?.markSeen();
+        }
+
+        function onOpened() {
+            focusTimer.restart();
+        }
+    }
+
+    Component.onCompleted: {
+        if (kota)
+            kota.settleLayout(root);
+        focusTimer.restart();
+    }
+    // On a reload `kota` may already be gone
+    Component.onDestruction: {
+        if (kota)
+            kota.markSeen();
+    }
+
+    Keys.onPressed: event => event.accepted = keyboard.handleKeyEvent(event)
+
+    DashKeyboard {
+        id: keyboard
+
+        active: root.popout?.shouldBeVisible ?? true
+        editable: root.activeTabId !== ""
+        editMode: root.editMode
+        optionsShown: false
+        menuOpen: false
+        tabItem: pages.currentItem
+        contentScope: pages.currentHost
+        contentTarget: pages.focusTarget
+        headerTargets: root.editMode ? editControls.focusTargets : [tabBar, titleIcon]
+        tabsShown: root.showTabs
+        headerEdge: root.verticalNavigation ? (root.navigationEdge === SettingsData.Right ? "right" : "left") : (root.navigationEdge === SettingsData.Bottom ? "down" : "up")
+        onTabCycleRequested: direction => {
+            root.cycleTab(direction);
+            if (!root.navigationFocused)
+                root.focusInitial();
+        }
+        onEditModeRequested: on => root.editMode = on
+        onLeaveRequested: root.focusInitial()
+        onCloseRequested: root.close()
+    }
+
+    KotaCardTypes {
+        id: cardTypes
+        kota: root.kota
+    }
+
+    // The whole popout surface (the plugin popout's padding included): laid out as the dash's own
+    Item {
+        id: surface
+
+        x: -root.hostInset
+        y: -root.hostInset
+        width: root.width + root.hostInset * 2
+        height: root.height + root.hostInset * 2
+
+        DGridEditChrome {
+            id: panelChrome
+
+            anchors.fill: parent
+            anchors.margins: -(contentInset + Theme.spacingS)
+            z: 2
+            visible: root.editMode
+            edgeResize: root.popout !== null && (root.panelResizing || root.panelResizer.sideMovable(-1, root.panelColumns))
+            cornerResize: root.popout !== null && (root.panelResizing || root.panelResizer.sideMovable(1, root.panelColumns))
+            removable: false
+            cornerRadius: Theme.windowRadius + Theme.spacingS
+            handleOverhang: contentInset
+            buttonSize: PopoutMetrics.chromeButtonSize
+            iconSize: PopoutMetrics.chromeIconSize
+            resizing: root.panelResizing || root.panelShifted
+            atDefault: root.panelAtDefault
+            sizeText: root.panelColumns + "×" + root.panelRows
+            onResizeStarted: (px, py, signX) => root.panelResizer.begin(px, py, signX)
+            onResizeMoved: (px, py) => root.panelResizer.move(px, py)
+            onResizeEnded: root.panelResizer.end()
+            onResizeCanceled: root.panelResizer.cancel()
+        }
+
+        Item {
+            id: contentClip
+
+            anchors.fill: parent
+            clip: surface.width < Theme.px(root.popupWidth, root.dpr) || surface.height < Theme.px(root.surfaceImplicitHeight, root.dpr)
+
+            Item {
+                id: contentColumn
+
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.topMargin: DashMetrics.contentPadding
+                anchors.leftMargin: DashMetrics.contentPadding
+                anchors.bottomMargin: DashMetrics.contentPadding
+                width: root.popupWidth - DashMetrics.contentPadding * 2
+                LayoutMirroring.enabled: false
+                LayoutMirroring.childrenInherit: true
+
+                Item {
+                    id: headerRow
+                    visible: root.showHeader
+                    enabled: !(pages.currentItem?.optionsShown ?? false)
+
+                    x: root.verticalNavigation && root.navigationEdge === SettingsData.Right ? parent.width - width : 0
+                    y: !root.verticalNavigation && root.navigationEdge === SettingsData.Bottom ? parent.height - height : 0
+                    width: root.verticalNavigation ? Theme.navigationRailWidth : parent.width
+                    height: root.verticalNavigation ? parent.height : root.horizontalChromeHeight - DashMetrics.contentGap
+
+                    DNavigationBar {
+                        id: tabBar
+
+                        width: parent.width
+                        height: parent.height
+                        editable: true
+                        evenlySpaced: root.kota ? root.kota.tabsEvenlySpaced : true
+                        onEditRequested: root.editMode = true
+                        visible: root.showTabs && !root.editMode
+                        orientation: root.verticalNavigation ? Qt.Vertical : Qt.Horizontal
+                        currentIndex: root.currentTabIndex
+                        nextFocusTarget: editControls.focusTargets[0] ?? pages.focusTarget
+                        previousFocusTarget: pages.focusTarget
+                        model: root.tabBarModel
+                        onActivated: index => {
+                            const id = root.visibleTabIds[index];
+                            if (id !== undefined)
+                                root.currentTabId = id;
+                        }
+                    }
+
+                    // One tab shown: its title, its icon a button into edit mode (Dux's DashPageTitle)
+                    Item {
+                        id: pageTitle
+
+                        readonly property bool editable: root.activeTabId !== ""
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: Theme.buttonHeightS
+                        visible: !root.showTabs && !root.editMode
+                        LayoutMirroring.enabled: I18n.isRtl
+                        LayoutMirroring.childrenInherit: true
+
+                        StyledButton {
+                            id: titleIcon
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.buttonHeightS
+                            height: Theme.buttonHeightS
+                            radius: Theme.fullRadius(width, height)
+                            color: Theme.secondaryContainer
+                            Accessible.name: pageTitle.editable ? I18n.trFor("kotaBar", "Edit") : I18n.trFor("kotaBar", "Dashboard")
+                            enabled: pageTitle.editable
+                            onClicked: root.editMode = true
+
+                            DIcon {
+                                anchors.centerIn: parent
+                                name: pageTitle.editable && titleIcon.hovered ? "edit" : (KotaCards.TAB_ICONS[root.activeTabId] ?? "dashboard")
+                                size: Theme.iconSize
+                                color: Theme.onSecondaryContainer
+                            }
+
+                            StateLayer {
+                                control: titleIcon
+                                disabled: !pageTitle.editable
+                                stateColor: Theme.onSecondaryContainer
+                            }
+                        }
+
+                        StyledText {
+                            anchors.left: titleIcon.right
+                            anchors.right: parent.right
+                            anchors.leftMargin: Theme.spacingS
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.activeTabId !== "" ? root.tabText(root.activeTabId) : I18n.trFor("kotaBar", "Dashboard")
+                            font.pixelSize: Theme.fontSizeLarge
+                            font.weight: Theme.fontWeightMedium
+                            color: Theme.surfaceText
+                            horizontalAlignment: Text.AlignLeft
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    // Edit mode: Add widget, Reset to default, Clear All, Finish (Dux's DashPageActions)
+                    DashEditControls {
+                        id: editControls
+
+                        x: root.verticalNavigation ? 0 : (parent.width - width) / 2
+                        y: (parent.height - height) / 2
+                        width: Math.min(parent.width, root.verticalNavigation ? Theme.navigationRailWidth : implicitWidth)
+                        height: Math.min(parent.height, implicitHeight)
+                        availableWidth: parent.width
+                        visible: root.editMode
+                        vertical: root.verticalNavigation
+                        canAdd: (pages.currentItem?.addable?.length ?? 0) > 0
+                        hasWidgets: root.activeTabId !== ""
+                        hasOptions: false
+                        hasCustomActions: false
+                        onAddRequested: anchor => pages.currentItem?.openAddMenu(anchor)
+                        onResetRequested: {
+                            root.resetPanelSize(root.activeTabId);
+                            pages.currentItem?.resetWidgets();
+                        }
+                        onClearRequested: pages.currentItem?.clearWidgets()
+                        onFinished: root.editMode = false
+                    }
+                }
+
+                DFlickable {
+                    id: pages
+                    enabled: !(pages.currentItem?.optionsShown ?? false)
+                    showScrollBar: false
+
+                    property var currentHost: null
+                    property real settledHeight: DashMetrics.tabDefaultHeight
+                    readonly property var currentItem: root.activeTabId !== "" ? currentHost?.item ?? null : null
+                    readonly property Item focusTarget: root.activeTabId === "" ? emptySettings : currentHost?.focusTarget ?? null
+                    readonly property bool currentSettled: !!currentHost && !!currentHost.item
+                    readonly property real currentHostImplicitHeight: currentHost?.implicitHeight ?? 0
+                    readonly property real targetHeight: root.activeTabId === "" ? emptyContent.implicitHeight : currentSettled && currentHost.isCurrent ? DashMetrics.heightForRows(root.panelRows) : -1
+                    readonly property real bodyHeight: root.activeTabId === "" ? emptyContent.implicitHeight : Math.max(settledHeight, currentHostImplicitHeight)
+                    readonly property real availableHeight: Number.isFinite(root.screenHeight) ? root.screenHeight - root.horizontalChromeHeight - DashMetrics.contentPadding * 2 - Theme.barHeight - Theme.spacingL * 2 : contentHeight
+                    readonly property int rowBudget: DashMetrics.rowCapFor(availableHeight)
+                    // Growing a panel not hung from a top bar moves the grid under a held card, which retargets the drop.
+                    readonly property bool heightHeld: (currentItem?.cardInteracting ?? false) && root.effectiveBarPosition % 4 !== SettingsData.Top
+
+                    x: (root.verticalNavigation && root.navigationEdge === SettingsData.Left ? root.navigationWidth : 0) - root.editGutter
+                    y: (!root.verticalNavigation && root.navigationEdge !== SettingsData.Bottom ? root.horizontalChromeHeight : 0) - root.editGutter
+                    width: parent.width - root.navigationWidth + root.editGutter * 2
+                    height: Math.max(0, surface.height - root.horizontalChromeHeight - DashMetrics.contentPadding * 2) + root.editGutter * 2
+                    implicitHeight: Math.min(settledHeight, Math.max(DashMetrics.gridRowUnit, availableHeight))
+                    contentWidth: width
+                    contentHeight: bodyHeight + root.editGutter * 2
+                    clip: contentHeight > height
+
+                    function updateContentHeight() {
+                        if (targetHeight < 0 || heightHeld)
+                            return;
+                        settledHeight = targetHeight;
+                    }
+
+                    onTargetHeightChanged: Qt.callLater(updateContentHeight)
+                    onHeightHeldChanged: Qt.callLater(updateContentHeight)
+
+                    // Every tab turned off in the settings
+                    Column {
+                        id: emptyContent
+                        width: parent.width
+                        spacing: Theme.spacingM
+                        visible: root.activeTabId === ""
+
+                        CcEmptyState {
+                            iconName: "dashboard"
+                            title: I18n.trFor("kotaBar", "No tabs enabled")
+                        }
+
+                        DButton {
+                            id: emptySettings
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: I18n.trFor("kotaBar", "Settings")
+                            iconName: "settings"
+                            onClicked: {
+                                const id = root.kota ? root.kota.pluginId : "kotaBar";
+                                root.close();
+                                PopoutService.openSettingsWithTab(SettingsTabs.pluginPrefix + id);
+                            }
+                        }
+                    }
+
+                    // One host per tab (Dux's DashTabHost): its grid is built while it is shown or fading out
+                    Repeater {
+                        model: KotaCards.TAB_IDS
+
+                        FocusScope {
+                            id: host
+
+                            required property string modelData
+                            readonly property bool isCurrent: root.activeTabId === modelData
+                            property bool animatingOut: false
+                            readonly property var item: loader.item
+                            readonly property Item focusTarget: loader.item?.focusTarget ?? loader.item ?? null
+
+                            width: pages.width
+                            height: pages.height + Math.max(0, pages.bodyHeight - pages.implicitHeight)
+                            implicitHeight: loader.item?.implicitHeight ?? DashMetrics.tabMinHeight
+                            visible: isCurrent || animatingOut
+                            enabled: isCurrent
+                            z: isCurrent ? 1 : 0
+                            opacity: 0
+                            clip: true
+
+                            function enter() {
+                                if (!DashMetrics.animationsEnabled || !(root.popout?.shouldBeVisible ?? true)) {
+                                    enterAnim.stop();
+                                    opacity = 1;
+                                    return;
+                                }
+                                enterAnim.restart();
+                            }
+
+                            onIsCurrentChanged: {
+                                if (isCurrent) {
+                                    pages.currentHost = host;
+                                    animatingOut = false;
+                                    exitAnim.stop();
+                                    if (loader.item)
+                                        enter();
+                                    return;
+                                }
+                                if (pages.currentHost === host)
+                                    pages.currentHost = null;
+                                enterAnim.stop();
+                                if (!loader.item || !DashMetrics.animationsEnabled) {
+                                    opacity = 0;
+                                    return;
+                                }
+                                animatingOut = true;
+                                exitAnim.restart();
+                            }
+
+                            Component.onCompleted: {
+                                if (isCurrent)
+                                    pages.currentHost = host;
+                            }
+
+                            Component.onDestruction: {
+                                if (pages.currentHost === host)
+                                    pages.currentHost = null;
+                            }
+
+                            NumberAnimation {
+                                id: enterAnim
+                                target: host
+                                property: "opacity"
+                                from: 0
+                                to: 1
+                                duration: DashMetrics.fadeDuration
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
+                            }
+
+                            NumberAnimation {
+                                id: exitAnim
+                                target: host
+                                property: "opacity"
+                                to: 0
+                                duration: DashMetrics.fadeDuration
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
+                                onFinished: host.animatingOut = false
+                            }
+
+                            Loader {
+                                id: loader
+
+                                anchors.fill: parent
+                                anchors.margins: root.editGutter
+                                focus: true
+                                active: host.isCurrent || host.animatingOut
+                                sourceComponent: Component {
+                                    KotaGrid {
+                                        tabId: host.modelData
+                                        kota: root.kota
+                                        definitions: cardTypes.forTab(host.modelData)
+                                        editMode: root.editMode
+                                        live: (host.isCurrent || host.animatingOut) && root.presented
+                                        columns: root.panelColumnsFor(host.modelData)
+                                        transientSurfaceTracker: root.popout ? root.popout.transientSurfaceTracker ?? null : null
+                                        sheetParent: surface
+                                    }
+                                }
+
+                                onLoaded: {
+                                    if (host.isCurrent)
+                                        host.enter();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
