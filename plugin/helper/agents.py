@@ -608,7 +608,15 @@ def _manager_of(s, agent_by_pid, deps):
     stays a root even inside another session's shell."""
     if not _is_worker(s):
         return None
-    return _nearest_agent(s["pid"], agent_by_pid, deps, f"claude:{s['sid']}")
+    own = f"claude:{s['sid']}"
+    hit = _nearest_agent(s["pid"], agent_by_pid, deps, own)
+    if hit is None:
+        # The process tree is broken (the launcher exited and the worker was handed to another
+        # process): the session id it inherited from its starter still names it, as for Codex workers
+        env_sid = deps.env_session(s["pid"])
+        if env_sid and f"claude:{env_sid}" != own and f"claude:{env_sid}" in agent_by_pid.values():
+            hit = f"claude:{env_sid}"
+    return hit
 
 
 def _pid_of(aid, prev):

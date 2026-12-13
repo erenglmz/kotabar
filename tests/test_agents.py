@@ -347,6 +347,19 @@ class CollectTests(Tmp):
     def test_subagent_model_from_meta_before_its_log_names_it(self):
         self.assertEqual(agents.model_label("sonnet"), "Sonnet")
 
+    def test_orphaned_claude_worker_hangs_under_its_starter_by_env(self):
+        """The launcher exited and the worker was handed to another process: the session id in its
+        environment still ties it to the session that started it, as for Codex workers."""
+        self.store = {}
+        self.session("busy")
+        self.f.sessions.append({"pid": 8800, "sid": "W1", "status": "busy", "name": "w", "kind": "interactive",
+                                "entrypoint": "sdk-cli", "cwd": "/p", "status_since": NOW - 60, "started": NOW - 60})
+        self.f.transcripts["W1"] = self.root_t
+        self.f.parents[8800] = [1]              # handed to init: no agent among its ancestors
+        self.f.env_sids[8800] = "S1"
+        agents.collect(self.store, self.f.deps())
+        self.assertEqual(self.store["running"]["claude:W1"]["parent"], "claude:S1")
+
     def test_idle_session_alone_is_hidden(self):
         self.store = {}
         self.session("idle")
