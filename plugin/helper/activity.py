@@ -11,6 +11,8 @@ Measure (same definition as agents.py):
 - reply = a single model reply (message id). Claude splits one reply over several lines and
   writes the same `usage` on each; deduplicated by id, taking the largest value per id.
 - Day = the local day of the reply's timestamp. `<synthetic>` (local error message) is not counted.
+- Per model (`by_model`): each day also keeps model id (`message.model`) → tokens. A reply without a
+  model id counts in the day's total but in no model, so the split never names a model that was not read.
 
 Subscription gap: when an account without a subscription writes to Claude Code, Claude Code logs a
 local error reply (`<synthetic>`, `isApiErrorMessage`, "can't use your Claude subscription, usually because
@@ -60,7 +62,7 @@ TOKEN_KEYS = ("input_tokens", "cache_creation_input_tokens", "output_tokens")
 # In-memory scan state (not persisted; if the watcher restarts, logs are reread from the start
 # and merged with the persisted totals as "the larger one wins").
 _files = {}                  # path → {"offset", "ino", ...} (_read_lines cache)
-_entries = {}                # account id → {message id → [day, tokens, time]}
+_entries = {}                # account id → {message id → [day, tokens, time, model]}
 _errors = {}                 # account id → {subscription error time → day}
 _state = {"pending": True, "last_scan": 0.0}
 
@@ -93,7 +95,7 @@ def claude_accounts():
 
 
 def _line(raw):
-    """A log line → ("ok", id, day, tokens, time) | ("err", day, time) | None."""
+    """A log line → ("ok", id, day, tokens, time, model) | ("err", day, time) | None."""
     if b'"assistant"' not in raw or (b'"usage"' not in raw and b"isApiErrorMessage" not in raw):
         return None  # cheap prefilter: skip without decoding JSON
     try:
@@ -119,7 +121,7 @@ def _line(raw):
     if not isinstance(mid, str) or not mid or not isinstance(usage, dict):
         return None
     tokens = sum(int(num(usage.get(k)) or 0) for k in TOKEN_KEYS)
-    return "ok", mid, local_day(ts), tokens, ts
+    return "ok", mid, local_day(ts), tokens, ts, (model if isinstance(model, str) and model else None)
 
 
 def _scan(paths, budget, aid):
@@ -149,10 +151,10 @@ def _scan(paths, budget, aid):
                     errors[hit[2]] = hit[1]
                     changed = True
                 continue
-            _, mid, day, tokens, ts = hit
+            _, mid, day, tokens, ts, model = hit
             prev = entries.get(mid)
             if prev is None or tokens > prev[1]:
-                entries[mid] = [prev[0], tokens, prev[2]] if prev else [day, tokens, ts]
+                entries[mid] = [prev[0], tokens, prev[2], prev[3] or model] if prev else [day, tokens, ts, model]
                 changed = True
         left -= cache.get("offset", 0) - start
         if left <= 0 and cache.get("offset", 0) < st.st_size:
@@ -181,10 +183,13 @@ def coverage_since(paths):
 
 def fresh_days(aid):
     out = {}
-    for day, tokens, ts in _entries.get(aid, {}).values():
+    for day, tokens, ts, model in _entries.get(aid, {}).values():
         d = out.setdefault(day, {"tokens": 0, "responses": 0})
         d["tokens"] += tokens
         d["responses"] += 1
+        if model:
+            by_model = d.setdefault("by_model", {})
+            by_model[model] = by_model.get(model, 0) + tokens
         d["last_ok"] = max(d.get("last_ok", ts), ts)
     for ts, day in _errors.get(aid, {}).items():
         d = out.setdefault(day, {"tokens": 0, "responses": 0})
@@ -193,7 +198,8 @@ def fresh_days(aid):
 
 
 def merge(store, fresh, since):
-    """Merge with the persisted totals: per day the larger one wins (tokens/replies together), times
+    """Merge with the persisted totals: per day the larger one wins (tokens, replies and the per-model
+    split together), times
     take the latest; coverage only extends backwards."""
     days = store.setdefault("days", {})
     for day, rec in fresh.items():
@@ -202,6 +208,10 @@ def merge(store, fresh, since):
         if not old or rec["tokens"] > old.get("tokens", 0) or (
                 rec["tokens"] == old.get("tokens", 0) and rec["responses"] > old.get("responses", 0)):
             new["tokens"], new["responses"] = rec["tokens"], rec["responses"]
+            if rec.get("by_model"):
+                new["by_model"] = dict(rec["by_model"])
+            else:
+                new.pop("by_model", None)    # the old split belonged to the old total
         for k in ("last_ok", "last_err"):
             if rec.get(k) is not None:
                 new[k] = max(old.get(k, rec[k]), rec[k])
@@ -277,6 +287,9 @@ def combine(store, ids):
             d = days.setdefault(day, {"tokens": 0, "responses": 0})
             d["tokens"] += rec.get("tokens", 0)
             d["responses"] += rec.get("responses", 0)
+            for model, tokens in (rec.get("by_model") or {}).items():
+                by_model = d.setdefault("by_model", {})
+                by_model[model] = by_model.get(model, 0) + tokens
             if len(ids) > 1 and rec.get("tokens", 0) > 0:
                 d.setdefault("by_account", {})[aid] = rec["tokens"]
             if aid == ids[0]:

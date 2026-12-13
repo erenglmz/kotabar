@@ -108,6 +108,14 @@ class BuildTest(TZ):
         self.assertTrue(c["2026-12-03"]["today"])
         self.assertEqual(c["2026-12-04"]["state"], "future")
 
+    def test_cell_carries_by_model(self):
+        a = self.act(_2026_12_01={"tokens": 30, "responses": 2, "by_model": {"m-a": 20, "m-b": 10}},
+                     _2026_12_02={"tokens": 5, "responses": 1})                     # old record: no split
+        c = self.cells(grid.build(a, at(2026, 12, 3)))
+        self.assertEqual(c["2026-12-01"]["by_model"], {"m-a": 20, "m-b": 10})
+        self.assertIsNone(c["2026-12-02"]["by_model"])
+        self.assertIsNone(c["2026-12-03"]["by_model"])                               # idle
+
     def test_new_period_after_late_renewal(self):
         """Ended on 30 December, resubscribed on 6 January: no manual setting, the period shifts on its own."""
         a = self.act(resub="2027-01-06", _2027_01_06={"tokens": 10, "responses": 1})

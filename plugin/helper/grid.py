@@ -123,6 +123,7 @@ def _cell(d, today, days, since, peak, in_period):
         "partial": state == "used" and key < since,   # before the coverage: "at least"
         "by_account": (days.get(key) or {}).get("by_account") if state == "used" else None,
         "responses": (days.get(key) or {}).get("responses") if state == "used" else None,
+        "by_model": (days.get(key) or {}).get("by_model") if state == "used" else None,
         "today": d == today,
         "in_period": in_period,
     }

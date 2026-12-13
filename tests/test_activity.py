@@ -94,6 +94,59 @@ class ParseTest(Base):
         self.assertIn("2026-12-01", self.collect()["days"])
 
 
+class ByModelTest(Base):
+    """Per-model daily tokens: the split always sums to the day's total and moves with it."""
+
+    def test_two_models_sum_to_the_day(self):
+        self.write("s1.jsonl", [
+            asst("msg_a", "2026-12-01T08:00:01Z", out=1, model="claude-opus-5-5"),
+            asst("msg_a", "2026-12-01T08:00:02Z", out=5, model="claude-opus-5-5"),   # same reply, larger
+            asst("msg_b", "2026-12-01T08:01:00Z", inp=3, cache_w=100, out=7, model="claude-haiku-5-5"),
+            asst("msg_c", "2026-12-01T09:00:00Z", inp=20, out=0, model="claude-opus-5-5"),
+            asst("msg_s", "2026-12-01T09:01:00Z", inp=999, model="<synthetic>"),       # not counted
+        ])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual(d["by_model"], {"claude-opus-5-5": (10 + 5) + 20, "claude-haiku-5-5": 3 + 100 + 7})
+        self.assertEqual(sum(d["by_model"].values()), d["tokens"])
+
+    def test_merge_keeps_the_split_with_its_total(self):
+        store = {"days": {"2026-12-01": {"tokens": 100, "responses": 2, "by_model": {"m-old": 100}}}}
+        activity.merge(store, {"2026-12-01": {"tokens": 40, "responses": 1, "by_model": {"m-new": 40}}}, None)
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"m-old": 100})    # smaller scan loses
+        activity.merge(store, {"2026-12-01": {"tokens": 150, "responses": 3,
+                                              "by_model": {"m-old": 100, "m-new": 50}}}, None)
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 150)
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"m-old": 100, "m-new": 50})
+        activity.merge(store, {"2026-12-01": {"tokens": 200, "responses": 4}}, None)
+        self.assertNotIn("by_model", store["days"]["2026-12-01"])                     # no stale split
+
+    def test_survives_the_persisted_store_and_restart(self):
+        p = self.write("old.jsonl", [asst("m1", "2026-11-20T08:00:00Z", model="claude-opus-5-5"),
+                                     asst("m2", "2026-11-20T09:00:00Z", model="claude-sonnet-5-5")])
+        self.write("new.jsonl", [asst("m3", "2026-12-01T08:00:00Z")])
+        store = json.loads(json.dumps(self.collect()))                                # through JSON
+        os.remove(p)
+        activity.reset()
+        self.collect(store)
+        self.assertEqual(store["days"]["2026-11-20"]["by_model"],
+                         {"claude-opus-5-5": 15, "claude-sonnet-5-5": 15})
+
+    def test_old_store_without_by_model_loads(self):
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        store = self.collect(dict(old))
+        self.assertEqual(store["days"]["2026-10-02"]["tokens"], 999)
+        self.assertNotIn("by_model", store["days"]["2026-10-02"])
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"claude-opus-5-5": 100})
+
+    def test_reply_without_a_model_counts_only_in_the_total(self):
+        x = asst("m1", "2026-12-01T08:00:00Z", inp=7, out=0)
+        del x["message"]["model"]
+        self.write("s1.jsonl", [x, asst("m2", "2026-12-01T09:00:00Z", inp=3, out=0)])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual((d["tokens"], d["by_model"]), (10, {"claude-opus-5-5": 3}))
+
+
 class IncrementalTest(Base):
     def test_append_and_half_line(self):
         p = self.write("s1.jsonl", [asst("msg_1", "2026-12-01T08:00:00Z")])
@@ -278,6 +331,14 @@ class AccountsTest(Base):
         self.assertEqual(store["days"]["2026-12-01"]["by_account"], {"claude": 100, "claude-alt": 40})
         self.assertEqual(store["days"]["2026-12-02"]["tokens"], 7)
         self.assertEqual(store["accounts"]["claude-alt"]["days"]["2026-12-02"]["tokens"], 7)
+
+    def test_combine_sums_per_model(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0, model="claude-opus-5-5")])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0, model="claude-opus-5-5"),
+                        asst("a2", "2026-12-01T12:00:00Z", inp=7, out=0, model="claude-haiku-5-5")])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual(d["by_model"], {"claude-opus-5-5": 140, "claude-haiku-5-5": 7})
+        self.assertEqual(sum(d["by_model"].values()), d["tokens"])
 
     def test_turning_an_account_off_leaves_it_out_and_removing_forgets_it(self):
         self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
