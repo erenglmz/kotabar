@@ -8,17 +8,21 @@ import qs.DCommon.Widgets
 // theme colors). Honest about gaps: a line is only drawn between two measurements of the same window
 // that are close in time, or that hold the same value (inside a window usage only grows, so an equal
 // reading means it held). Anything else stays empty. The old pace diagonal is gone.
-// `fullAxis` false: no y labels and sparse time labels (the chart card's 2×2 step).
+// `fullAxis` false hides the y labels on the chart card's 2×2 step.
 Item {
     id: chart
 
     // [{ id, name, color, points: [[t, percent, resets_at, source], ...] }], times in epoch seconds
     property var lines: []
+    property var kota: null
     property string focusId: ""
     property real t0: 0
     property real t1: 1
     property real now: Date.now() / 1000
     property real gapSeconds: 900
+    property string windowId: ""
+    readonly property real windowSeconds: windowId === "session" ? 5 * 3600
+        : windowId === "weekly" ? 7 * 86400 : 6 * 3600
     property bool fullAxis: true
 
     signal viewRequested(real start, real end)
@@ -87,13 +91,16 @@ Item {
         return a[2] === b[2] || (a[2] !== null && b[2] !== null && Math.abs(a[2] - b[2]) <= 300);
     }
     function joined(a, b) {
-        return sameWindow(a, b) && (b[0] - a[0] <= gapSeconds || a[1] === b[1]);
+        const elapsed = b[0] - a[0];
+        if (a[2] === null && b[2] === null && elapsed > windowSeconds)
+            return false;
+        return sameWindow(a, b) && (elapsed <= gapSeconds || a[1] === b[1]);
     }
 
     StyledText {
         id: axisProbe
         visible: false
-        text: "100%"
+        text: chart.kota?.pctText(100) ?? ""
         font.pixelSize: Theme.fontSizeSmall
     }
 
@@ -129,40 +136,54 @@ Item {
         return d;
     }
 
-    // The measurement a line had at time t ([t, percent, resets_at, source]), or null when it was not
-    // measured then
+    // The last measurement at or before t ([t, percent, resets_at, source]).
     function pointAt(points, t) {
         if (!points)
             return null;
         for (let i = points.length - 1; i >= 0; i--) {
-            const pt = points[i];
-            if (pt[0] > t)
-                continue;
-            if (pt[0] === t)
-                return pt;
-            const next = i + 1 < points.length ? points[i + 1] : null;
-            return next && joined(pt, next) ? pt : (t - pt[0] <= 60 ? pt : null);
+            if (points[i][0] <= t)
+                return points[i];
         }
         return null;
     }
 
-    // Ticks on local-time boundaries, about one per 90 px (one per 140 px on the short axis)
+    TextMetrics {
+        id: timeLabelMetrics
+        font: tickLabelFont.font
+        text: new Date(chart.t0 * 1000).toLocaleTimeString(I18n.locale(), "HH:mm")
+    }
+
+    FontMetrics {
+        id: tickLabelFont
+        font: axisProbe.font
+    }
+
+    // Pick the finest local-time interval that leaves room for its labels.
     readonly property var ticks: {
         const steps = [900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
-        const want = Math.max(2, plot.width / (fullAxis ? 90 : 140));
-        const step = steps.find(s => span / s <= want) || steps[steps.length - 1];
         const off = -new Date(t0 * 1000).getTimezoneOffset() * 60;
-        const out = [];
-        let t = Math.ceil((t0 + off) / step) * step - off;
-        const day = step >= 86400;
-        for (; t <= t1 && out.length < 40; t += step) {
-            const date = new Date(t * 1000);
-            out.push({
-                "t": t,
-                "label": day ? date.toLocaleDateString(I18n.locale(), step >= 604800 ? "d MMM" : "ddd d") : date.toLocaleTimeString(I18n.locale(), "HH:mm")
-            });
+        const locale = I18n.locale();
+        for (const step of steps) {
+            const lastStep = step === steps[steps.length - 1];
+            const spacing = plot.width * step / span;
+            if (!lastStep && step < 86400 && spacing < timeLabelMetrics.advanceWidth + Theme.spacingL)
+                continue;
+            const out = [];
+            let widest = 0;
+            const first = Math.ceil((t0 + off) / step) * step - off;
+            for (let t = first; t <= t1 && out.length < 40; t += step) {
+                const date = new Date(t * 1000);
+                const label = step < 86400 ? date.toLocaleTimeString(locale, "HH:mm")
+                    : date.toLocaleDateString(locale, step >= 604800 ? "d MMM" : "ddd d");
+                widest = Math.max(widest, tickLabelFont.advanceWidth(label));
+                out.push({t, label});
+            }
+            if (out.length > 0 && (out.length === 1 || spacing >= widest + Theme.spacingL))
+                return out;
+            if (lastStep)
+                return out.slice(0, 1);
         }
-        return out;
+        return [];
     }
 
     // y axis: 100 / 50 / 0 % (labels only on the full axis)
@@ -178,7 +199,7 @@ Item {
                 width: chart.axisWidth - Theme.spacingS
                 y: -height / 2
                 horizontalAlignment: Text.AlignRight
-                text: modelData + "%"
+                text: chart.kota?.pctText(modelData) ?? ""
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.onSurfaceVariant
             }
@@ -200,7 +221,7 @@ Item {
             y: plot.height + Theme.spacingXS
             visible: x >= chart.axisWidth - width / 2 && x + width <= chart.width + width / 2
             text: modelData.label
-            font.pixelSize: Theme.fontSizeSmall
+            font: tickLabelFont.font
             color: Theme.onSurfaceVariant
         }
     }
@@ -254,12 +275,16 @@ Item {
         }
     }
 
-    // The tooltip: the time under the pointer, then each line's measured value there and its source
+    // Each tooltip row shows its own measurement time and source.
     StyledRect {
         id: tip
         readonly property real at: chart.timeAt(area.mouseX)
-        visible: cursorLine.visible
-        x: Math.min(chart.width - width, Math.max(chart.axisWidth, chart.axisWidth + area.mouseX + Theme.spacingS))
+        readonly property var readings: cursorLine.visible ? chart.lines.map(line => ({
+            line: line,
+            point: chart.pointAt(line.points, at)
+        })).filter(reading => reading.point !== null) : []
+        visible: readings.length > 0
+        x: Math.max(0, Math.min(chart.width - width, chart.axisWidth + area.mouseX + Theme.spacingS))
         y: Theme.spacingXS
         width: tipCol.implicitWidth + Theme.spacingS * 2
         height: tipCol.implicitHeight + Theme.spacingXS * 2
@@ -271,22 +296,31 @@ Item {
             id: tipCol
             x: Theme.spacingS
             y: Theme.spacingXS
-            StyledText {
-                text: new Date(tip.at * 1000).toLocaleString(I18n.locale(), chart.span > 172800 ? "ddd d MMM HH:mm" : "HH:mm")
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.onSurfaceVariant
-            }
+            spacing: Theme.spacingXS
             Repeater {
-                model: tip.visible ? chart.lines : []
-                StyledText {
+                model: tip.readings
+                Column {
                     required property var modelData
-                    readonly property var pt: chart.pointAt(modelData.points, tip.at)
-                    readonly property bool near: chart.hoverId === modelData.id
-                    text: modelData.name + "  " + (pt === null ? "—" : Math.round(pt[1]) + "%" + (pt[3] ? " · " + pt[3] : ""))
-                    font.pixelSize: Theme.fontSizeSmall
-                    font.weight: near ? Font.Bold : Font.Normal
-                    color: modelData.color
+                    readonly property var pt: modelData.point
+                    readonly property bool near: chart.hoverId === modelData.line.id
+                    readonly property real maxWidth: Math.max(0, chart.width - Theme.spacingS * 2)
+                    id: reading
                     opacity: chart.hoverId === "" || near ? 1 : 0.6
+
+                    StyledText {
+                        width: Math.min(implicitWidth, reading.maxWidth)
+                        text: [chart.kota?.pctText(reading.pt[1]), reading.modelData.line.name].filter(Boolean).join(" · ")
+                        font.pixelSize: Theme.fontSizeSmall
+                        font.weight: reading.near ? Font.Bold : Font.Normal
+                        color: reading.modelData.line.color
+                    }
+                    StyledText {
+                        width: Math.min(implicitWidth, reading.maxWidth)
+                        text: [new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm"),
+                            reading.pt[3]].filter(Boolean).join(" · ")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.onSurfaceVariant
+                    }
                 }
             }
         }

@@ -14,18 +14,23 @@ Card {
 
     readonly property bool wide: width >= DashMetrics.gridRowUnit * 2
     readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
+    readonly property bool ready: !!kota?.ag
     readonly property var running: kota ? kota.runningNodes() : []
     readonly property var leads: kota ? kota.agentLeads(running) : []
     readonly property var logoNode: leads[0] ?? running[0] ?? null
     readonly property string summary: {
+        if (!ready)
+            return "—";
         if (!running.length)
             return I18n.trFor("kotaBar", "No agents running");
         if (!leads.length)
             return I18n.trFor("kotaBar", "%1 agent").arg(running.length);
-        const lead = leads[0];
-        const model = lead.model_label || kota.shortModel(lead);
         const workers = running.length - leads.length;
-        return workers > 0 ? I18n.trFor("kotaBar", "%1 + %2").arg(model).arg(workers) : model;
+        if (leads.length > 2)
+            return I18n.trFor("kotaBar", "%1 sessions + %2").arg(leads.length).arg(workers);
+        const models = leads.map(lead => lead.model_label || kota.shortModel(lead));
+        const label = models.length === 2 ? I18n.trFor("kotaBar", "%1 + %2").arg(models[0]).arg(models[1]) : models[0];
+        return workers > 0 ? I18n.trFor("kotaBar", "%1 + %2").arg(label).arg(workers) : label;
     }
 
     tone: widgetOptions.tone ?? ""
@@ -39,7 +44,7 @@ Card {
 
         StyledText {
             width: parent.width
-            text: card.running.length <= 1 ? String(card.running.length) : card.kota.agentCountText(card.running)
+            text: !card.ready ? "—" : card.running.length <= 1 ? String(card.running.length) : card.kota.agentCountText(card.running)
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium

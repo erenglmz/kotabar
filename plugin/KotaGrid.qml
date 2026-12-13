@@ -59,6 +59,7 @@ Item {
     readonly property bool cardResizing: grid.sizePreview !== null
     readonly property bool cardInteracting: grid.interacting
     readonly property bool optionsShown: optionsSheet.shown
+    readonly property bool menuOpen: addMenu.open
     // The panel's narrowest width in columns still holds every card (Dux's overview usedColumns)
     readonly property int usedColumns: grid.slotLayout.slots.reduce((used, slot) => slot ? Math.max(used, slot.col + slot.cols) : used, 0)
 

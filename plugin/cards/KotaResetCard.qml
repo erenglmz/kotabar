@@ -38,9 +38,12 @@ Card {
     }
     readonly property string windowName: windowId === "weekly" ? I18n.trFor("kotaBar", "Weekly") : I18n.trFor("kotaBar", "5-hour")
     readonly property string accountName: kota ? kota.cardAccountName(provider) : ""
+    readonly property bool accountMissing: !!kota?.state && !provider && (widgetOptions.account ?? "") !== ""
     readonly property string leftText: {
         if (!kota || !kota.state)
             return I18n.trFor("kotaBar", "Loading…");
+        if (accountMissing)
+            return I18n.trFor("kotaBar", "Account not found");
         if (!provider)
             return I18n.trFor("kotaBar", "No login");
         if (!win)
@@ -119,17 +122,19 @@ Card {
 
         StyledText {
             width: parent.width
-            wrapMode: Text.NoWrap
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Theme.fontSizeMedium
+            wrapMode: card.accountMissing ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: card.accountMissing ? 2 : 1
+            fontSizeMode: card.accountMissing ? Text.FixedSize : Text.HorizontalFit
+            minimumPixelSize: card.accountMissing ? Theme.fontSizeSmall : Theme.fontSizeMedium
             text: card.leftText
-            font.pixelSize: DashMetrics.tileValueSizeCompact
+            font.pixelSize: card.accountMissing ? Theme.fontSizeSmall : DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium
-            color: card.stale ? Theme.surfaceVariantText : card.contentColor
+            color: card.accountMissing ? card.mutedColor : card.stale ? Theme.surfaceVariantText : card.contentColor
             elide: Text.ElideRight
         }
         StyledText {
             width: parent.width
+            visible: !card.accountMissing
             text: card.subText
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor

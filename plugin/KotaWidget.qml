@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Window
 import QtQuick.Shapes
 import QtQuick.Effects
 import qs.Common
@@ -72,10 +71,9 @@ PluginComponent {
         return ps.find(p => p.id === "claude" && p.account && p.account.default)
             || ps.find(p => p.id === "claude") || ps[0] || null;
     }
-    // A limit card's account: the one picked in its options; "" or an account that is gone falls back
-    // to the default account
+    // An empty account selection follows the default. A saved ID must match a provider.
     function limitProviderFor(aid) {
-        return (aid ? (providers || []).find(p => accountId(p) === aid) : null) || defaultProvider;
+        return aid ? providers.find(p => accountId(p) === aid) ?? null : defaultProvider;
     }
 
     // Tick every second while an agent runs (duration counts "9 s, 10 s…"); 15 s is enough otherwise
@@ -88,14 +86,22 @@ PluginComponent {
 
     // ---------- helpers ----------
 
-    function compactTokens(n, millionDecimals) {
+    function compactTokens(n, millionDecimals, lowerBound = false) {
         if (n === null || n === undefined)
             return "";
-        if (n >= 1000000)
-            return (n / 1000000).toFixed(millionDecimals ?? (n >= 10000000 ? 0 : 1)) + "M";
+        if (n >= 1000000) {
+            const decimals = millionDecimals ?? (n >= 10000000 ? 0 : 1);
+            const scale = 10 ** decimals;
+            const millions = lowerBound ? Math.floor(n / (1000000 / scale)) / scale : n / 1000000;
+            return millions.toFixed(decimals) + "M";
+        }
         if (n >= 1000)
-            return Math.round(n / 1000) + "k";
+            return lowerBound ? (Math.floor(n / 100) / 10) + "k" : Math.round(n / 1000) + "k";
         return String(n);
+    }
+
+    function pctText(n) {
+        return I18n.trFor("kotaBar", "%1%").arg(Math.round(n));
     }
 
     function fmtTokens(n) {
@@ -176,11 +182,6 @@ PluginComponent {
     }
     function cardAccountName(p) {
         return p && multiAccount(p.id) && p.account?.name ? p.account.name : (p?.name ?? "");
-    }
-    function provTitle(p) {
-        if (!p.account || !multiAccount(p.id) || p.account.name === p.name)
-            return p.name;
-        return p.account.name + "  ·  " + p.name;
     }
     // A Claude node always knows its account (the session file's folder); an older state without one
     // means the default. A Codex worker's account is its log's folder: until the log is found, or for a
@@ -424,7 +425,7 @@ PluginComponent {
         property color baseColor: Theme.widgetTextColor
         property int _prev: -1
 
-        text: value < 0 ? "" : value + "%"
+        text: value < 0 ? "" : root.pctText(value)
         color: baseColor
 
         StyledText {
@@ -639,78 +640,6 @@ PluginComponent {
         }
     }
 
-    // ---------- detail panel ----------
-
-    component WindowRow: Column {
-        id: wr
-        property var provider
-        property var win
-        property bool compact: false        // no detail line (many accounts)
-        property bool showLabel: true       // the Limit table names its columns once, above the rows
-        property bool wrapDetail: false     // the Limit table's cells: a long detail wraps inside the cell
-        readonly property bool known: win && win.percent !== null && win.percent !== undefined
-
-        width: parent ? parent.width : 0
-        spacing: Theme.spacingXS
-
-        Item {
-            width: parent.width
-            height: Math.max(label.implicitHeight, value.implicitHeight)
-            StyledText {
-                id: label
-                visible: wr.showLabel
-                text: root.windowLabel(wr.win)
-                font.pixelSize: Theme.fontSizeMedium
-                color: Theme.surfaceText
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Pct {
-                id: value
-                value: wr.known ? Math.round(wr.win.percent) : -1
-                baseColor: root.levelColor(wr.provider, wr.win, Theme.primary)
-                font.pixelSize: Theme.fontSizeLarge
-                font.weight: Font.Medium
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-            }
-        }
-
-        // Linear progress bar: round-capped track + fill.
-        Item {
-            width: parent.width
-            height: Theme.spacingXS + Theme.spacingXXS
-
-            StyledRect {
-                anchors.fill: parent
-                radius: height / 2
-                color: Theme.withAlpha(Theme.surfaceVariantText, 0.18)
-            }
-            StyledRect {
-                height: parent.height
-                radius: height / 2
-                width: wr.known && wr.win.percent > 0 ? Math.max(height, parent.width * Math.min(100, wr.win.percent) / 100) : 0
-                color: root.levelColor(wr.provider, wr.win, Theme.primary)
-                Behavior on width {
-                    NumberAnimation {
-                        duration: Theme.expressiveDurations["expressiveDefaultSpatial"]
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
-                    }
-                }
-            }
-        }
-
-        StyledText {
-            visible: text !== "" && !wr.compact
-            width: wr.wrapDetail ? parent.width : implicitWidth
-            wrapMode: wr.wrapDetail ? Text.WordWrap : Text.NoWrap
-            text: root.windowDetail(wr.win, wr.provider)
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
-        }
-    }
-
     // ---------- Claude Code usage grid ----------
     // One page = one billing period, 5×7, no labels: the first row starts on the first day of the
     // period; the extra squares at the end are the first days of the next period (dimmed). Arrows on
@@ -785,18 +714,6 @@ PluginComponent {
         readonly property real gap: Theme.spacingXS
         readonly property real pad: Theme.spacingXS
         readonly property real navSize: Theme.buttonHeightXS
-        // Usage tab: a day can be clicked; the chosen one gets a ring
-        property bool selectable: false
-        property string selectedDate: ""
-        signal daySelected(var cell)
-        // Pano: holding a day (as anywhere on the card) enters edit mode, and the same press then moves
-        // the card: the day keeps the press, so it reports where the pointer goes (scene coordinates)
-        property bool holdToEdit: false
-        signal held(point scenePos)
-        signal holdMoved(point scenePos)
-        signal holdReleased
-        signal holdCanceled
-        readonly property int shownPage: pager.currentIndex
         // A billing period contains 35 consecutive days. Fit the largest squares
         // that preserve their chronological order, spreading spare space between days.
         readonly property int dayCount: 35
@@ -827,8 +744,7 @@ PluginComponent {
             y: uc.pad + (uc.navSize - height) / 2
             width: Math.max(0, uc.width - uc.pad * 2 - uc.navSize * 2 - Theme.spacingS)
             elide: Text.ElideRight
-            readonly property var pg: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages[pager.currentIndex] : null
-            readonly property var st: root.periodStats(pager.currentIndex)
+            readonly property var st: root.periodDates(pager.currentIndex)
             text: st ? root.longDate(st.start, "d MMM") + " – " + root.longDate(st.end, "d MMM") : ""
             font.pixelSize: Theme.fontSizeMedium
             font.weight: Font.Medium
@@ -923,46 +839,11 @@ PluginComponent {
                                 }
                             }
 
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.outlineWidthFocused * 2
-                                visible: uc.selectable && sq.c !== null && sq.c.date === uc.selectedDate
-                                radius: parent.radius + Theme.outlineWidthFocused * 2
-                                color: "transparent"
-                                border.width: Theme.outlineWidthFocused
-                                border.color: Theme.primary
-                            }
-
                             StateLayer {
                                 id: hover
-                                property bool holding: false    // held into edit mode: this press now moves the card
                                 stateColor: Theme.surfaceText
-                                cursorShape: uc.selectable && sq.c && sq.c.state !== "future" ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                tooltipText: uc.selectable ? null : root.gridTip(sq.c)
+                                tooltipText: root.gridTip(sq.c)
                                 tooltipSide: "top"
-                                preventStealing: holding
-                                onClicked: if (uc.selectable && sq.c && sq.c.state !== "future") uc.daySelected(sq.c)
-                                // Elsewhere a long press stays a click (accepted = false lets it through)
-                                onPressAndHold: mouse => {
-                                    if (uc.holdToEdit) {
-                                        holding = true;
-                                        uc.held(mapToItem(null, mouse.x, mouse.y));
-                                    } else {
-                                        mouse.accepted = false;
-                                    }
-                                }
-                                onPositionChanged: mouse => {
-                                    if (holding && pressed)
-                                        uc.holdMoved(mapToItem(null, mouse.x, mouse.y));
-                                }
-                                onReleased: if (holding) {
-                                    holding = false;
-                                    uc.holdReleased();
-                                }
-                                onCanceled: if (holding) {
-                                    holding = false;
-                                    uc.holdCanceled();
-                                }
                             }
                         }
                     }
@@ -979,124 +860,6 @@ PluginComponent {
             iconColor: Theme.onSurfaceVariant
             enabled: pager.currentIndex < uc.pageCount - 1
             onClicked: pager.incrementCurrentIndex()
-        }
-    }
-
-    component ProviderCard: StyledRect {
-        id: card
-        property var p
-        // Pano edit mode: the age gives way to the account picker, the title to the hide button
-        property bool editing: false
-        property real headInset: 0
-        // A short Pano slot: the window rows drop their detail line so the card fits its box
-        property bool compactRows: false
-        readonly property real naturalHeight: col.implicitHeight + Theme.spacingM * 2
-        readonly property real titleHeight: titleItem.height
-
-        width: parent ? parent.width : 0
-        height: naturalHeight
-        radius: Theme.cornerRadius
-        color: Theme.chipSurface
-
-        Column {
-            id: col
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Theme.spacingM
-            spacing: Theme.spacingM
-
-            Item {
-                id: titleItem
-                width: parent.width
-                height: titleRow.implicitHeight
-
-                Row {
-                    id: titleRow
-                    spacing: Theme.spacingS
-                    anchors.left: parent.left
-                    anchors.leftMargin: card.headInset
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    DSVGIcon {
-                        source: root.logoFor(card.p.id)
-                        size: Theme.iconSizeSmall
-                        colorOverride: root.provTint(card.p) || Theme.primary
-                        asynchronous: false
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    StyledText {
-                        text: root.provTitle(card.p) + (card.p.plan ? "  ·  " + card.p.plan : "")
-                        font.pixelSize: Theme.fontSizeMedium
-                        font.weight: Font.Medium
-                        color: Theme.surfaceText
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                StyledText {
-                    visible: !card.editing
-                    text: root.ageText(card.p)
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: card.p.stale ? Theme.warning : Theme.surfaceVariantText
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-
-            Row {
-                visible: !!card.p.limit_reached
-                spacing: Theme.spacingS
-                DIcon {
-                    name: "block"
-                    size: Theme.iconSizeSmall
-                    color: Theme.error
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                StyledText {
-                    text: I18n.trFor("kotaBar", "Limit reached")
-                    font.pixelSize: Theme.fontSizeMedium
-                    color: Theme.error
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-
-            // Count model: rows (and their bars) update in place on new data; with an array model they
-            // would be rebuilt on every update and the bar would replay its fill-from-empty animation.
-            Repeater {
-                model: card.p.windows ? card.p.windows.length : 0
-                WindowRow {
-                    required property int index
-                    provider: card.p
-                    win: (card.p.windows && card.p.windows[index]) || ({})
-                    compact: card.compactRows
-                }
-            }
-
-            StyledText {
-                visible: !!card.p.error && (card.p.stale || !(card.p.windows && card.p.windows.length))
-                width: parent.width
-                wrapMode: Text.WordWrap
-                text: root.errorText(card.p)
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.surfaceVariantText
-            }
-
-            Row {
-                visible: (card.p.reset_credits || 0) > 0
-                spacing: Theme.spacingS
-                DIcon {
-                    name: "restart_alt"
-                    size: Theme.iconSizeSmall
-                    color: Theme.primary
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                StyledText {
-                    text: I18n.trFor("kotaBar", "%1 full reset credits").arg(card.p.reset_credits || 0)
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.surfaceText
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
         }
     }
 
@@ -1205,36 +968,9 @@ PluginComponent {
 
     // Agent tab's list: a soft highlight behind one row and a click target that opens its details.
     // Sits under the row's content (z: -1) and reaches a little past it, within the row spacing.
-    component RowPick: Item {
-        id: rp
-        property string nodeId
-        anchors.fill: parent
-        anchors.margins: -Theme.spacingXS
-        z: -1
-
-        Rectangle {
-            anchors.fill: parent
-            radius: Theme.cornerRadiusSmall
-            color: Theme.withAlpha(Theme.primary, 0.12)
-            visible: root.agentSel === rp.nodeId
-        }
-        StateLayer {
-            anchors.fill: parent
-            cornerRadius: Theme.cornerRadiusSmall
-            stateColor: Theme.surfaceText
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.agentSel = root.agentSel === rp.nodeId ? "" : rp.nodeId
-        }
-    }
-
-    // Agent card: its height is set by its place (Pano or the Agent tab). It shows as many agents as fit
-    // (running first, then recently finished) and counts the rest, so a row is never cut off and nothing
-    // scrolls. In the Agent tab its rows can be picked to open their details (both off on the Pano).
+    // Show as many agents as fit (running first, then recently finished), and count the rest.
     component AgentCard: StyledRect {
         id: agc
-        property bool inAgentTab: false
-        property bool selectable: false
-        property real headInset: 0          // Pano edit mode: room for the hide button
         readonly property var runRows: root.flatten(root.agTree, 0)
         readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
         readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
@@ -1243,8 +979,6 @@ PluginComponent {
         // the "Recently finished" label takes a row's place
         readonly property int doneShown: Math.min(root.agFresh.length, Math.max(0, capacity - runShown - 1))
         readonly property int hidden: runRows.length - runShown + root.agFresh.length - doneShown
-        // The least height that still shows the title and one row (room for exactly one rowStep)
-        readonly property real minHeight: Theme.spacingM * 2 + head.height + more.height + Theme.spacingS * 2 + rowStep
 
         width: parent ? parent.width : 0
         radius: Theme.cornerRadius
@@ -1272,7 +1006,6 @@ PluginComponent {
             Row {
                 id: head
                 spacing: Theme.spacingS
-                leftPadding: agc.headInset
                 DIcon {
                     name: "smart_toy"
                     size: Theme.iconSizeSmall
@@ -1290,7 +1023,7 @@ PluginComponent {
 
             StyledText {
                 visible: agc.runRows.length + root.agFresh.length === 0
-                text: I18n.trFor("kotaBar", "No agents running")
+                text: root.ag === null ? "—" : I18n.trFor("kotaBar", "No agents running")
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.surfaceVariantText
             }
@@ -1298,14 +1031,9 @@ PluginComponent {
             Repeater {
                 model: agc.runRows.slice(0, agc.runShown)
                 AgentRow {
-                    id: runRow
                     required property var modelData
                     node: modelData.node
                     depth: modelData.depth
-                    RowPick {
-                        visible: agc.selectable
-                        nodeId: runRow.modelData.node.id
-                    }
                 }
             }
 
@@ -1316,13 +1044,8 @@ PluginComponent {
             Repeater {
                 model: root.agFresh.slice(0, agc.doneShown)
                 AgentRow {
-                    id: doneRow
                     required property var modelData
                     node: modelData
-                    RowPick {
-                        visible: agc.selectable
-                        nodeId: doneRow.modelData.id
-                    }
                 }
             }
         }
@@ -1333,7 +1056,7 @@ PluginComponent {
             anchors.bottom: parent.bottom
             anchors.margins: Theme.spacingM
             opacity: agc.hidden > 0 ? 1 : 0
-            text: (agc.inAgentTab ? I18n.trFor("kotaBar", "+%1 more") : I18n.trFor("kotaBar", "+%1 more in the Agent tab")).arg(agc.hidden)
+            text: I18n.trFor("kotaBar", "+%1 more in the Agent tab").arg(agc.hidden)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
         }
@@ -1432,15 +1155,10 @@ PluginComponent {
             return I18n.trFor("kotaBar", "Dashboard");
         }
     }
-    // The tab the panel shows (set by the panel), for the timers that only run for one tab
+    // The tab the panel shows
     property string currentTab: ""
 
-    // The old card components, for the cards' bodies (cards/*.qml) to build in this file's scope
-    readonly property Component providerCardComponent: Component {
-        ProviderCard {
-            p: ({ "id": "", "name": "", "windows": [] })
-        }
-    }
+    // Card bodies instantiated in this file's scope.
     readonly property Component agentCardComponent: Component {
         AgentCard {}
     }
@@ -1476,6 +1194,7 @@ PluginComponent {
     // read while the panel is on screen and a chart card is live, at once and then every 60 s.
     // { account id: { window id: [[t, percent, resets_at, source], ...] } }, null until first read.
     property var limitHistory: null
+    property bool limitHistoryFailed: false
     readonly property real maxHistorySpan: 35 * 86400
     // Instance ids are local to a tab. During a tab transition both cards may be live.
     property var historyCards: []
@@ -1488,11 +1207,21 @@ PluginComponent {
     function loadHistory() {
         Proc.runCommand("kotaBar.history", ["python3", "-I", helperPath, "history", "--since", String(maxHistorySpan)],
             (out, code) => {
-                if (code !== 0)
+                if (code !== 0) {
+                    root.limitHistoryFailed = true;
                     return;
+                }
                 try {
-                    root.limitHistory = JSON.parse(out).accounts || {};
-                } catch (e) {}
+                    const accounts = JSON.parse(out).accounts;
+                    if (!accounts || typeof accounts !== "object" || Array.isArray(accounts)) {
+                        root.limitHistoryFailed = true;
+                        return;
+                    }
+                    root.limitHistory = accounts;
+                    root.limitHistoryFailed = false;
+                } catch (e) {
+                    root.limitHistoryFailed = true;
+                }
             }, 0, 20000, root);
     }
     Timer {
@@ -1502,8 +1231,6 @@ PluginComponent {
         running: root.panelShown && root.historyCards.length > 0
         onTriggered: root.loadHistory()
     }
-    // Every visit to the Usage tab starts on today, as its grid comes back to the current period
-    onCurrentTabChanged: usageDate = ""
     function accountColor(p) {
         return accent(p.account ? p.account.color : (p.id === "codex" ? "teal" : "orange"));
     }
@@ -1517,22 +1244,12 @@ PluginComponent {
         const end = Date.parse(w.resets_at) / 1000;
         return isNaN(end) ? null : { "start": end - w.window_seconds, "end": end };
     }
-    // used % minus the elapsed share of the window: > 0 means faster than a pace that lasts to the reset
-    function paceDelta(w) {
-        const sp = windowSpan(w);
-        if (!sp || w.percent === null || w.percent === undefined)
-            return null;
-        const elapsed = Math.max(0, Math.min(1, (now / 1000 - sp.start) / (sp.end - sp.start))) * 100;
-        return w.percent - elapsed;
-    }
-
     // ---------- Usage tab ----------
     readonly property var usageDays: UsageData.cellsByDay(claudeGrid)
     readonly property real usageToday: UsageData.dayNumber(gridCell("")?.date)
     readonly property var currentUsagePage: claudeGrid?.pages?.[claudeGrid.current_page] ?? null
     readonly property var currentUsageDays: UsageData.periodWindow(usageDays, currentUsagePage, usageToday)
 
-    property string usageDate: ""           // the day clicked in the grid; "" = today
     function gridCell(date) {
         const pages = claudeGrid && claudeGrid.pages ? claudeGrid.pages : [];
         for (const pg of pages)
@@ -1541,57 +1258,21 @@ PluginComponent {
                     return c;
         return null;
     }
-    readonly property var usageCell: gridCell(usageDate)
     function longDate(iso, fmt) {
         if (!iso)
             return "";
         const p = iso.split("-");
         return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(I18n.locale(), fmt);
     }
-    function accountById(aid) {
-        return providers.find(p => accountId(p) === aid) || null;
-    }
-    // One day's tokens per account, largest first: [{ id, name, color, tokens }]
-    function dayAccounts(c) {
-        if (!c || c.state !== "used")
-            return [];
-        const by = c.by_account || null;
-        if (!by) {
-            const p = providers.find(q => q.id === "claude" && q.account && q.account.default) || providers.find(q => q.id === "claude");
-            return [{ "id": accountId(p), "name": p ? (p.account ? p.account.name : p.name) : "Claude",
-                      "color": p ? accountColor(p) : accent("orange"), "tokens": c.tokens }];
-        }
-        const rows = Object.keys(by).map(aid => {
-            const p = accountById(aid);
-            return { "id": aid, "name": p ? (p.account ? p.account.name : p.name) : aid,
-                     "color": p ? accountColor(p) : Theme.outline, "tokens": by[aid] };
-        }).sort((a, b) => b.tokens - a.tokens);
-        if (rows.length <= 3)
-            return rows;
-        // the card has room for three rows: the rest are summed so nothing runs off the page
-        const rest = rows.slice(2);
-        return rows.slice(0, 2).concat([{ "id": "", "name": I18n.trFor("kotaBar", "%1 more accounts").arg(rest.length),
-            "color": Theme.outline, "tokens": rest.reduce((a, r) => a + r.tokens, 0) }]);
-    }
-    // Totals of one grid page's billing period (the days that belong to it)
-    function periodStats(index) {
+    // The inclusive dates shown in the usage grid header.
+    function periodDates(index) {
         const pg = claudeGrid && claudeGrid.pages ? claudeGrid.pages[index] : null;
         if (!pg)
             return null;
-        const days = (pg.cells || []).filter(c => c.in_period);
-        const used = days.filter(c => c.state === "used");
-        let top = null, sum = 0;
-        for (const c of used) {
-            sum += c.tokens;
-            if (!top || c.tokens > top.tokens)
-                top = c;
-        }
         const last = new Date(pg.end + "T12:00:00");      // pg.end is the next period's first day
         last.setDate(last.getDate() - 1);
         const lastIso = Qt.formatDate(last, "yyyy-MM-dd");
-        return { "start": pg.start, "end": lastIso, "tokens": sum, "active": used.length,
-                 "partial": used.some(c => c.partial), "top": top,
-                 "average": used.length ? Math.round(sum / used.length) : 0 };
+        return { "start": pg.start, "end": lastIso };
     }
 
     component StatLine: Item {
@@ -1657,7 +1338,6 @@ PluginComponent {
         const hit = flatten(agTree, 0).find(r => r.node.id === id);
         return hit ? hit.node : agFresh.find(n => n.id === id) || null;
     }
-    readonly property var agentSelNode: agentNodeFor(agentSel || agentHover)
     function nodeColor(n) {
         if (n.status === "done")
             return Theme.surfaceVariantText;
@@ -1967,7 +1647,7 @@ PluginComponent {
                             StyledText {
                                 anchors.centerIn: parent
                                 visible: root.agentLayout.nodes.length === 0
-                                text: I18n.trFor("kotaBar", "No agents running")
+                                text: root.ag === null ? "—" : I18n.trFor("kotaBar", "No agents running")
                                 font.pixelSize: Theme.fontSizeMedium
                                 color: Theme.surfaceVariantText
                             }

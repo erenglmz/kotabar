@@ -41,7 +41,7 @@ Card {
     }
 
     function percent(tokens) {
-        return I18n.trFor("kotaBar", "%1%").arg(Math.round(tokens / total * 100));
+        return kota?.pctText(tokens / total * 100) ?? "";
     }
 
     Column {

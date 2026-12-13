@@ -28,8 +28,9 @@ Card {
         return UsageData.windowCells(kota.usageDays, start, kota.usageToday + 1);
     }
     readonly property var total: UsageData.totals(days)
+    readonly property bool lowerBound: total.partial || kota?.claudeGrid?.complete === false
     readonly property var difference: {
-        if (!wide || total.value === null || total.partial)
+        if (!wide || total.value === null || lowerBound)
             return null;
         const previous = UsageData.totals(UsageData.windowCells(kota.usageDays, start - days.length, start));
         return previous.value === null || previous.partial ? null : total.value - previous.value;
@@ -57,7 +58,7 @@ Card {
         StyledText {
             width: parent.width
             text: card.total.value === null ? I18n.trFor("kotaBar", "No data")
-                : (card.total.partial ? "≥" : "") + card.kota.compactTokens(card.total.value, 1)
+                : (card.lowerBound ? "≥" : "") + card.kota.compactTokens(card.total.value, 1, card.lowerBound)
             font.pixelSize: card.total.value === null ? Theme.fontSizeMedium
                 : card.showTrend ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium

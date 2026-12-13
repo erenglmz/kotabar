@@ -31,6 +31,7 @@ Card {
     readonly property string windowId: rangeIndex === 0 ? "session" : "weekly"
     readonly property bool allAccounts: (widgetOptions.account ?? "all") === "all"
     readonly property var accounts: !kota ? [] : allAccounts ? kota.providers : [kota.limitProviderFor(widgetOptions.account)].filter(p => !!p)
+    readonly property bool accountMissing: !!kota?.state && !allAccounts && (widgetOptions.account ?? "") !== "" && accounts.length === 0
     readonly property real nowS: (kota ? kota.now : Date.now()) / 1000
     readonly property real maxSpan: kota ? kota.maxHistorySpan : 35 * 86400
 
@@ -191,8 +192,10 @@ Card {
         anchors.top: header.bottom
         anchors.bottom: legend.visible ? legend.top : parent.bottom
         anchors.bottomMargin: legend.visible ? Theme.spacingXS : 0
-        visible: card.hasPoints
+        visible: card.hasPoints && !card.kota?.limitHistoryFailed
+        kota: card.kota
         lines: card.lines
+        windowId: card.windowId
         focusId: card.focusId
         t0: card.t0
         t1: card.t1
@@ -209,11 +212,17 @@ Card {
         anchors.bottom: legend.top
         anchors.left: parent.left
         anchors.right: parent.right
-        visible: !card.hasPoints
+        visible: !view.visible
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         wrapMode: Text.WordWrap
-        text: !card.kota || card.kota.limitHistory === null ? I18n.trFor("kotaBar", "Loading…") : I18n.trFor("kotaBar", "No measurements yet")
+        text: {
+            if (card.accountMissing)
+                return I18n.trFor("kotaBar", "Account not found");
+            if (card.kota?.limitHistoryFailed)
+                return I18n.trFor("kotaBar", "History could not be read");
+            return !card.kota || card.kota.limitHistory === null ? I18n.trFor("kotaBar", "Loading…") : I18n.trFor("kotaBar", "No measurements yet");
+        }
         font.pixelSize: Theme.fontSizeSmall
         color: card.mutedColor
     }
@@ -221,7 +230,7 @@ Card {
     // Wide cards identify each line by its account color.
     Item {
         id: legend
-        visible: card.wide
+        visible: card.wide && view.visible
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

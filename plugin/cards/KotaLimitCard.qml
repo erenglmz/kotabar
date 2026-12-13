@@ -54,7 +54,7 @@ Card {
         if (!kota || !provider)
             return "";
         const lines = windows.map(w => {
-            const pct = w.percent === null || w.percent === undefined ? "—" : Math.round(w.percent) + "%";
+            const pct = w.percent === null || w.percent === undefined ? "—" : kota.pctText(w.percent);
             const src = [w.source || "", kota.measuredAgo(w.measured_at || provider.measured_at)].filter(x => x).join(", ");
             return kota.windowLabel(w) + ": " + pct + (src ? " · " + src : "") + (w.stale ? " · " + I18n.trFor("kotaBar", "stale") : "");
         });
@@ -157,7 +157,7 @@ Card {
                 wrapMode: Text.NoWrap
                 fontSizeMode: Text.Fit
                 minimumPixelSize: Theme.fontSizeSmall
-                text: card.known(cell.win) ? Math.round(cell.win.percent) + "%" : "—"
+                text: card.known(cell.win) ? card.kota.pctText(cell.win.percent) : "—"
                 font.pixelSize: cell.hero ? Theme.fontSizeXLarge : Theme.fontSizeLarge
                 font.weight: Theme.fontWeightMedium
                 color: card.levelOf(cell.win, card.contentColor)
@@ -458,7 +458,7 @@ Card {
                         id: rowPct
                         anchors.right: parent.right
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
-                        text: row.known ? Math.round(row.win.percent) + "%" : "—"
+                        text: row.known ? card.kota.pctText(row.win.percent) : "—"
                         font.pixelSize: Theme.fontSizeMedium
                         font.weight: Theme.fontWeightMedium
                         color: card.levelOf(row.win, card.contentColor)
@@ -552,6 +552,8 @@ Card {
             text: {
                 if (!card.kota || !card.kota.state)
                     return I18n.trFor("kotaBar", "Loading…");
+                if (!card.provider && (card.widgetOptions.account ?? "") !== "")
+                    return I18n.trFor("kotaBar", "Account not found");
                 if (!card.provider)
                     return card.wide ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "No login");
                 return (card.barsShown || card.resetsShown ? card.kota.errorText(card.provider) : card.kota.shortErrorText(card.provider)) || "—";

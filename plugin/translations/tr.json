@@ -113,9 +113,6 @@
     "Limit reached": {
         "Limit reached": "Limit doldu"
     },
-    "%1 full reset credits": {
-        "%1 full reset credits": "%1 tam sıfırlama hakkı"
-    },
     "Awaiting approval": {
         "Awaiting approval": "Onay bekliyor"
     },
@@ -281,9 +278,6 @@
     "+%1 more in the Agent tab": {
         "+%1 more in the Agent tab": "+%1 tane daha, Agent sekmesinde"
     },
-    "+%1 more": {
-        "+%1 more": "+%1 tane daha"
-    },
     "5 hours": {
         "5 hours": "5 saat"
     },
@@ -292,27 +286,6 @@
     },
     "1 month": {
         "1 month": "1 ay"
-    },
-    "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": {
-        "kotaBar's own measurements; empty stretches were not measured. Scroll to zoom, drag to move, double-click to reset.": "kotaBar'ın kendi ölçümleri; boş kalan aralıklar ölçülmedi. Tekerlek yakınlaştırır, sürükle kaydırır, çift tık sıfırlar."
-    },
-    "%1 replies": {
-        "%1 replies": "%1 yanıt"
-    },
-    "Total": {
-        "Total": "Toplam"
-    },
-    "Active days": {
-        "Active days": "Aktif gün"
-    },
-    "Daily average": {
-        "Daily average": "Günlük ortalama"
-    },
-    "Busiest day": {
-        "Busiest day": "En yoğun gün"
-    },
-    "Period summary": {
-        "Period summary": "Dönem özeti"
     },
     "Subagent": {
         "Subagent": "Alt agent"
@@ -359,38 +332,11 @@
     "Started": {
         "Started": "Başladı"
     },
-    "%1 more accounts": {
-        "%1 more accounts": "%1 hesap daha"
-    },
     "Limits": {
         "Limits": "Limitler"
     },
-    "Chart": {
-        "Chart": "Grafik"
-    },
-    "Edit dashboard": {
-        "Edit dashboard": "Panoyu düzenle"
-    },
     "Reset to default": {
         "Reset to default": "Varsayılana dön"
-    },
-    "Finish": {
-        "Finish": "Bitti"
-    },
-    "Hide": {
-        "Hide": "Gizle"
-    },
-    "Previous account": {
-        "Previous account": "Önceki hesap"
-    },
-    "Next account": {
-        "Next account": "Sonraki hesap"
-    },
-    "Add card": {
-        "Add card": "Kart ekle"
-    },
-    "Remove": {
-        "Remove": "Kaldır"
     },
     "5h": {
         "5h": "5s"
@@ -511,5 +457,14 @@
     },
     "Model usage: %1": {
         "Model usage: %1": "Model kullanımı: %1"
+    },
+    "Account not found": {
+        "Account not found": "Hesap bulunamadı"
+    },
+    "%1 sessions + %2": {
+        "%1 sessions + %2": "%1 oturum + %2"
+    },
+    "History could not be read": {
+        "History could not be read": "Geçmiş okunamadı"
     }
 }

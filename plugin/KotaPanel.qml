@@ -407,8 +407,8 @@ FocusScope {
         active: root.popout?.shouldBeVisible ?? true
         editable: root.editablePage
         editMode: root.editMode
-        optionsShown: false
-        menuOpen: false
+        optionsShown: pages.currentItem?.optionsShown ?? false
+        menuOpen: pages.currentItem?.menuOpen ?? false
         tabItem: pages.currentItem
         contentScope: pages.currentHost
         contentTarget: pages.focusTarget

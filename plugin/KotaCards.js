@@ -54,7 +54,7 @@ function optionValue(spec, stored) {
         return typeof stored === "boolean" ? stored : spec.def;
     case "choice":
         // kotaBar: a choice whose list comes from live data (accounts) keeps a stored value it does
-        // not list right now (data not loaded yet, account turned off); the card falls back itself
+        // not list right now (data not loaded yet or account turned off).
         if (spec.dynamic === true && typeof stored === "string")
             return stored;
         return spec.choices.some(c => c.value === stored) ? stored : spec.def;
