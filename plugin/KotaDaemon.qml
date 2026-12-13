@@ -52,8 +52,27 @@ Item {
         }
     }
 
+    property var lastState: null
+
     function publish(state) {
+        lastState = state;
         (pluginService || PluginService).setGlobalVar(pluginId, "state", state);
+    }
+
+    // While the helper is down nothing is being measured: the last values turn stale (with their own
+    // measurement times) and the running agents, which nobody watches now, are no longer shown.
+    function publishHelperDown() {
+        if (!lastState)
+            return;
+        const state = JSON.parse(JSON.stringify(lastState));
+        for (const p of state.providers || []) {
+            p.stale = true;
+            for (const w of p.windows || [])
+                w.stale = true;
+        }
+        state.agents = null;
+        state.helper_down = true;
+        publish(state);
     }
 
     Process {
@@ -83,6 +102,7 @@ Item {
                 return;
             }
             console.warn("kotaBar: watcher exited, code", code);
+            root.publishHelperDown();
             restartTimer.interval = Math.min(300000, 5000 * Math.pow(2, root.restarts));
             root.restarts += 1;
             restartTimer.start();
