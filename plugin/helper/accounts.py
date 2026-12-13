@@ -111,6 +111,12 @@ def config_path():
     return os.path.join(state_dir(), "config.json")
 
 
+def clean_disabled(value):
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return set()
+    return {name for name in value if isinstance(name, str) and name in PROVIDERS}
+
+
 def load_config():
     """config.json → dict. A missing file is an empty config; a file that exists but cannot be read
     or parsed raises ConfigUnreadable. For writers: they must never act on a guess."""
@@ -124,6 +130,8 @@ def load_config():
         raise ConfigUnreadable() from None
     if not isinstance(cfg, dict):
         raise ConfigUnreadable()
+    if "disabled" in cfg:
+        cfg["disabled"] = sorted(clean_disabled(cfg["disabled"]))
     _last_good[path] = json.dumps(cfg)
     return cfg
 
@@ -172,7 +180,8 @@ def _jwt_claims(token):
     """Payload of a JWT, without verifying it (only to show which account a folder holds)."""
     try:
         part = token.split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return claims if isinstance(claims, dict) else {}
     except (AttributeError, IndexError, ValueError):
         return {}
 
@@ -203,7 +212,7 @@ def identity(provider, folder, default=False):
         return out
     out["logged_in"] = True
     claims = _jwt_claims(tokens.get("id_token"))
-    auth = claims.get("https://api.openai.com/auth") if isinstance(claims, dict) else None
+    auth = claims.get("https://api.openai.com/auth")
     out["email"] = claims.get("email") if isinstance(claims.get("email"), str) else None
     if isinstance(auth, dict):
         plan = auth.get("chatgpt_plan_type")

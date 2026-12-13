@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
 
 import activity  # noqa: E402
+import agents  # noqa: E402
 
 
 def asst(mid, ts, inp=10, cache_w=0, cache_r=1000, out=5, model="claude-opus-5-5", typ="assistant"):
@@ -170,6 +171,19 @@ class ByModelTest(Base):
 
 
 class IncrementalTest(Base):
+    def test_oversized_line_at_budget_boundary_keeps_scan_moving(self):
+        path = self.write("oversized.jsonl", ["x" * (2 * agents.MAX_LINE + 1),
+                                              asst("m1", "2026-12-01T08:00:00Z")])
+        self.assertEqual(activity.ROUND_BUDGET, agents.MAX_LINE)
+        store = self.collect(force=False)
+        self.assertGreaterEqual(activity._files[path].get("offset", 0), agents.MAX_LINE)
+        self.assertFalse(store["complete"])
+        for _ in range(3):
+            self.collect(store, force=False)
+        self.assertTrue(store["complete"])
+        self.assertEqual(activity._files[path]["offset"], os.path.getsize(path))
+        self.assertEqual(store["days"]["2026-12-01"]["responses"], 1)
+
     def test_append_and_half_line(self):
         p = self.write("s1.jsonl", [asst("msg_1", "2026-12-01T08:00:00Z")])
         store = self.collect()

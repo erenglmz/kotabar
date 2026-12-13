@@ -79,8 +79,7 @@ def read_config():
 
 
 def disabled_providers():
-    d = read_config().get("disabled")
-    return {x for x in d if x in PROVIDERS} if isinstance(d, list) else set()
+    return set(read_config().get("disabled", ()))
 
 
 def set_config(disabled=None):
@@ -90,7 +89,7 @@ def set_config(disabled=None):
     new = dict(cfg)
     new.pop("renewal_day", None)     # old manual renewal day setting (the period is automatic now)
     if disabled is not None:
-        new["disabled"] = sorted({n for n in disabled if n in PROVIDERS})
+        new["disabled"] = sorted(accts.clean_disabled(disabled))
     if new != cfg or not os.path.exists(config_path()):
         write_json(config_path(), new)
 
@@ -152,7 +151,33 @@ def enabled_providers(disabled=None):
 def load_store(name):
     """A provider's internal state; empty if unreadable or not a dict (a broken file must not cause a loop)."""
     st = read_json(store_path(name), {})
-    return st if isinstance(st, dict) else {}
+    if not isinstance(st, dict):
+        return {}
+    if name in LOCAL:
+        return st
+
+    _clean_timing(st, ("last_fetch", "backoff_until", "token_expires_at", "app_server_off_until"),
+                  "backoff_n")
+    renew = st.get("renew")
+    if isinstance(renew, dict):
+        _clean_timing(renew, ("last_attempt", "attempted_for", "renewed_at"), "failures")
+    else:
+        st.pop("renew", None)
+    reading = st.get("reading") or {}
+    if isinstance(reading, dict) and isinstance(reading.get("windows"), list):
+        for window in reading["windows"]:
+            if isinstance(window, dict):
+                _clean_timing(window, ("resets_at",))
+    return st
+
+
+def _clean_timing(record, timestamps, counter=None):
+    for key in timestamps:
+        value = record.get(key, 0)
+        if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+            record.pop(key, None)
+    if counter in record and (type(record[counter]) is not int or record[counter] < 0):
+        record.pop(counter)
 
 
 def _log(name, e):
@@ -387,7 +412,7 @@ def watch(wake_gap=30.0, disabled=None):
     # know, so a disabled provider is not queried. A readable config keeps deciding as before.
     fallback = None
     if disabled is not None and accts.read_config() is None:
-        fallback = {n for n in disabled if n in PROVIDERS}
+        fallback = accts.clean_disabled(disabled)
     net = threading.Thread(target=_loop, args=(enabled_providers(fallback), stop, interval, wake_gap),
                            name="kotabar-net", daemon=True)
     net.start()

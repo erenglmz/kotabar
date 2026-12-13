@@ -198,8 +198,8 @@ def _proc_rollouts(pid):
 
 def _read_lines(path, cache, budget=ROUND_BUDGET):
     """Yield complete lines from `cache["offset"]`. Reads in chunks (at most `budget` bytes per
-    round); offset only advances to the end of a yielded line, a half line waits for the next round.
-    Lines longer than `MAX_LINE` are skipped without loading them into memory."""
+    round, with one extra byte to distinguish a maximum-length line from an oversized one).
+    A half line waits for the next round unless it is already known to be oversized."""
     try:
         size = os.path.getsize(path)
     except OSError:
@@ -219,8 +219,8 @@ def _read_lines(path, cache, budget=ROUND_BUDGET):
     with fh:
         fh.seek(off)
         buf, read = b"", 0
-        while read < budget:
-            chunk = fh.read(CHUNK)
+        while read < budget or len(buf) == MAX_LINE:
+            chunk = fh.read(CHUNK if read < budget else 1)
             if not chunk:
                 break
             read += len(chunk)
@@ -229,10 +229,9 @@ def _read_lines(path, cache, budget=ROUND_BUDGET):
             for line in parts:
                 off += len(line) + 1
                 cache["offset"] = off
-                if cache.pop("skip_line", False):
-                    continue  # the end of a huge line whose start was skipped in the previous round
-                yield line
-            if len(buf) > MAX_LINE:
+                if not cache.pop("skip_line", False) and len(line) <= MAX_LINE:
+                    yield line
+            if len(buf) > MAX_LINE or cache.get("skip_line"):
                 off += len(buf)
                 cache["offset"], cache["skip_line"], buf = off, True, b""
 

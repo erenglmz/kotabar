@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,6 +130,17 @@ class PublishTests(Isolated):
         self.assertEqual(rc, 0)
         self.assertIn("kotabar: config: ConfigUnreadable", err)
         self.assertEqual(self.read_text(self.config), broken)
+
+    def test_malformed_disabled_config_still_publishes_initial_status(self):
+        for cfg, disabled in (({"disabled": [[], {}, "codex"]}, {"codex"}),
+                              ({"disabled": "x"}, set()), ([], set())):
+            with self.subTest(cfg=cfg):
+                accounts._last_good.clear()
+                self.write_text(self.config, json.dumps(cfg))
+                rc, out, _ = self.run_watch(lambda publish: None)
+                self.assertEqual(rc, 0)
+                self.assertIsInstance(json.loads(out.splitlines()[0]), dict)
+                self.assertEqual(kotabar.disabled_providers(), disabled)
 
     def run_watch_providers(self, disabled):
         """Run watch() and return the accounts handed to the network loop."""
@@ -339,7 +351,36 @@ class IsoTests(unittest.TestCase):
             self.assertIsNone(common.epoch(bad), bad)
 
 
+class ProviderStoreTests(Isolated):
+    def test_invalid_provider_timing_does_not_block_collection(self):
+        cases = (
+            ({"last_fetch": "invalid"}, {}),
+            ({"backoff_until": None, "backoff_n": True, "app_server_off_until": []}, {}),
+            ({"reading": {"windows": [{"resets_at": "invalid"}]}}, {"reading": {"windows": [{}]}}),
+            ({"token_expires_at": {}, "renew": []}, {}),
+            ({"renew": {"last_attempt": [], "attempted_for": {}, "failures": "invalid"}},
+             {"renew": {}}),
+        )
+        for provider in (claude, codex):
+            for broken, expected in cases:
+                with self.subTest(provider=provider.__name__, state=broken):
+                    name = provider.__name__ + "-alt"
+                    self.write_text(kotabar.store_path(name), json.dumps(broken))
+                    store = kotabar.load_store(name)
+                    self.assertEqual(provider.due(store, CLAUDE_NOW), (True, False))
+                    self.assertEqual(store, expected)
+
+
 class BackoffTests(unittest.TestCase):
+    def test_retry_after_survives_unreadable_http_error_body(self):
+        headers = {"Retry-After": "3600"}
+        for failure in (TimeoutError, OSError):
+            with self.subTest(failure=failure):
+                error = HTTPError("https://example.invalid", 429, "Too Many Requests", headers, None)
+                with mock.patch.object(error, "read", side_effect=failure), \
+                        mock.patch("urllib.request.urlopen", side_effect=error):
+                    self.assertEqual(common.http_get_json(error.url, {}), (429, headers, None))
+
     def test_huge_retry_after_is_capped_at_24_hours(self):
         now = 1794941400.0
         for value in ("999999999", "Fri, 31 Dec 9999 23:59:59 GMT", "9" * 5000):

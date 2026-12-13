@@ -129,7 +129,11 @@ def http_get_json(url, headers, timeout=15):
             raw = resp.read()
             status, hdrs = resp.status, dict(resp.headers)
     except urllib.error.HTTPError as e:
-        raw, status, hdrs = e.read(), e.code, dict(e.headers or {})
+        status, hdrs = e.code, dict(e.headers or {})
+        try:
+            raw = e.read()
+        except (OSError, http.client.HTTPException, ValueError):
+            raw = None
     except (urllib.error.URLError, OSError, TimeoutError):
         return None, {}, None
     except (ValueError, http.client.HTTPException):

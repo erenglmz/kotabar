@@ -135,6 +135,14 @@ class DiscoveryTest(Home):
 
 
 class CommandTest(Home):
+    def test_accounts_json_accepts_non_object_codex_claims(self):
+        write(os.path.join(self.root, ".codex", "auth.json"),
+              {"tokens": {"account_id": "acc-1", "id_token": "h.W10.s"}})
+        acc = next(a for a in self.listing()["accounts"] if a["provider"] == "codex")
+        self.assertTrue(acc["logged_in"])
+        self.assertIsNone(acc["email"])
+        self.assertIsNone(acc["plan"])
+
     def test_add_set_remove(self):
         claude_login(self.alt)
         r = self.run_cmd("accounts", "add", "claude", self.alt, "--name", "Alt", "--color", "blue")
