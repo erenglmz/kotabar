@@ -714,21 +714,15 @@ PluginComponent {
         readonly property real gap: Theme.spacingXS
         readonly property real pad: Theme.spacingXS
         readonly property real navSize: Theme.buttonHeightXS
-        // A billing period contains 35 consecutive days. Fit the largest squares
-        // that preserve their chronological order, spreading spare space between days.
+        // A billing period is 35 days: always 7 columns × 5 rows, as the panel showed them before the
+        // dash grid. The squares keep their usual size (they shrink only when the card is too small) and
+        // the grid is centered in the card, so a larger card gets margins, not giant squares.
         readonly property int dayCount: 35
         readonly property var geometry: {
             const availableW = Math.max(0, pager.width - pad * 2);
             const availableH = Math.max(0, pager.height - pad * 2);
-            let best = {cols: 7, rows: 5, side: 0};
-            for (let cols = 1; cols <= dayCount; ++cols) {
-                const rows = Math.ceil(dayCount / cols);
-                const side = Math.min((availableW - gap * (cols - 1)) / cols,
-                                      (availableH - gap * (rows - 1)) / rows);
-                if (side > best.side || (side === best.side && cols * rows < best.cols * best.rows))
-                    best = {cols: cols, rows: rows, side: side};
-            }
-            return best;
+            const side = Math.max(0, Math.min(Theme.iconSizeLarge, (availableW - gap * 6) / 7, (availableH - gap * 4) / 5));
+            return {cols: 7, rows: 5, side: side};
         }
         readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
         readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
@@ -803,11 +797,11 @@ PluginComponent {
                 height: pager.height
 
                 Grid {
-                    x: uc.pad
-                    y: uc.pad
+                    x: Math.round((pager.width - width) / 2)
+                    y: Math.round((pager.height - height) / 2)
                     columns: uc.geometry.cols
-                    columnSpacing: uc.geometry.cols > 1 ? (pager.width - uc.pad * 2 - uc.geometry.side * columns) / (columns - 1) : 0
-                    rowSpacing: uc.geometry.rows > 1 ? (pager.height - uc.pad * 2 - uc.geometry.side * uc.geometry.rows) / (uc.geometry.rows - 1) : 0
+                    columnSpacing: uc.gap
+                    rowSpacing: uc.gap
 
                     Repeater {
                         model: uc.dayCount
