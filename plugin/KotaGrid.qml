@@ -268,6 +268,14 @@ Item {
         sourceItems: root.widgets
         slotLayout: KotaCards.packCards(layoutItems, placementOrder, root.columns, width, DashMetrics.gridGap, DashMetrics.gridRowUnit, I18n.isRtl, id => root.specFor(id) !== null)
         commitHandler: items => {
+            // kotaBar's own: a drop that would push a card below the panel's last row snaps back
+            // (Dux keeps it and lets the layout outgrow the panel).
+            const before = root.widgets.map((w, i) => i);
+            const limit = KotaCards.rowLimit(root.widgets, before, root.columns, root.rowBudget, root.isAvailable);
+            if (KotaCards.packCells(items, items.map((w, i) => i), root.columns, root.isAvailable).rows > limit) {
+                root.clearColumnPreview();
+                return;
+            }
             if (root.previewColumns)
                 root.panelColumnCommit(root.previewColumns);
             root.clearColumnPreview();
@@ -309,7 +317,13 @@ Item {
                     };
                     const min = {w: spec.minW, h: spec.minH};
                     root.previewPanelColumns(startCol, wanted.w);
-                    const fit = (size) => KotaCards.fitResize(grid.pinnedItems, grid.placementOrder, root.columns,
+                    // kotaBar's own: check the size against the layout the preview will show. Dux checks the
+                    // first move against the unpinned items in their stored order, while its preview pins
+                    // them and places the resized card first, so a size that fitted could still push
+                    // another card past the panel's last row.
+                    if (!grid.pinnedCells)
+                        grid.pin();
+                    const fit = (size) => KotaCards.fitResizeFirst(grid.pinnedItems, grid.placementOrder, root.columns,
                         root.rowBudget, index, size, min, root.isAvailable);
                     let size = fit(wanted) ?? {w: slot.slot.cols, h: slot.slot.rows};
                     if (size.w !== wanted.w) {
@@ -389,7 +403,7 @@ Item {
 
     CcEmptyState {
         anchors.centerIn: parent
-        visible: root.widgets.length === 0
+        visible: !root.widgets.some(w => root.specFor(w.id) !== null)
         iconName: "widgets"
         title: I18n.trFor("kotaBar", "No widgets")
         subtitle: I18n.trFor("kotaBar", "Add widget")

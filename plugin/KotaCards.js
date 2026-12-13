@@ -10,6 +10,10 @@
 .pragma library
 
 // The panel's tabs, in their default order, and each tab's icon (Dux's DNavigationBar destinations)
+// Dux's DashMetrics.maximumGridColumns and maximumCardRows: no saved card sits beyond these.
+var MAX_COLUMNS = 8;
+var MAX_ROWS = 64;
+
 var TAB_IDS = ["pano", "limit", "agent", "usage", "support"];
 var TAB_ICONS = {
     "pano": "dashboard",
@@ -98,7 +102,10 @@ function resolve(definitions, saved) {
         };
         for (const option of optionSpecs(spec))
             widget[option.key] = optionValue(option, item[option.key]);
-        if (Number.isFinite(item.col) && Number.isFinite(item.row)) {
+        // kotaBar's own: a stored place far outside any panel (a damaged save) is dropped and the card
+        // placed anew, instead of opening a gap of thousands of rows above it.
+        if (Number.isInteger(item.col) && Number.isInteger(item.row) && item.col >= 0 && item.row >= 0
+                && item.col < MAX_COLUMNS && item.row < MAX_ROWS) {
             widget.col = item.col;
             widget.row = item.row;
         }
@@ -265,6 +272,12 @@ function fitWithin(cards, order, columns, limit, index, want, min, isAvailable) 
 function fitResize(cards, order, columns, rows, index, want, min, isAvailable) {
     const limit = rowLimit(cards, order, columns, rows, isAvailable);
     return fitWithin(cards, order, columns, limit, index, want, min, isAvailable);
+}
+
+// kotaBar's own: Dux's preview places the resized card first, so the fit is checked in that order too.
+function fitResizeFirst(cards, order, columns, rows, index, want, min, isAvailable) {
+    const first = [index].concat(order.filter(i => i !== index));
+    return fitResize(cards, first, columns, rows, index, want, min, isAvailable);
 }
 
 function fitNewCard(cards, columns, rows, id, want, min, isAvailable) {
