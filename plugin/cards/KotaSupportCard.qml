@@ -3,65 +3,78 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Modules.DDash
 
-// The Support tab has a fixed page with two links.
+// The Support tab has a fixed page: the project's logo, version and two links, on one card.
 Item {
     id: page
 
     property var kota: null
-    readonly property Item focusTarget: projectLink
-    readonly property Item previousFocusTarget: issuesLink
-    implicitHeight: Math.max(DashMetrics.tabMinHeight, details.implicitHeight + Theme.spacingM * 2)
+    readonly property Item focusTarget: projectButton
+    readonly property Item previousFocusTarget: issuesButton
+    implicitHeight: Math.max(DashMetrics.tabMinHeight, card.height + DashMetrics.contentPadding * 2)
 
-    Column {
-        id: details
+    StyledRect {
+        id: card
+
         anchors.centerIn: parent
-        width: parent.width - Theme.spacingM * 2
-        spacing: Theme.spacingM
+        width: Math.min(parent.width - DashMetrics.contentPadding * 2, Math.max(buttons.implicitRowWidth, DashMetrics.preferredColumnWidth * 3) + Theme.spacingL * 2)
+        height: details.implicitHeight + Theme.spacingL * 2
+        radius: Theme.cornerRadius
+        color: Theme.chipSurface
 
-        StyledText {
-            text: page.kota?.pluginVersion ? I18n.trFor("kotaBar", "kotabar %1").arg(page.kota.pluginVersion) : I18n.trFor("kotaBar", "kotabar")
-            font.pixelSize: Theme.fontSizeLarge
-            font.weight: Theme.fontWeightMedium
-            color: Theme.surfaceText
-        }
-        StyledText {
-            width: parent.width
-            text: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
-            wrapMode: Text.WordWrap
-            font.pixelSize: Theme.fontSizeMedium
-            color: Theme.surfaceVariantText
-        }
-        SupportLink {
-            id: projectLink
-            label: I18n.trFor("kotaBar", "Open on GitHub")
-            url: page.kota?.repoUrl ?? ""
-        }
-        SupportLink {
-            id: issuesLink
-            label: I18n.trFor("kotaBar", "Report a problem")
-            url: page.kota ? page.kota.repoUrl + "/issues" : ""
-        }
-    }
+        Column {
+            id: details
 
-    component SupportLink: StyledButton {
-        id: link
-        required property string label
-        required property string url
-        implicitWidth: linkText.implicitWidth
-        implicitHeight: linkText.implicitHeight
-        color: "transparent"
-        Accessible.role: Accessible.Link
-        Accessible.name: label
-        onClicked: Qt.openUrlExternally(url)
-        StyledText {
-            id: linkText
-            text: link.label
-            font.pixelSize: Theme.fontSizeMedium
-            font.underline: true
-            color: Theme.primary
-        }
-        FocusRing {
-            visible: link.visualFocus
+            anchors.centerIn: parent
+            width: parent.width - Theme.spacingL * 2
+            spacing: Theme.spacingM
+
+            DSVGIcon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                source: page.kota ? page.kota.iconDir + "github.svg" : ""
+                size: Theme.iconSizeLarge * 2
+                colorOverride: Theme.surfaceText
+                asynchronous: false
+            }
+            StyledText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: page.kota?.pluginVersion ? I18n.trFor("kotaBar", "kotabar %1").arg(page.kota.pluginVersion) : I18n.trFor("kotaBar", "kotabar")
+                font.pixelSize: Theme.fontSizeLarge
+                font.weight: Theme.fontWeightMedium
+                color: Theme.surfaceText
+            }
+            StyledText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
+                wrapMode: Text.WordWrap
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+            }
+            Flow {
+                id: buttons
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(parent.width, implicitRowWidth)
+                spacing: Theme.spacingS
+                // Side by side when they fit, stacked on a narrow panel.
+                readonly property real implicitRowWidth: projectButton.implicitWidth + issuesButton.implicitWidth + spacing
+
+                DButton {
+                    id: projectButton
+                    text: I18n.trFor("kotaBar", "Open on GitHub")
+                    iconName: "open_in_new"
+                    enabled: !!page.kota?.repoUrl
+                    onClicked: Qt.openUrlExternally(page.kota.repoUrl)
+                }
+                DButton {
+                    id: issuesButton
+                    text: I18n.trFor("kotaBar", "Report a problem")
+                    iconName: "bug_report"
+                    variant: "outlined"
+                    enabled: !!page.kota?.repoUrl
+                    onClicked: Qt.openUrlExternally(page.kota.repoUrl + "/issues")
+                }
+            }
         }
     }
 }
