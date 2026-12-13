@@ -129,12 +129,12 @@ PluginComponent {
         return l.split(" ")[0] || (n.kind === "codex" ? "Codex" : "Claude");
     }
 
-    // A node's caption in the agent space: which account and model it is ("main Sonnet"); a provider
-    // with one followed account needs no account name ("Astra"). The task shows in the details card.
+    // A node's caption in the agent space: which account and model it is ("main Sonnet 5.5"); a provider
+    // with one followed account needs no account name ("GPT-6.2 Astra"). No effort. The task shows in the details card.
     function nodeCaption(n) {
         const codex = n.kind === "codex";
         const many = providers.filter(p => (p.id === "codex") === codex).length > 1;
-        return (many ? nodeAccountName(n) + " " : "") + shortModel(n);
+        return (many ? nodeAccountName(n) + " " : "") + (n.model_label || shortModel(n));
     }
 
     function agentLogo(n) {
@@ -3488,17 +3488,14 @@ PluginComponent {
                                 color: Theme.surfaceVariantText
                             }
 
-                            // details of the picked node
-                            StyledRect {
+                            // details of the picked node: plain text at the top left, no card of its own
+                            Item {
                                 visible: root.agentSelNode !== null
-                                anchors.right: parent.right
+                                anchors.left: parent.left
                                 anchors.top: parent.top
-                                anchors.margins: Theme.spacingM
-                                // the space is half the page: as wide as it allows, never taller than it
+                                anchors.margins: Theme.spacingS
                                 width: Math.min(parent.width - Theme.spacingM * 2, Theme.listItemHeight * 5)
                                 height: Math.min(parent.height - Theme.spacingM * 2, detCol.implicitHeight + Theme.spacingM * 2)
-                                radius: Theme.cornerRadius
-                                color: Theme.surfaceContainerHighest
                                 clip: true
 
                                 Column {
