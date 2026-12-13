@@ -11,6 +11,9 @@
     "Show and query the Codex (ChatGPT) quota": {
         "Show and query the Codex (ChatGPT) quota": "Codex (ChatGPT) kotasını göster ve sorgula"
     },
+    "+%1": {
+        "+%1": "+%1"
+    },
     "%1 tokens": {
         "%1 tokens": "%1 token"
     },

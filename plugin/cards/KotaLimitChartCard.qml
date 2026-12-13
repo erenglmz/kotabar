@@ -1,6 +1,7 @@
 // Adapted from DankMaterialShell Modules/DDash/Weather/WeatherForecastWidget.qml (MIT).
 // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 import QtQuick
+import QtQuick.Layouts
 import qs.Common
 import qs.DCommon.Widgets
 import qs.Modules.DDash
@@ -237,31 +238,37 @@ Card {
         anchors.bottom: parent.bottom
         height: visible ? legendRow.implicitHeight : 0
 
-        Row {
+        RowLayout {
             id: legendRow
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingM
-            clip: true
+            spacing: Math.min(Theme.spacingM, width / Math.max(1, card.lines.length * 2))
             Repeater {
                 model: card.lines
-                Row {
+                RowLayout {
                     required property var modelData
+                    readonly property real share: legendRow.width / Math.max(1, card.lines.length)
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     spacing: Theme.spacingXS
                     Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.spacingS
-                        height: width
+                        visible: parent.share >= Theme.spacingS + Theme.spacingXS + Theme.fontSizeSmall + legendRow.spacing
+                        Layout.preferredWidth: Theme.spacingS
+                        Layout.preferredHeight: Theme.spacingS
                         radius: width / 2
                         color: modelData.color
                     }
                     StyledText {
-                        anchors.verticalCenter: parent.verticalCenter
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: modelData.name
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: card.focusId === modelData.id ? Theme.fontWeightBold : Theme.fontWeightMedium
                         color: card.contentColor
+                        wrapMode: Text.NoWrap
+                        elide: Text.ElideRight
                     }
                 }
             }

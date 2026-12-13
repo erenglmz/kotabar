@@ -283,7 +283,14 @@ Item {
             line: line,
             point: chart.pointAt(line.points, at)
         })).filter(reading => reading.point !== null) : []
-        visible: readings.length > 0
+        readonly property real contentRoom: chart.height - y - Theme.spacingXS * 2
+        readonly property real rowHeight: boldProbe.implicitHeight + moreReadings.implicitHeight
+        readonly property real rowStep: rowHeight + tipCol.spacing
+        readonly property bool allFit: readings.length * rowStep - tipCol.spacing <= contentRoom
+        readonly property int shownCount: allFit ? readings.length
+            : Math.max(0, Math.floor((contentRoom - moreReadings.implicitHeight) / rowStep))
+        readonly property int hiddenCount: readings.length - shownCount
+        visible: readings.length > 0 && (allFit || contentRoom >= moreReadings.implicitHeight)
         x: Math.max(0, Math.min(chart.width - width, chart.axisWidth + area.mouseX + Theme.spacingS))
         y: Theme.spacingXS
         width: tipCol.implicitWidth + Theme.spacingS * 2
@@ -292,13 +299,21 @@ Item {
         color: Theme.surfaceContainerHigh
         z: 2
 
+        StyledText {
+            id: boldProbe
+            visible: false
+            text: "Ag"
+            font.pixelSize: Theme.fontSizeSmall
+            font.weight: Font.Bold
+        }
+
         Column {
             id: tipCol
             x: Theme.spacingS
             y: Theme.spacingXS
             spacing: Theme.spacingXS
             Repeater {
-                model: tip.readings
+                model: tip.readings.slice(0, tip.shownCount)
                 Column {
                     required property var modelData
                     readonly property var pt: modelData.point
@@ -309,19 +324,34 @@ Item {
 
                     StyledText {
                         width: Math.min(implicitWidth, reading.maxWidth)
+                        height: boldProbe.implicitHeight
                         text: [chart.kota?.pctText(reading.pt[1]), reading.modelData.line.name].filter(Boolean).join(" · ")
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: reading.near ? Font.Bold : Font.Normal
                         color: reading.modelData.line.color
+                        wrapMode: Text.NoWrap
                     }
                     StyledText {
                         width: Math.min(implicitWidth, reading.maxWidth)
+                        height: moreReadings.implicitHeight
                         text: [new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm"),
                             reading.pt[3]].filter(Boolean).join(" · ")
                         font.pixelSize: Theme.fontSizeSmall
+                        font.weight: Font.Normal
                         color: Theme.onSurfaceVariant
+                        wrapMode: Text.NoWrap
                     }
                 }
+            }
+            StyledText {
+                id: moreReadings
+                visible: tip.hiddenCount > 0
+                width: Math.min(implicitWidth, Math.max(0, chart.width - Theme.spacingS * 2))
+                text: I18n.trFor("kotaBar", "+%1").arg(tip.hiddenCount)
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Font.Normal
+                color: Theme.onSurfaceVariant
+                wrapMode: Text.NoWrap
             }
         }
     }

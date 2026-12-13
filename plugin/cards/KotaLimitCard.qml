@@ -122,6 +122,7 @@ Card {
             font.pixelSize: line.fontSize
             font.weight: Theme.fontWeightMedium
             color: card.contentColor
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
     }
@@ -132,6 +133,7 @@ Card {
         id: cell
         property var win: null
         property real ringSize: 0
+        property real labelWidth: Math.max(ringSize, label.implicitWidth)
         property bool showLabel: true
         property bool showDetail: false
         property bool hero: false
@@ -164,13 +166,15 @@ Card {
             }
         }
         StyledText {
+            id: label
             visible: cell.showLabel
-            width: Math.max(cell.ringSize, implicitWidth)
+            width: cell.labelWidth
             anchors.horizontalCenter: parent.horizontalCenter
             horizontalAlignment: Text.AlignHCenter
             text: card.shortLabel(cell.win)
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
         StyledText {
@@ -228,14 +232,21 @@ Card {
         id: pairWide
         anchors.fill: parent
         visible: card.hasWindows && card.wide && !card.tall && !card.barsShown
-        readonly property real ringSize: Math.max(0, height - smallProbe.implicitHeight - Theme.spacingXXS)
-        readonly property real ringsWidth: card.ringWindows.length * ringSize + Math.max(0, card.ringWindows.length - 1) * Theme.spacingM
+        readonly property int count: Math.max(1, card.ringWindows.length)
+        readonly property real sideMinWidth: Theme.iconSizeSmall + Theme.spacingXS + Theme.spacingXL * 3
+        readonly property real ringSpacing: Theme.spacingM * (count - 1)
+        readonly property real ringRoom: width - sideMinWidth - Theme.spacingM - ringSpacing
+        readonly property real ringSize: {
+            const diameter = Math.min(ringRoom / count, height - smallProbe.implicitHeight - Theme.spacingXXS);
+            return diameter >= Theme.iconSize ? diameter : 0;
+        }
+        readonly property real ringsWidth: ringSize > 0 ? count * ringSize + ringSpacing : 0
 
         Column {
             id: sideHead
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, pairWide.width - pairWide.ringsWidth - Theme.spacingM)
+            width: pairWide.ringSize > 0 ? pairWide.width - pairWide.ringsWidth - Theme.spacingM : pairWide.width
             spacing: Theme.spacingXS
 
             AccountLine {
@@ -256,11 +267,13 @@ Card {
                     visible: text !== ""
                     font.pixelSize: Theme.fontSizeSmall
                     color: card.mutedColor
+                    wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                 }
             }
         }
         Row {
+            visible: pairWide.ringSize > 0
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spacingM
@@ -271,6 +284,7 @@ Card {
                     width: pairWide.ringSize
                     win: card.ringWindows[index] ?? null
                     ringSize: pairWide.ringSize
+                    labelWidth: width
                 }
             }
         }
@@ -328,7 +342,8 @@ Card {
             AccountLine {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                maxWidth: parent.width - (bigAge.visible ? bigAge.width + Theme.spacingS : 0)
+                maxWidth: parent.width - (bigAge.visible ? bigAge.width + Theme.spacingS
+                    : bigAgeText.visible ? bigAgeText.width + Theme.spacingS : 0)
                 fontSize: Theme.fontSizeMedium
             }
             DIcon {
@@ -342,6 +357,7 @@ Card {
                 color: Theme.error
             }
             StyledText {
+                id: bigAgeText
                 visible: !bigAge.reached && text !== ""
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
