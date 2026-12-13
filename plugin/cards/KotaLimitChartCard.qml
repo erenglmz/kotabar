@@ -1,4 +1,5 @@
 // Adapted from DankMaterialShell Modules/DDash/Weather/WeatherForecastWidget.qml (MIT).
+// DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 import QtQuick
 import qs.Common
 import qs.DCommon.Widgets

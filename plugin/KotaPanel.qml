@@ -1,5 +1,6 @@
 // Adapted from DankMaterialShell Modules/DDash/DDashPopout.qml, Modules/DDash/DashTabHost.qml,
 // Modules/DDash/DashPageTitle.qml and Modules/DDash/DashPageActions.qml (MIT)
+// DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 //
 // kotaBar's panel: Dux Dash's editable panel inside the plugin's own popout (Dux's PluginPopout).
 // What changed from DDashPopout:

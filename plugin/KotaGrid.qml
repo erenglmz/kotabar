@@ -1,5 +1,6 @@
 // Adapted from DankMaterialShell Modules/DDash/DashWidgetGrid.qml and
 // Modules/DDash/Overview/DashCardGrid.qml and DashCardSlot.qml (MIT).
+// DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 //
 // What changed: cards are instances ("limit#3") of a type; the definitions passed in are the tab's
 // allowed types ({ type, text, icon, component, w, h, minW, minH, maxW, maxH, options, tabs }), the

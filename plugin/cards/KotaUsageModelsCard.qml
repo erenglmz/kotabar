@@ -1,4 +1,5 @@
 // Adapted from DankMaterialShell Modules/DDash/Overview/WellbeingOverviewCard.qml (MIT).
+// DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 import QtQuick
 import QtQuick.Layouts
 import Quickshell.Widgets

@@ -120,6 +120,7 @@ PluginSettings {
     }
 
     // ---------- panel tabs ----------
+    // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
     // Adapted from DankMaterialShell Modules/Settings/DDashTab.qml, the Tabs card (MIT): the panel's
     // tabs in order (drag to reorder), each turned on or off, the tab bar's position and spacing, and a
     // reset. Kept in the plugin's data ("tabs", "tabPosition", "tabsEvenlySpaced"), which the panel

@@ -1,5 +1,6 @@
 // Adapted from DankMaterialShell Common/GridLayout.js, Modules/DDash/utils/widgets.js and
 // Modules/DDash/utils/options.js (MIT).
+// DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 //
 // Copied rather than imported: Dux's own files import these by paths relative to their own folder,
 // which do not resolve from a plugin. The packing and option functions are Dux's, unchanged. What is
