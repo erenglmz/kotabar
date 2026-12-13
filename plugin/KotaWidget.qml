@@ -6,6 +6,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.Modules.ControlCenter.Widgets as CC
 import qs.Services
 
 // Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
@@ -65,11 +66,15 @@ PluginComponent {
     popoutWidth: columnWidth + cardWidth + Theme.spacingM
     // Every tab has the Pano's size: at least this tall, taller only if the Pano's left column needs it
     readonly property real minPageHeight: Theme.listItemHeight * 7
-    // The Pano shows one account's limits: the one picked in edit mode (panoAccount), else the Claude
-    // account in the default folder (else the first one shown). A picked account that is gone falls
-    // back to that rule.
-    readonly property var panoProvider: (panoAccount !== "" ? (providers || []).find(p => accountId(p) === panoAccount) : null)
-        || panoDefaultProvider
+    // Each Pano limit card shows one account's limits: the one picked for it in edit mode (panoAccounts),
+    // else the Claude account in the default folder (else the first one shown). A picked account that is
+    // gone falls back to that rule.
+    function panoProviderFor(cardId) {
+        const a = (panoAccounts || {})[cardId] || "";
+        return (a !== "" ? (providers || []).find(p => accountId(p) === a) : null) || panoDefaultProvider;
+    }
+    // The Pano's account as the other tabs see it: the first limit card's (the default rule without one)
+    readonly property var panoProvider: panoProviderFor((panoLayout || []).find(id => isPanoLimit(id)) || "limit")
     // The default rule alone. The panel's height is measured with this account's card whichever account
     // the Pano shows, so picking another account never resizes the panel.
     readonly property var panoDefaultProvider: {
@@ -1348,14 +1353,14 @@ PluginComponent {
                 return;
             root.showSupport = root.readSupport();
             root.panoLayout = root.readPanoLayout();
-            root.panoAccount = root.readPanoAccount();
+            root.panoAccounts = root.readPanoAccounts();
         }
     }
 
     // ---------- edit mode ----------
     // Pano only. Entered from the tab bar's own pencil (on the Pano) or by holding a card; left with
-    // Finish, by closing the panel or by switching tabs. The cards swap places, hide and come back, and
-    // the limit card's account is picked. While editing, a card has only Dux's edit chrome (an outline
+    // Finish, by closing the panel or by switching tabs. The cards swap places, are added and removed,
+    // and each limit card's account is picked. While editing, a card has only Dux's edit chrome (an outline
     // and a remove button, as DGridEditChrome draws them). The layout lives in the plugin's data
     // (PluginService save/loadPluginData).
     property bool editMode: false
@@ -1375,51 +1380,113 @@ PluginComponent {
         return (pluginService || PluginService).loadPluginData(pluginId, key, fallback);
     }
 
-    // Pano: the visible cards in order ("limit", "grid", "agents"); a card not listed is hidden
+    // Pano: the visible cards in order, at most panoMax. Limit cards can be many ("limit", "limit-2"…;
+    // the first keeps the old id, so saved layouts still read), the usage ("grid") and agents cards are
+    // one each; a usage or agents card not listed is hidden, a limit card not listed does not exist.
     readonly property var panoDefault: ["limit", "grid", "agents"]
+    readonly property int panoMax: 4
+    readonly property var panoLimitIds: ["limit", "limit-2", "limit-3", "limit-4"]
+    readonly property var panoSingles: ["grid", "agents"]
     property var panoLayout: readPanoLayout()
-    property string panoAccount: readPanoAccount()          // accountId; "" = the default rule
-    readonly property var panoHidden: panoDefault.filter(id => panoLayout.indexOf(id) < 0)
+    // Each limit card's account: { cardId: accountId }; a card not listed follows the default rule
+    property var panoAccounts: readPanoAccounts()
+    readonly property var panoHidden: panoSingles.filter(id => panoLayout.indexOf(id) < 0)
+    readonly property bool panoCanAdd: (panoLayout || []).length < panoMax
+    function isPanoLimit(id) {
+        return typeof id === "string" && id.startsWith("limit");
+    }
     function readPanoLayout() {
         const v = loadData("panoLayout", panoDefault);
-        const ids = Array.isArray(v) ? v.filter((id, i) => panoDefault.indexOf(id) >= 0 && v.indexOf(id) === i) : [];
+        const known = panoLimitIds.concat(panoSingles);
+        const ids = Array.isArray(v) ? v.filter((id, i) => known.indexOf(id) >= 0 && v.indexOf(id) === i).slice(0, panoMax) : [];
         return ids.length > 0 ? ids : panoDefault;
     }
-    function readPanoAccount() {
-        const v = loadData("panoAccount", "");
-        return typeof v === "string" ? v : "";
+    // Saved as "panoAccounts". Until that is first saved, the old single "panoAccount" is the "limit"
+    // card's account (the first save writes it into the map and clears the old key).
+    function readPanoAccounts() {
+        const v = loadData("panoAccounts", null);
+        const out = {};
+        if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+            for (const id of panoLimitIds)
+                if (typeof v[id] === "string" && v[id] !== "")
+                    out[id] = v[id];
+            return out;
+        }
+        const old = loadData("panoAccount", "");
+        if (typeof old === "string" && old !== "")
+            out["limit"] = old;
+        return out;
+    }
+    function setPanoAccounts(map) {
+        panoAccounts = map;
+        saveData("panoAccounts", map);
+        if (loadData("panoAccount", "") !== "")
+            saveData("panoAccount", "");
     }
     function setPanoLayout(ids) {
-        if (ids.length === 0)
-            return;                    // the last card cannot be hidden
+        if (ids.length === 0 || ids.length > panoMax)
+            return;                    // the last card cannot be removed; never more than panoMax
         panoLayout = ids;
         saveData("panoLayout", ids);
     }
-    function hidePanoCard(id) {
+    // The remove button: a limit card goes away with its account; the usage and agents cards are hidden
+    // (the Add card menu brings them back)
+    function removePanoCard(id) {
+        if (panoLayout.length <= 1 || panoLayout.indexOf(id) < 0)
+            return;
+        if (isPanoLimit(id) && id in panoAccounts) {
+            const map = Object.assign({}, panoAccounts);
+            delete map[id];
+            setPanoAccounts(map);
+        }
         setPanoLayout(panoLayout.filter(x => x !== id));
     }
     function showPanoCard(id) {
-        if (panoLayout.indexOf(id) < 0)
+        if (panoCanAdd && panoLayout.indexOf(id) < 0)
             setPanoLayout(panoLayout.concat([id]));
     }
-    function panoCardName(id) {
-        return id === "limit" ? I18n.trFor("kotaBar", "Limits") : id === "grid" ? I18n.trFor("kotaBar", "Usage") : I18n.trFor("kotaBar", "Agents");
+    // A new limit card takes the first free id and the first account (Limit tab order) no other limit
+    // card shows; when every account is shown, the default rule
+    function addPanoLimit() {
+        const id = panoLimitIds.find(x => panoLayout.indexOf(x) < 0);
+        if (!panoCanAdd || !id)
+            return;
+        const shown = panoLayout.filter(x => isPanoLimit(x)).map(x => accountId(panoProviderFor(x)));
+        const free = limitIds.find(a => shown.indexOf(a) < 0) || "";
+        const map = Object.assign({}, panoAccounts);
+        delete map[id];
+        if (free !== "")
+            map[id] = free;
+        setPanoAccounts(map);
+        setPanoLayout(panoLayout.concat([id]));
     }
-    // The limit card's account steps through the accounts in the Limit tab's order (the helper's)
-    function stepPanoAccount(step) {
+    // The Add card menu's entries (Dux's CcMenu items): a limit card while there is room, and the hidden
+    // usage and agents cards
+    readonly property var panoAddItems: {
+        if (!panoCanAdd)
+            return [];
+        const items = [{ "label": I18n.trFor("kotaBar", "Limits"), "iconName": "speed", "action": () => root.addPanoLimit() }];
+        if (panoHidden.indexOf("grid") >= 0)
+            items.push({ "label": I18n.trFor("kotaBar", "Usage"), "iconName": "calendar_view_month", "action": () => root.showPanoCard("grid") });
+        if (panoHidden.indexOf("agents") >= 0)
+            items.push({ "label": I18n.trFor("kotaBar", "Agents"), "iconName": "smart_toy", "action": () => root.showPanoCard("agents") });
+        return items;
+    }
+    // A limit card's account steps through the accounts in the Limit tab's order (the helper's); the
+    // other cards' accounts stay
+    function stepPanoAccount(cardId, step) {
         const ids = limitIds;
         if (ids.length === 0)
             return;
-        const at = ids.indexOf(accountId(panoProvider));
-        panoAccount = ids[((at < 0 ? 0 : at + step) % ids.length + ids.length) % ids.length];
-        saveData("panoAccount", panoAccount);
+        const at = ids.indexOf(accountId(panoProviderFor(cardId)));
+        const map = Object.assign({}, panoAccounts);
+        map[cardId] = ids[((at < 0 ? 0 : at + step) % ids.length + ids.length) % ids.length];
+        setPanoAccounts(map);
     }
     function resetPano() {
         cancelPanoDrag();
-        panoLayout = panoDefault;
-        panoAccount = "";
-        saveData("panoLayout", panoDefault);
-        saveData("panoAccount", "");
+        setPanoLayout(panoDefault);
+        setPanoAccounts({});
     }
 
     // Pano drag, as Dux's DEditableGrid: the dragged card follows the pointer (the grab offset kept),
@@ -1439,10 +1506,10 @@ PluginComponent {
         }
         return out;
     }
-    // A card has content: the limit card an account, the usage card grid data; the agents card always
+    // A card has content: a limit card an account, the usage card grid data; the agents card always
     // (it says "No agents running").
     function panoHasContent(id) {
-        return id === "limit" ? panoProvider !== null : id === "grid" ? claudeGrid !== null : true;
+        return isPanoLimit(id) ? panoProviderFor(id) !== null : id === "grid" ? claudeGrid !== null : true;
     }
     // The cards laid out outside edit mode: an empty card is not counted (it would leave a blank half or
     // a blank page). In three cards the left column already gives an empty card no room, so the layout
@@ -1451,14 +1518,19 @@ PluginComponent {
     // the saved cards has content, the fallback is the default layout without the hidden cards (the
     // saved cards in the default order, shown empty until their data arrives), not the full default
     // layout. The saved layout is never touched. Edit mode lays out the saved list, so every listed card
-    // can be moved and hidden.
+    // can be moved and removed. Four cards share the page in equal quarters, which an empty card would
+    // leave blank: they stay only while all four have content, else the cards with content are laid
+    // out as three or fewer.
     function panoEffective(ids) {
-        if (ids.length >= 3 && panoHasContent(ids[2]) && (panoHasContent(ids[0]) || panoHasContent(ids[1])))
+        if (ids.length >= 4 && ids.every(id => panoHasContent(id)))
+            return ids;
+        if (ids.length === 3 && panoHasContent(ids[2]) && (panoHasContent(ids[0]) || panoHasContent(ids[1])))
             return ids;
         const kept = ids.filter(id => panoHasContent(id));
         if (kept.length > 0)
             return kept;
-        const shown = panoDefault.filter(id => ids.indexOf(id) >= 0);
+        // the saved cards in the default order (limit cards first, in their saved order)
+        const shown = panoDefault.reduce((acc, kind) => acc.concat(ids.filter(id => (isPanoLimit(id) ? "limit" : id) === kind)), []);
         return shown.length > 0 ? shown : panoDefault;
     }
     readonly property var panoBase: editMode ? panoLayout : panoEffective(panoLayout)
@@ -1473,15 +1545,18 @@ PluginComponent {
         panoDropId = "";
     }
 
-    // Where each Pano card sits: { id: { x, y, w, h } }. 3 cards: [0] top left, [1] below it, [2] right
-    // at full height (the default look); 2 cards: left and right at full height; 1 card: the whole page.
+    // Where each Pano card sits: { id: { x, y, w, h } }. 4 cards: equal quarters, column by column ([0]
+    // top left, [1] below it, [2] top right, [3] below it), each half the page less the gap. 3 cards:
+    // [0] top left, [1] below it, [2] right at full height (the default look); 2 cards: left and right
+    // at full height; 1 card: the whole page.
     // In the left column a limit or usage card keeps its natural height (an absent one takes none, as a
     // Column skips a hidden child); the agents card takes what is left. Below two natural cards the
     // rest stays empty, as it always did. On a short page the top card gives way so the bottom one keeps
     // its least height (`minimum`: a usage grid of the smallest readable squares, the agents title and
     // one row): the top card takes at most page − that − the gap, and no card's height goes below zero.
-    // The limit card is the exception, so its rows never spill onto the card below: its least height is
-    // its compact height (window rows without their detail line), which it keeps while the page has it.
+    // A limit card (any of them) is the exception, so its rows never spill onto the card below: its
+    // least height is its compact height (window rows without their detail line), which it keeps while
+    // the page has it.
     // The order of giving way: the limit card's full height, then the other card down to its least
     // height, then the limit card down to its compact height, last the other card below its least
     // height (a usage grid's squares shrink to fit; the agents card shows fewer rows). So with the limit
@@ -1495,14 +1570,20 @@ PluginComponent {
         } else if (ids.length === 2) {
             out[ids[0]] = { "x": 0, "y": 0, "w": leftWidth, "h": height };
             out[ids[1]] = { "x": rightX, "y": 0, "w": leftWidth, "h": height };
-        } else if (ids.length >= 3) {
+        } else if (ids.length >= 4) {
+            const h = Math.max(0, (height - s) / 2);
+            out[ids[0]] = { "x": 0, "y": 0, "w": leftWidth, "h": h };
+            out[ids[1]] = { "x": 0, "y": h + s, "w": leftWidth, "h": h };
+            out[ids[2]] = { "x": rightX, "y": 0, "w": leftWidth, "h": h };
+            out[ids[3]] = { "x": rightX, "y": h + s, "w": leftWidth, "h": h };
+        } else if (ids.length === 3) {
             const a = ids[0], b = ids[1];
             const na = a === "agents" ? 1 : natural(a), nb = b === "agents" ? 1 : natural(b);
             const gap = na > 0 && nb > 0 ? s : 0;
             const avail = height - gap;
             const ma = na > 0 ? minimum(a) : 0, mb = nb > 0 ? minimum(b) : 0;
-            // A card's floor: only the limit card has one (its compact height, as far as the page goes)
-            const floor = (id, m) => id === "limit" ? Math.min(m, Math.max(0, avail)) : 0;
+            // A card's floor: only a limit card has one (its compact height, as far as the page goes)
+            const floor = (id, m) => isPanoLimit(id) ? Math.min(m, Math.max(0, avail)) : 0;
             // A natural-height card beside another: its natural height, giving way down to its floor
             // so that the other keeps its least height
             const fit = (n, f, otherMin) => Math.max(0, Math.min(n, Math.max(avail - otherMin, f)));
@@ -1510,8 +1591,10 @@ PluginComponent {
             if (a === "agents") {
                 hb = fit(nb, floor(b, mb), ma);
                 ha = Math.max(0, avail - hb);
-            } else if (b === "limit") {
-                // The limit card below the usage grid is sized first, so the grid gives way first
+            } else if (isPanoLimit(b) && !isPanoLimit(a)) {
+                // A limit card below the usage grid is sized first, so the grid gives way first. Two
+                // limit cards take the branch below: the top one gives way down to its compact height
+                // so the bottom one keeps its own.
                 hb = fit(nb, floor(b, mb), ma);
                 ha = Math.max(0, Math.min(na, avail - hb));
             } else {
@@ -2658,48 +2741,52 @@ PluginComponent {
             iconSize: Theme.iconSizeSmall
             iconName: "close"
             iconColor: Theme.error
-            tooltipText: I18n.trFor("kotaBar", "Hide")
-            onClicked: root.hidePanoCard(slot.cardId)
+            // A limit card is removed for good; the usage and agents cards are hidden (Add card brings them back)
+            tooltipText: root.isPanoLimit(slot.cardId) ? I18n.trFor("kotaBar", "Remove") : I18n.trFor("kotaBar", "Hide")
+            onClicked: root.removePanoCard(slot.cardId)
         }
     }
 
     // Edit mode bar (the Pano's), in the tab bar's place at its height (Dux's DashEditControls): the
-    // title and the hidden cards to bring back on the left, Reset to default and Finish on the right. Too
-    // narrow for every label, the two buttons keep only their icons, as Dux's edit controls do.
+    // title on the left; Add card, Reset to default and Finish on the right. Add card opens Dux's own
+    // add menu (CcMenu, as DashWidgetGrid's Add widget does) and is off at panoMax cards. Too narrow for
+    // every label, the buttons keep only their icons, as Dux's edit controls do.
     component EditBar: Item {
         id: eb
+        // The panel's transient surface tracker (Dux's DPopout), so the menu's own window keeps the
+        // panel open while it is up
+        property var surfaceTracker: null
+        readonly property string addText: I18n.trFor("kotaBar", "Add card")
         readonly property string resetText: I18n.trFor("kotaBar", "Reset to default")
         readonly property string finishText: I18n.trFor("kotaBar", "Finish")
-        readonly property bool iconOnly: lead.implicitWidth + Theme.spacingM + resetProbe.implicitWidth + ends.spacing + finishProbe.implicitWidth > width
+        readonly property bool iconOnly: title.implicitWidth + Theme.spacingM + addProbe.implicitWidth + ends.spacing + resetProbe.implicitWidth + ends.spacing + finishProbe.implicitWidth > width
+        onVisibleChanged: if (!visible) addMenu.close()
 
-        Row {
-            id: lead
+        StyledText {
+            id: title
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingS
+            text: I18n.trFor("kotaBar", "Edit dashboard")
+            font.pixelSize: Theme.fontSizeLarge
+            font.weight: Font.Medium
+            color: Theme.surfaceText
+        }
 
-            StyledText {
-                text: I18n.trFor("kotaBar", "Edit dashboard")
-                font.pixelSize: Theme.fontSizeLarge
-                font.weight: Font.Medium
-                color: Theme.surfaceText
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Repeater {
-                model: root.panoHidden
-                DButton {
-                    required property string modelData
-                    variant: "tonal"
-                    buttonHeight: Theme.buttonHeightXS
-                    iconName: "add"
-                    text: root.panoCardName(modelData)
-                    anchors.verticalCenter: parent.verticalCenter
-                    onClicked: root.showPanoCard(modelData)
-                }
-            }
+        CC.CcMenu {
+            id: addMenu
+            transientSurfaceTracker: eb.surfaceTracker
+            items: root.panoAddItems
         }
 
         // Label widths, measured on hidden copies (opacity, so their rows still lay out)
+        DButton {
+            id: addProbe
+            z: -1
+            opacity: 0
+            enabled: false
+            iconName: "add"
+            text: eb.addText
+        }
         DButton {
             id: resetProbe
             z: -1
@@ -2724,6 +2811,16 @@ PluginComponent {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spacingS
 
+            DButton {
+                id: addButton
+                iconName: "add"
+                text: eb.iconOnly ? "" : eb.addText
+                tooltipText: eb.iconOnly ? eb.addText : null
+                backgroundColor: Theme.secondaryContainer
+                textColor: Theme.onSecondaryContainer
+                enabled: root.panoCanAdd
+                onClicked: addMenu.openAt(addButton)
+            }
             DButton {
                 variant: "outlined"
                 iconName: "settings_backup_restore"
@@ -2801,28 +2898,12 @@ PluginComponent {
                     editable: root.currentTab === "pano"
                     onEditRequested: root.editMode = true
 
-                    // Running and waiting agents (workers included) as a badge on the Agent tab's icon. Dux's
-                    // navigation bar has no badge of its own, so it sits over the bar at the icon's top right
-                    // corner, placed the way the bar lays out its items (equal widths, centered as a group).
-                    DBadge {
-                        readonly property int count: root.runningNodes().length
-                        readonly property int tab: root.tabIds.indexOf("agent")
-                        readonly property real itemW: Math.max(Theme.navigationItemMinWidth, (nav.width - nav.spacing * (nav.count - 1)) / Math.max(1, nav.count))
-                        readonly property real groupX: Math.max(0, (nav.width - nav.count * itemW - nav.spacing * (nav.count - 1)) / 2)
-                        readonly property int slot: I18n.isRtl ? nav.count - 1 - tab : tab
-                        readonly property real iconRight: groupX + slot * (itemW + nav.spacing) + (itemW + Theme.iconSize) / 2
-                        readonly property real iconTop: Theme.navigationVerticalPadding + (Theme.navigationIndicatorHeight - Theme.iconSize) / 2
-                        visible: count > 0 && tab >= 0
-                        text: String(count)
-                        x: Math.round(iconRight - height / 2)
-                        y: Math.round(iconTop - height / 2)
-                        z: 1
-                    }
                 }
 
                 EditBar {
                     anchors.fill: parent
                     visible: root.editMode
+                    surfaceTracker: pop.parentPopout ? pop.parentPopout.transientSurfaceTracker || null : null
                 }
             }
 
@@ -2856,16 +2937,23 @@ PluginComponent {
                     readonly property real gridHeight: root.claudeGrid !== null ? root.usageHeight(root.usageCellSize(root.cardWidth, Theme.iconSizeLarge, 1e6, false), false) : 0
                     readonly property real naturalHeight: Math.max(root.minPageHeight, limitHeight + gridHeight + (limitHeight > 0 && gridHeight > 0 ? Theme.spacingM : 0))
                     readonly property real pageHeight: Math.min(naturalHeight, pageBox.maxHeight)
-                    // In the layout the limit card asks for the shown account's own height (another
-                    // account can have more windows); the page around it keeps its size. Its heights
-                    // are measured on probes, as the shown card itself turns compact in a short slot.
+                    // In the layout a limit card asks for its own account's height (another account can
+                    // have more windows); the page around it keeps its size. Its heights are measured on
+                    // probes, as the shown card itself turns compact in a short slot.
+                    function cardLimitHeight(id, compact) {
+                        const i = root.panoLimitIds.indexOf(id);
+                        // count is read so the layout is worked out again once the probes exist
+                        const probe = i >= 0 && i < limitProbes.count ? limitProbes.itemAt(i) : null;
+                        const m = probe ? probe.item : null;
+                        return m && root.panoProviderFor(id) !== null ? (compact ? m.compactHeight : m.fullHeight) : 0;
+                    }
                     function natural(id) {
-                        return id === "limit" ? (root.panoProvider !== null ? limitFullProbe.naturalHeight : 0)
+                        return root.isPanoLimit(id) ? panoPage.cardLimitHeight(id, false)
                              : id === "grid" ? panoPage.gridHeight : 0;
                     }
                     function minimum(id) {
                         return id === "grid" ? root.usageMinHeight : id === "agents" ? panoAgents.minHeight
-                             : id === "limit" ? (root.panoProvider !== null ? limitCompactProbe.naturalHeight : 0)
+                             : root.isPanoLimit(id) ? panoPage.cardLimitHeight(id, true)
                              : natural(id);
                     }
                     readonly property var rects: root.panoRects(root.panoShown, width, pageHeight, root.cardWidth, panoPage.natural, panoPage.minimum)
@@ -2880,21 +2968,39 @@ PluginComponent {
                         width: root.cardWidth
                         p: root.panoDefaultProvider || ({ id: "", name: "", windows: [] })
                     }
-                    // The shown account's limit card at its layout width: full and compact heights
-                    ProviderCard {
-                        id: limitFullProbe
-                        opacity: 0
-                        enabled: false
-                        width: root.cardWidth
-                        p: root.panoProvider || ({ id: "", name: "", windows: [] })
-                    }
-                    ProviderCard {
-                        id: limitCompactProbe
-                        opacity: 0
-                        enabled: false
-                        width: root.cardWidth
-                        compactRows: true
-                        p: root.panoProvider || ({ id: "", name: "", windows: [] })
+                    // Each limit card's account at the layout width: full and compact heights. One per
+                    // possible limit card (a fixed list, so they are not rebuilt as the layout changes),
+                    // built only while that card is in the layout.
+                    Repeater {
+                        id: limitProbes
+                        model: root.panoLimitIds
+                        Loader {
+                            id: probe
+                            required property string modelData
+                            active: root.panoLayout.indexOf(modelData) >= 0
+                            sourceComponent: Component {
+                                Item {
+                                    readonly property var p: root.panoProviderFor(probe.modelData) || ({ id: "", name: "", windows: [] })
+                                    readonly property real fullHeight: fullProbe.naturalHeight
+                                    readonly property real compactHeight: compactProbe.naturalHeight
+                                    ProviderCard {
+                                        id: fullProbe
+                                        opacity: 0
+                                        enabled: false
+                                        width: root.cardWidth
+                                        p: parent.p
+                                    }
+                                    ProviderCard {
+                                        id: compactProbe
+                                        opacity: 0
+                                        enabled: false
+                                        width: root.cardWidth
+                                        compactRows: true
+                                        p: parent.p
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Where the dragged card will land (DEditableGrid's placeholder): the slot under the
@@ -2952,49 +3058,62 @@ PluginComponent {
                         }
                     }
 
-                    PanoSlot {
-                        id: limitSlot
-                        cardId: "limit"
-                        rects: panoPage.rects
-                        baseRects: panoPage.baseRects
+                    // The limit cards: one slot per possible limit card id (a fixed list, so a layout
+                    // change never rebuilds a slot and the drag's glide survives the drop); a slot whose
+                    // card is not in the layout has no place and stays hidden, its card not built.
+                    Repeater {
+                        model: root.panoLimitIds
+                        PanoSlot {
+                            id: limitSlot
+                            required property string modelData
+                            cardId: modelData
+                            rects: panoPage.rects
+                            baseRects: panoPage.baseRects
+                            readonly property var provider: root.panoProviderFor(cardId)
 
-                        ProviderCard {
-                            id: limitCard
-                            width: parent.width
-                            height: parent.height
-                            visible: root.panoProvider !== null
-                            p: root.panoProvider || ({ id: "", name: "", windows: [] })
-                            // Shorter than its full height: rows without detail lines (the layout keeps
-                            // at least that height); the clip only guards a page shorter than even that
-                            compactRows: height < limitFullProbe.naturalHeight - 0.5
-                            clip: true
-                            editing: root.editMode
-                            headInset: limitSlot.headInset
-                        }
-                        // Edit mode: the account shown, picked with arrows on the title line (in the
-                        // Limit tab's order), as the usage grid switches periods
-                        Row {
-                            z: 5
-                            visible: root.editMode && root.providers.length > 1
-                            anchors.right: parent.right
-                            anchors.rightMargin: Theme.spacingS
-                            y: Theme.spacingM + (limitCard.titleHeight - height) / 2
-                            spacing: Theme.spacingXS
-                            DActionButton {
-                                buttonSize: Theme.buttonHeightXS
-                                iconSize: Theme.iconSizeSmall
-                                iconName: "chevron_left"
-                                iconColor: Theme.onSurfaceVariant
-                                tooltipText: I18n.trFor("kotaBar", "Previous account")
-                                onClicked: root.stepPanoAccount(-1)
+                            Loader {
+                                id: limitCard
+                                anchors.fill: parent
+                                active: root.panoLayout.indexOf(limitSlot.cardId) >= 0
+                                visible: limitSlot.provider !== null
+                                sourceComponent: Component {
+                                    ProviderCard {
+                                        p: limitSlot.provider || ({ id: "", name: "", windows: [] })
+                                        // Shorter than its full height: rows without detail lines (the layout
+                                        // keeps at least that height); the clip only guards a page shorter
+                                        // than even that
+                                        compactRows: height < panoPage.cardLimitHeight(limitSlot.cardId, false) - 0.5
+                                        clip: true
+                                        editing: root.editMode
+                                        headInset: limitSlot.headInset
+                                    }
+                                }
                             }
-                            DActionButton {
-                                buttonSize: Theme.buttonHeightXS
-                                iconSize: Theme.iconSizeSmall
-                                iconName: "chevron_right"
-                                iconColor: Theme.onSurfaceVariant
-                                tooltipText: I18n.trFor("kotaBar", "Next account")
-                                onClicked: root.stepPanoAccount(1)
+                            // Edit mode: this card's account, picked with arrows on the title line (in
+                            // the Limit tab's order), as the usage grid switches periods
+                            Row {
+                                z: 5
+                                visible: root.editMode && root.providers.length > 1
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacingS
+                                y: Theme.spacingM + ((limitCard.item ? limitCard.item.titleHeight : 0) - height) / 2
+                                spacing: Theme.spacingXS
+                                DActionButton {
+                                    buttonSize: Theme.buttonHeightXS
+                                    iconSize: Theme.iconSizeSmall
+                                    iconName: "chevron_left"
+                                    iconColor: Theme.onSurfaceVariant
+                                    tooltipText: I18n.trFor("kotaBar", "Previous account")
+                                    onClicked: root.stepPanoAccount(limitSlot.cardId, -1)
+                                }
+                                DActionButton {
+                                    buttonSize: Theme.buttonHeightXS
+                                    iconSize: Theme.iconSizeSmall
+                                    iconName: "chevron_right"
+                                    iconColor: Theme.onSurfaceVariant
+                                    tooltipText: I18n.trFor("kotaBar", "Next account")
+                                    onClicked: root.stepPanoAccount(limitSlot.cardId, 1)
+                                }
                             }
                         }
                     }
