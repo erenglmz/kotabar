@@ -281,6 +281,19 @@ class CollectTests(Tmp):
         self.assertNotIn("claude-sub:a3", self.store["running"])
         self.assertEqual(v["running_count"], 1)   # only the busy session itself
 
+    def test_running_agent_skips_ended_starters_up_to_a_running_one(self):
+        """Levels 1 and 2 hand off and end; level 3 still runs: it hangs under the session, not loose."""
+        self.store = {}
+        self.session("busy")
+        self.chain_sub("h1", finished=True)
+        self.chain_sub("h2", parent="h1", finished=True)
+        self.chain_sub("h3", parent="h2")
+        self.chain_sub("h4", parent="h3")
+        agents.collect(self.store, self.f.deps())
+        run = self.store["running"]
+        self.assertEqual(run["claude-sub:h3"]["parent"], "claude:S1")
+        self.assertEqual(run["claude-sub:h4"]["parent"], "claude-sub:h3")
+
     def test_killed_subagent_ends_at_once_from_the_session_log(self):
         """A subagent stopped by its session never writes `finished`; the session log gets a
         <task-notification> with its tool-use id and status killed."""

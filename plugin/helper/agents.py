@@ -758,8 +758,14 @@ def collect(store, deps=None, force=False):
             finished = sub_ended(aid)
             # Nested agents hang under the agent that started them (meta `parentAgentId`), not all
             # under the session: a chain shows as a chain
-            parent_aid = meta.get("parentAgentId")
-            parent = f"claude-sub:{parent_aid}" if parent_aid in by_aid and parent_aid != aid else root["id"]
+            # A starter that has ended is skipped: the node hangs under its nearest running ancestor (a
+            # chain whose upper levels handed off and ended stays tied to its session, not loose)
+            parent, up, hops = root["id"], meta.get("parentAgentId"), 0
+            while up in by_aid and up != aid and by_aid[up][0] is not None and hops < ANCESTOR_DEPTH:
+                if not sub_ended(up):
+                    parent = f"claude-sub:{up}"
+                    break
+                up, hops = by_aid[up][0].get("parentAgentId"), hops + 1
             node = _node("claude-sub", f"claude-sub:{aid}", name=meta.get("description"),
                          model=sinfo.get("model") or meta.get("model") or None, effort=sinfo.get("effort"),
                          status="done" if finished else "running",
