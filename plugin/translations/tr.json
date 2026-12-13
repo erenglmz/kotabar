@@ -468,6 +468,6 @@
         "History could not be read": "Geçmiş okunamadı"
     },
     "from %1 of %2 days": {
-        "from %1 of %2 days": "%2 günün %1'inden"
+        "from %1 of %2 days": "%1/%2 günden"
     }
 }
