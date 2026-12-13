@@ -1360,6 +1360,8 @@ PluginComponent {
     // (PluginService save/loadPluginData).
     property bool editMode: false
     readonly property bool motion: !SettingsData.reduceMotion && Theme.currentAnimationSpeed !== SettingsData.AnimationSpeed.None
+    // How far a dragged card is drawn toward the slot it would settle into (0: follows the pointer only)
+    readonly property real panoPull: 0.45
     // The one edit-mode motion value with no Dux counterpart: Dux has no scale for a dragged item
     // (Theme only has enter/press scales, pressScale, popupEnterScale…, all below 1). A dragged Pano
     // card is lifted by this much, kept tiny.
@@ -2490,9 +2492,11 @@ PluginComponent {
         visible: rect !== null
         x: dragging ? root.panoDragX : (rect ? rect.x : 0)
         y: dragging ? root.panoDragY : (rect ? rect.y : 0)
-        // While dragged the card keeps its own slot's size; dropped, it takes the new slot's
-        width: dragging && baseRect ? baseRect.w : (rect ? rect.w : 0)
-        height: dragging && baseRect ? baseRect.h : (rect ? rect.h : 0)
+        // While dragged the card previews the size of the slot it would settle into (the target, else
+        // its own), so it already fits where it is going; dropped, it keeps that slot's size
+        readonly property var dragRect: dragging ? (baseRects[root.panoDropId] || baseRect) : null
+        width: dragRect ? dragRect.w : (rect ? rect.w : 0)
+        height: dragRect ? dragRect.h : (rect ? rect.h : 0)
         z: lifted ? 10 : 0
         scale: dragging ? root.editLiftScale : 1
 
@@ -2519,8 +2523,9 @@ PluginComponent {
                 easing.bezierCurve: Theme.expressiveCurves.expressiveDefaultSpatial
             }
         }
+        // Size animates while held too: the preview grows and shrinks smoothly between slots
         Behavior on width {
-            enabled: slot.animate
+            enabled: root.editMode && root.motion
             NumberAnimation {
                 duration: Theme.expressiveDurations["expressiveFastSpatial"]
                 easing.type: Easing.BezierSpline
@@ -2528,7 +2533,7 @@ PluginComponent {
             }
         }
         Behavior on height {
-            enabled: slot.animate
+            enabled: root.editMode && root.motion
             NumberAnimation {
                 duration: Theme.expressiveDurations["expressiveFastSpatial"]
                 easing.type: Easing.BezierSpline
@@ -2566,14 +2571,22 @@ PluginComponent {
                 settle.stop();
                 held = true;
                 lifted = true;
-                root.panoDragX = dragOrigin.x + p.x - dragStart.x;
-                root.panoDragY = dragOrigin.y + p.y - dragStart.y;
                 root.panoDragId = slot.cardId;
             }
-            root.panoDragX = dragOrigin.x + p.x - dragStart.x;
-            root.panoDragY = dragOrigin.y + p.y - dragStart.y;
             // the slot under the pointer (in the saved layout) is the target; its own slot or none: back
             root.panoDropId = root.panoCardAt(slot.baseRects, p.x, p.y, slot.cardId);
+            // Magnetic: the card stays inside the page and is drawn part of the way toward the slot it
+            // would settle into (the target, else its own), so it never floats loose between slots
+            const w = slot.width, h = slot.height, page = slot.parent;
+            let x = Math.max(0, Math.min(page.width - w, dragOrigin.x + p.x - dragStart.x));
+            let y = Math.max(0, Math.min(page.height - h, dragOrigin.y + p.y - dragStart.y));
+            const t = slot.baseRects[root.panoDropId] || slot.baseRect;
+            if (t) {
+                x += (t.x + (t.w - w) / 2 - x) * root.panoPull;
+                y += (t.y + (t.h - h) / 2 - y) * root.panoPull;
+            }
+            root.panoDragX = x;
+            root.panoDragY = y;
         }
         // Dropped (swap) or canceled (back): either way the card glides from the pointer into its slot
         function letGo(drop) {
