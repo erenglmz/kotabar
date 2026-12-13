@@ -20,6 +20,7 @@ Card {
     readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
     readonly property bool detailed: wide && tall
     readonly property var models: UsageData.modelTotals(kota?.currentUsageDays ?? [])
+    readonly property var coverage: UsageData.modelCoverage(kota?.currentUsageDays ?? [])
     readonly property real total: models.reduce((sum, row) => sum + row.tokens, 0)
     readonly property int maxRows: 5
     readonly property var rows: {
@@ -126,6 +127,17 @@ Card {
                     }
                 }
             }
+        }
+
+        // Some days of the period have no model split (stored before it was recorded): the shares
+        // are of the days that do, and the card says how many those are
+        StyledText {
+            width: parent.width
+            visible: card.models.length > 0 && card.coverage.known < card.coverage.used
+            text: I18n.trFor("kotaBar", "from %1 of %2 days").arg(card.coverage.known).arg(card.coverage.used)
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.mutedColor
+            elide: Text.ElideRight
         }
     }
 }

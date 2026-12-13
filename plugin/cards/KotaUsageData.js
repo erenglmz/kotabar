@@ -58,17 +58,29 @@ function totals(cells) {
     };
 }
 
+function hasModelSplit(cell) {
+    const byModel = cell?.by_model;
+    if (!byModel || typeof byModel !== "object" || Array.isArray(byModel))
+        return false;
+    const entries = Object.entries(byModel);
+    return entries.length > 0 && !entries.some(([id, tokens]) => !id || !isCount(tokens));
+}
+
+// Used days of the period and how many of them carry a model split: { used, known }
+function modelCoverage(cells) {
+    const used = cells.filter(cell => cell?.state === "used");
+    return {used: used.length, known: used.filter(hasModelSplit).length};
+}
+
 function modelTotals(cells) {
     const totals = new Map();
     for (const cell of cells) {
         if (cell?.state !== "used")
             continue;
-        const byModel = cell.by_model;
-        if (!byModel || typeof byModel !== "object" || Array.isArray(byModel))
-            return [];
-        const entries = Object.entries(byModel);
-        if (!entries.length || entries.some(([id, tokens]) => !id || !isCount(tokens)))
-            return [];
+        // A day without a valid split is left out; modelCoverage() says how many days that leaves
+        if (!hasModelSplit(cell))
+            continue;
+        const entries = Object.entries(cell.by_model);
         for (const [id, tokens] of entries)
             totals.set(id, (totals.get(id) ?? 0) + tokens);
     }
