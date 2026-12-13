@@ -2312,6 +2312,7 @@ PluginComponent {
 
     // ---------- Agent tab ----------
     property string agentSel: ""            // the node whose details are open
+    property string agentHover: ""          // the node under the pointer: its details show while nothing is picked
     // Leaves take consecutive columns and parents sit over their children. A child of a hidden
     // agent starts a new tree. Units: columns and depth levels.
     readonly property var agentLayout: {
@@ -2343,11 +2344,12 @@ PluginComponent {
         return { "nodes": nodes, "branches": branches, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
     }
     readonly property var agentSelNode: {
-        if (!agentSel)
+        const id = agentSel || agentHover;
+        if (!id)
             return null;
         // The list can also select idle and recently finished agents.
-        const hit = flatten(agTree, 0).find(r => r.node.id === agentSel);
-        return hit ? hit.node : agFresh.find(n => n.id === agentSel) || null;
+        const hit = flatten(agTree, 0).find(r => r.node.id === id);
+        return hit ? hit.node : agFresh.find(n => n.id === id) || null;
     }
     function nodeColor(n) {
         if (n.status === "done")
@@ -3247,21 +3249,14 @@ PluginComponent {
                 TabPage {
                     tabId: "agent"
 
-                    Row {
+                    // One full-width space: the forest of running agents, scaled down to fit
+                    Item {
                         width: parent.width
                         height: parent.height
-                        spacing: Theme.spacingM
-
-                        AgentCard {
-                            width: Math.round((parent.width - parent.spacing) / 2)
-                            height: parent.height
-                            inAgentTab: true
-                            selectable: true
-                        }
 
                         StyledRect {
                             id: space
-                            width: parent.width - parent.spacing - Math.round((parent.width - parent.spacing) / 2)
+                            width: parent.width
                             height: parent.height
                             radius: Theme.cornerRadius
                             color: Theme.chipSurface
@@ -3270,22 +3265,28 @@ PluginComponent {
                             readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
                             readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
                             readonly property real labelLineH: labelMeasure.implicitHeight
-                            readonly property real labelH: labelLineH * 3 + Theme.spacingXS * 2
+                            // A node is labeled with its task only; model, account and the rest show on hover
+                            readonly property real labelH: labelLineH
                             readonly property real rowH: nodeSize + Theme.spacingXS + labelH + Theme.spacingL * 2
                             readonly property real worldW: root.agentLayout.cols * colW
                             readonly property real worldH: root.agentLayout.levels * rowH
                             property real panX: 0
                             property real panY: 0
                             property bool moved: false
+                            // No zoom by hand: a forest larger than the space is scaled down to fit, to at
+                            // most half size; past that the rest is reached by dragging.
+                            readonly property real fitScale: Math.max(0.5, Math.min(1, (width - Theme.spacingL * 2) / Math.max(1, worldW),
+                                                                                    (height - Theme.spacingL * 2) / Math.max(1, worldH)))
 
-                            // Always 1:1. A forest smaller than the space sits in its middle; a larger one
-                            // starts at the top left with a margin, the rest is reached by dragging.
+                            // A forest that fits sits in the middle; a larger one starts at the top left with a margin
                             function fit() {
                                 const m = Theme.spacingL;
-                                panX = Math.round(worldW + m * 2 <= width ? (width - worldW) / 2 : m);
-                                panY = Math.round(worldH + m * 2 <= height ? (height - worldH) / 2 : m);
+                                const w = worldW * fitScale, h = worldH * fitScale;
+                                panX = Math.round(w + m * 2 <= width ? (width - w) / 2 : m);
+                                panY = Math.round(h + m * 2 <= height ? (height - h) / 2 : m);
                                 moved = false;
                             }
+                            onFitScaleChanged: if (!moved) Qt.callLater(fit)
                             onWorldWChanged: if (!moved) Qt.callLater(fit)
                             onWorldHChanged: if (!moved) Qt.callLater(fit)
                             onWidthChanged: if (!moved) Qt.callLater(fit)
@@ -3371,6 +3372,8 @@ PluginComponent {
                                 id: world
                                 x: space.panX
                                 y: space.panY
+                                scale: space.fitScale
+                                transformOrigin: Item.TopLeft
                                 width: space.worldW
                                 height: space.worldH
 
@@ -3442,34 +3445,12 @@ PluginComponent {
                                                 font.pixelSize: Theme.fontSizeSmall
                                                 color: Theme.surfaceText
                                             }
-                                            StyledText {
-                                                width: parent.width
-                                                height: space.labelLineH
-                                                horizontalAlignment: Text.AlignHCenter
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                                wrapMode: Text.NoWrap
-                                                textFormat: Text.PlainText
-                                                text: [slot.node.model_label || slot.node.model, slot.node.effort].filter(x => x).join(" · ")
-                                                font.pixelSize: Theme.fontSizeSmall
-                                                color: Theme.surfaceVariantText
-                                            }
-                                            StyledText {
-                                                width: parent.width
-                                                height: space.labelLineH
-                                                horizontalAlignment: Text.AlignHCenter
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                                wrapMode: Text.NoWrap
-                                                textFormat: Text.PlainText
-                                                text: root.nodeAccountName(slot.node)
-                                                font.pixelSize: Theme.fontSizeSmall
-                                                color: root.nodeColor(slot.node)
-                                            }
                                         }
                                         MouseArea {
                                             anchors.fill: dot
                                             cursorShape: Qt.PointingHandCursor
+                                            hoverEnabled: true
+                                            onContainsMouseChanged: root.agentHover = containsMouse ? slot.node.id : (root.agentHover === slot.node.id ? "" : root.agentHover)
                                             onClicked: root.agentSel = root.agentSel === slot.node.id ? "" : slot.node.id
                                         }
                                     }
