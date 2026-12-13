@@ -30,6 +30,7 @@ and closed (`seen.json`) it is removed from the list (no "recently finished" his
 import glob
 import json
 import os
+import re
 import time
 
 import accounts
@@ -44,7 +45,7 @@ CHUNK = 1 << 20              # log read chunk
 ROUND_BUDGET = 32 << 20      # max bytes read from one log per round; the rest in the next round
 MAX_LINE = 8 << 20           # longer lines (huge tool output) are skipped without loading them into memory
 ANCESTOR_DEPTH = 32
-TRANSCRIPT_CACHE_V = 3       # logs are reread when the cache format changes (2: prompt markers, 3: title)
+TRANSCRIPT_CACHE_V = 4       # logs are reread when the cache format changes (2: prompt markers, 3: title, 4: task ends)
 PROMPT_MARKS = 30            # last prompt markers kept (per-turn token counter)
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -285,6 +286,27 @@ def _claude_line(x, cache):
         cache["effort"] = eff
 
 
+# A background agent's end, as Claude Code tells the agent that started it: a <task-notification> in
+# that agent's log with the Agent call's tool-use id and the end (completed, killed, failed)
+_TASK_END = re.compile(r"<tool-use-id>\s*([A-Za-z0-9_-]+)\s*</tool-use-id>.*?<status>\s*([a-z_]+)\s*</status>", re.S)
+TASK_ENDS_KEPT = 200
+
+
+def _task_ends(line, cache):
+    if "task-notification" not in line:
+        return
+    # The log stores the notification as JSON text: undo its escaping of < > first
+    text = line.replace("\\u003c", "<").replace("\\u003e", ">")
+    ends = cache.setdefault("task_ends", {})
+    for block in text.split("<task-notification>")[1:]:     # one notification at a time: no cross pairing
+        block = block.split("</task-notification>", 1)[0]
+        for tid, status in _TASK_END.findall(block):
+            if status != "running":
+                ends[tid] = status
+    while len(ends) > TASK_ENDS_KEPT:
+        ends.pop(next(iter(ends)))
+
+
 def scan_claude_transcript(path, cache):
     """Read from where it left off. cache: offset, tokens, last_id, last_tok, model, effort, first_ts, last_ts,
     prompts ([time, total at that moment], latest prompts)."""
@@ -295,6 +317,7 @@ def scan_claude_transcript(path, cache):
         if not raw:
             continue
         line = raw.decode("utf-8", errors="replace")
+        _task_ends(line, cache)
         hot = ('"usage"' in line) or ('"effort"' in line) or ("first_ts" not in cache and '"timestamp"' in line) \
             or (('"type":"user"' in line or '"type": "user"' in line) and '"tool_result"' not in line) \
             or '"aiTitle"' in line or '"customTitle"' in line
@@ -693,6 +716,13 @@ def collect(store, deps=None, force=False):
         subs = deps.subagents(sid)
         by_aid = {aid: (meta, tpath, mpath) for aid, meta, tpath, mpath in subs}
         ended = {}
+        # Ends reported to the session and to every subagent (a nested agent is reported to its starter)
+        task_ends = dict(info.get("task_ends") or {})
+        sub_infos = {}
+        for aid, meta, tpath, mpath in subs:
+            if meta is not None:
+                sub_infos[aid] = scan_claude_transcript(tpath, _cache("transcripts", tpath, now))
+                task_ends.update(sub_infos[aid].get("task_ends") or {})
 
         def sub_ended(aid, seen=()):
             """Has this subagent ended? Its own `finished` mark; a long silence with the main session
@@ -702,7 +732,8 @@ def collect(store, deps=None, force=False):
             if aid in ended:
                 return ended[aid]
             meta, tpath, mpath = by_aid[aid]
-            if meta.get("finished") is True:
+            # Stopped (killed) agents never write `finished`; the agent that started them is told
+            if meta.get("finished") is True or meta.get("toolUseId") in task_ends:
                 ended[aid] = True
                 return True
             mt = deps.mtime(tpath) or deps.mtime(mpath)
@@ -723,7 +754,7 @@ def collect(store, deps=None, force=False):
                 if old is not None:
                     live[old["id"]] = old
                 continue
-            sinfo = scan_claude_transcript(tpath, _cache("transcripts", tpath, now))
+            sinfo = sub_infos[aid]
             finished = sub_ended(aid)
             # Nested agents hang under the agent that started them (meta `parentAgentId`), not all
             # under the session: a chain shows as a chain

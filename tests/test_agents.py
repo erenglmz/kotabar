@@ -281,6 +281,23 @@ class CollectTests(Tmp):
         self.assertNotIn("claude-sub:a3", self.store["running"])
         self.assertEqual(v["running_count"], 1)   # only the busy session itself
 
+    def test_killed_subagent_ends_at_once_from_the_session_log(self):
+        """A subagent stopped by its session never writes `finished`; the session log gets a
+        <task-notification> with its tool-use id and status killed."""
+        self.store = {}
+        self.session("busy")
+        self.chain_sub("k1")
+        self.f.subs["S1"][-1][1]["toolUseId"] = "toolu_K1"
+        self.chain_sub("k2")
+        self.f.subs["S1"][-1][1]["toolUseId"] = "toolu_K2"
+        with open(self.root_t, "a") as fh:
+            fh.write(json.dumps({"type": "attachment", "timestamp": "2026-11-17T15:59:50Z", "attachment": {
+                "content": "<task-notification>\n<task-id>x</task-id>\n<tool-use-id>toolu_K1</tool-use-id>\n"
+                           "<status>killed</status>\n</task-notification>"}}) + "\n")
+        agents.collect(self.store, self.f.deps())
+        self.assertNotIn("claude-sub:k1", self.store["running"])
+        self.assertEqual(self.store["running"]["claude-sub:k2"]["status"], "running")
+
     def test_child_still_writing_keeps_running_after_its_starter_ended(self):
         self.store = {}
         self.session("busy")
