@@ -208,10 +208,14 @@ PluginComponent {
 
     // Bar counter: single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
     // A Claude session under another session (an orchestration worker) is a worker, not a lead.
+    function agentLeads(running) {
+        return running.filter(n => n.kind === "claude" && !n.parent);
+    }
+
     function agentCountText(running) {
         if (running.length === 1)
             return shortModel(running[0]) + " · " + agentDur(running[0]);
-        const leads = running.filter(n => n.kind === "claude" && !n.parent).length;
+        const leads = agentLeads(running).length;
         const workers = running.length - leads;
         return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
     }
@@ -1435,6 +1439,12 @@ PluginComponent {
     readonly property Component agentCardComponent: Component {
         AgentCard {}
     }
+    readonly property Component agentSpaceComponent: Component {
+        AgentSpace {}
+    }
+    readonly property Component logoComponent: Component {
+        Logo {}
+    }
     readonly property Component usageCardComponent: Component {
         UsageCard {}
     }
@@ -1630,14 +1640,14 @@ PluginComponent {
             place(r, 0);
         return { "nodes": nodes, "branches": branches, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
     }
-    readonly property var agentSelNode: {
-        const id = agentSel || agentHover;
+    function agentNodeFor(id) {
         if (!id)
             return null;
         // The list can also select idle and recently finished agents.
         const hit = flatten(agTree, 0).find(r => r.node.id === id);
         return hit ? hit.node : agFresh.find(n => n.id === id) || null;
     }
+    readonly property var agentSelNode: agentNodeFor(agentSel || agentHover)
     function nodeColor(n) {
         if (n.status === "done")
             return Theme.surfaceVariantText;
@@ -1680,9 +1690,10 @@ PluginComponent {
         id: an
         required property var node
         required property real size
+        property bool selected: root.agentSel === node.id
         readonly property int tier: root.modelTier(node)
         readonly property color tint: root.nodeColor(node)
-        readonly property real stroke: root.agentSel === node.id ? Theme.outlineWidthFocused : Theme.outlineWidth
+        readonly property real stroke: selected ? Theme.outlineWidthFocused : Theme.outlineWidth
         readonly property real triangleInset: Theme.outlineWidthFocused
         readonly property real triangleWidth: size - triangleInset * 2
         readonly property real triangleHeight: triangleWidth * Math.sqrt(3) / 2
@@ -1733,13 +1744,15 @@ PluginComponent {
     }
 
     // The agent space: the forest of running agents, scaled down to fit, pannable; a node opens its
-    // details. Not on the panel in this wave (a card body later).
+    // details. The card supplies its own selection state so multiple spaces can coexist.
     component AgentSpace: StyledRect {
                             id: space
                             radius: Theme.cornerRadius
                             color: Theme.chipSurface
                             clip: true
 
+                            property var selection: root
+                            readonly property var selectedNode: root.agentNodeFor(selection.agentSel || selection.agentHover)
                             readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
                             readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
                             readonly property real labelLineH: labelMeasure.implicitHeight
@@ -1770,7 +1783,7 @@ PluginComponent {
                             onWidthChanged: if (!moved) Qt.callLater(fit)
                             onHeightChanged: if (!moved) Qt.callLater(fit)
                             onVisibleChanged: if (visible) {
-                                root.agentSel = "";
+                                selection.agentSel = "";
                                 Qt.callLater(fit);
                             }
 
@@ -1842,7 +1855,7 @@ PluginComponent {
                                     ly = mouse.y;
                                     space.moved = true;
                                 }
-                                onClicked: root.agentSel = ""
+                                onClicked: space.selection.agentSel = ""
                                 onDoubleClicked: space.fit()
                             }
 
@@ -1904,6 +1917,7 @@ PluginComponent {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             node: slot.node
                                             size: space.nodeSize
+                                            selected: space.selection.agentSel === slot.node.id
                                         }
                                         Column {
                                             anchors.top: dot.bottom
@@ -1928,8 +1942,13 @@ PluginComponent {
                                             anchors.fill: dot
                                             cursorShape: Qt.PointingHandCursor
                                             hoverEnabled: true
-                                            onContainsMouseChanged: root.agentHover = containsMouse ? slot.node.id : (root.agentHover === slot.node.id ? "" : root.agentHover)
-                                            onClicked: root.agentSel = root.agentSel === slot.node.id ? "" : slot.node.id
+                                            onContainsMouseChanged: {
+                                                if (containsMouse)
+                                                    space.selection.agentHover = slot.node.id;
+                                                else if (space.selection.agentHover === slot.node.id)
+                                                    space.selection.agentHover = "";
+                                            }
+                                            onClicked: space.selection.agentSel = dot.selected ? "" : slot.node.id
                                         }
                                     }
                                 }
@@ -1946,7 +1965,7 @@ PluginComponent {
 
                             // details of the picked node: plain text at the top left, no card of its own
                             Item {
-                                visible: root.agentSelNode !== null
+                                visible: space.selectedNode !== null
                                 anchors.left: parent.left
                                 anchors.top: parent.top
                                 anchors.margins: Theme.spacingS
@@ -1956,7 +1975,7 @@ PluginComponent {
 
                                 Column {
                                     id: detCol
-                                    readonly property var n: root.agentSelNode
+                                    readonly property var n: space.selectedNode
                                     x: Theme.spacingM
                                     y: Theme.spacingM
                                     width: parent.width - Theme.spacingM * 2

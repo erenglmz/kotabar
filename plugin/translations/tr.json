@@ -122,6 +122,18 @@
     "Agents": {
         "Agents": "Agent'lar"
     },
+    "Agent canvas": {
+        "Agent canvas": "Agent alanı"
+    },
+    "agent": {
+        "agent": "agent"
+    },
+    "%1 agent": {
+        "%1 agent": "%1 agent"
+    },
+    "%1 + %2": {
+        "%1 + %2": "%1 + %2"
+    },
     "%1 running": {
         "%1 running": "%1 çalışıyor"
     },

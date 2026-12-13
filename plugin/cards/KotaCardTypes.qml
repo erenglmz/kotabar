@@ -29,6 +29,9 @@ QtObject {
     readonly property Component agentsBody: Component {
         KotaAgentsCard {}
     }
+    readonly property Component agentsCanvasBody: Component {
+        KotaAgentsCanvasCard {}
+    }
     readonly property Component usageBody: Component {
         KotaUsageCard {}
     }
@@ -161,10 +164,24 @@ QtObject {
             "component": agentsBody,
             "w": 2,
             "h": 3,
-            "minW": 2,
-            "minH": 2,
-            "maxW": 6,
+            "minW": 1,
+            "minH": 1,
+            "maxW": 4,
             "maxH": 4,
+            "options": [DashRegistry.toneOption()],
+            "tabs": ["agent"]
+        },
+        {
+            "type": "agents-canvas",
+            "text": I18n.trFor("kotaBar", "Agent canvas"),
+            "icon": "account_tree",
+            "component": agentsCanvasBody,
+            "w": DashMetrics.defaultGridColumns,
+            "h": DashMetrics.defaultTabRows,
+            "minW": 3,
+            "minH": 3,
+            "maxW": DashMetrics.maximumGridColumns,
+            "maxH": 8,
             "options": [DashRegistry.toneOption()],
             "tabs": ["agent"]
         },
@@ -194,6 +211,8 @@ QtObject {
             return limitDefaults;
         if (tabId === "pano")
             return [{"id": "limit#1", "account": accountChoices[1]?.value ?? ""}];
+        if (tabId === "agent")
+            return [{"id": "agents-canvas#1"}];
         return null;
     }
 }
