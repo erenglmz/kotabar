@@ -888,6 +888,7 @@ PluginComponent {
                 spacing: 0
 
                 Item {
+                    id: arHeadLine
                     width: parent.width
                     height: Math.max(head.implicitHeight, meta.implicitHeight)
 
@@ -905,6 +906,10 @@ PluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         StyledText {
+                            // The model elides before it reaches the time and tokens on the right
+                            width: Math.min(implicitWidth, Math.max(0, arHeadLine.width - meta.implicitWidth - Theme.spacingS
+                                - Theme.iconSizeSmall - head.spacing - (ar.waiting ? Theme.iconSizeSmall + head.spacing : 0)))
+                            elide: Text.ElideRight
                             text: (ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude"))
                                 + (ar.node.effort ? " · " + ar.node.effort : "")
                             font.pixelSize: Theme.fontSizeMedium
@@ -936,7 +941,7 @@ PluginComponent {
                     height: Math.max(arName.implicitHeight, arAccount.implicitHeight)
                     StyledText {
                         id: arName
-                        width: parent.width - (arAccount.text !== "" ? arAccount.implicitWidth + Theme.spacingS : 0)
+                        width: Math.max(0, parent.width - (arAccount.text !== "" ? arAccount.width + Theme.spacingS : 0))
                         elide: Text.ElideRight
                         text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
                         font.pixelSize: Theme.fontSizeSmall
@@ -945,6 +950,8 @@ PluginComponent {
                     StyledText {
                         id: arAccount
                         anchors.right: parent.right
+                        width: Math.min(implicitWidth, parent.width / 2)
+                        elide: Text.ElideRight
                         text: root.nodeAccountName(ar.node)
                         font.pixelSize: Theme.fontSizeSmall
                         color: root.nodeColor(ar.node)
@@ -1283,6 +1290,9 @@ PluginComponent {
         StyledText {
             id: statValue
             anchors.right: parent.right
+            // A long value (an account name) elides instead of running over its label
+            width: Math.min(implicitWidth, Math.max(0, parent.width - statLabel.implicitWidth - Theme.spacingS))
+            elide: Text.ElideRight
             text: parent.value
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceText

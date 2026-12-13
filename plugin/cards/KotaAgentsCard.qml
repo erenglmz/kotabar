@@ -39,7 +39,8 @@ Card {
     Column {
         anchors.centerIn: parent
         width: Math.max(0, parent.width - Theme.spacingM * 2)
-        visible: !card.wide && !card.tall
+        // One column wide: the list's rows do not fit, so the count stays and a tall card adds the summary.
+        visible: !card.wide
         spacing: Theme.spacingXS
 
         StyledText {
@@ -56,6 +57,17 @@ Card {
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
+        }
+        StyledText {
+            width: parent.width
+            visible: card.tall && card.ready && card.running.length > 0
+            text: card.summary
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.contentColor
         }
     }
 
@@ -102,7 +114,7 @@ Card {
     Loader {
         id: body
         anchors.fill: parent
-        active: card.tall && card.kota !== null
+        active: card.tall && card.wide && card.kota !== null
         sourceComponent: card.kota ? card.kota.agentCardComponent : null
     }
     Binding {
