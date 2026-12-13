@@ -129,6 +129,14 @@ PluginComponent {
         return l.split(" ")[0] || (n.kind === "codex" ? "Codex" : "Claude");
     }
 
+    // A node's caption in the agent space: which account and model it is ("main Sonnet"); a provider
+    // with one followed account needs no account name ("Astra"). The task shows in the details card.
+    function nodeCaption(n) {
+        const codex = n.kind === "codex";
+        const many = providers.filter(p => (p.id === "codex") === codex).length > 1;
+        return (many ? nodeAccountName(n) + " " : "") + shortModel(n);
+    }
+
     function agentLogo(n) {
         return logoFor(n.kind === "codex" ? "codex" : "claude");
     }
@@ -3268,7 +3276,7 @@ PluginComponent {
                             readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
                             readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
                             readonly property real labelLineH: labelMeasure.implicitHeight
-                            // A node is labeled with its task only; model, account and the rest show on hover
+                            // A node is labeled with its account and model; the task and the rest show on hover
                             readonly property real labelH: labelLineH
                             readonly property real rowH: nodeSize + Theme.spacingXS + labelH + Theme.spacingL * 2
                             readonly property real worldW: root.agentLayout.cols * colW
@@ -3444,7 +3452,7 @@ PluginComponent {
                                                 maximumLineCount: 1
                                                 wrapMode: Text.NoWrap
                                                 textFormat: Text.PlainText
-                                                text: slot.node.name || root.kindLabel(slot.node)
+                                                text: root.nodeCaption(slot.node)
                                                 font.pixelSize: Theme.fontSizeSmall
                                                 color: Theme.surfaceText
                                             }
