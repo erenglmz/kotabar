@@ -82,7 +82,7 @@ function resolve(definitions, saved) {
             }));
     const seen = Object.create(null);
     return source.filter(item => {
-        if (!item || typeof item.id !== "string" || seen[item.id])
+        if (!item || typeof item.id !== "string" || seen[item.id] || typeOf(item.id) === "support")
             return false;
         seen[item.id] = true;
         return true;
@@ -227,6 +227,94 @@ function slotRect(layout, col, row, cols, rows) {
         "w": pw,
         "h": rows * layout.rowUnit + (rows - 1) * layout.gap
     };
+}
+
+function rowLimit(cards, order, columns, rows, isAvailable) {
+    return Math.max(rows, packCells(cards, order, columns, isAvailable).rows);
+}
+
+function fitWithin(cards, order, columns, limit, index, want, min, isAvailable) {
+    let best = null;
+    for (let w = Math.min(columns, want.w); w >= min.w; w--) {
+        for (let h = want.h; h >= min.h; h--) {
+            const trial = cards.slice();
+            trial[index] = Object.assign({}, cards[index], {
+                "w": w,
+                "h": h
+            });
+            if (packCells(trial, order, columns, isAvailable).rows > limit)
+                continue;
+            const distance = want.w - w + want.h - h;
+            const better = !best || distance < best.distance || (distance === best.distance && w * h > best.w * best.h);
+            if (better)
+                best = {
+                    "w": w,
+                    "h": h,
+                    "distance": distance
+                };
+            break;
+        }
+    }
+    return best ? {
+        "w": best.w,
+        "h": best.h
+    } : null;
+}
+
+function fitResize(cards, order, columns, rows, index, want, min, isAvailable) {
+    const limit = rowLimit(cards, order, columns, rows, isAvailable);
+    return fitWithin(cards, order, columns, limit, index, want, min, isAvailable);
+}
+
+function fitNewCard(cards, columns, rows, id, want, min, isAvailable) {
+    const order = cards.map((card, i) => i);
+    const limit = rowLimit(cards, order, columns, rows, isAvailable);
+    const trial = cards.concat([
+        {
+            "id": id,
+            "w": want.w,
+            "h": want.h
+        }
+    ]);
+    return fitWithin(trial, order.concat([cards.length]), columns, limit, cards.length, want, min, isAvailable);
+}
+
+function neighborInDirection(rects, index, direction) {
+    const from = rects[index];
+    let best = -1;
+    let bestScore = Infinity;
+    rects.forEach((rect, i) => {
+        if (i === index)
+            return;
+        const score = directionalScore(from, rect, direction);
+        if (score >= bestScore)
+            return;
+        bestScore = score;
+        best = i;
+    });
+    return best;
+}
+
+function directionalScore(from, to, direction) {
+    switch (direction) {
+    case "left":
+        return axisScore(from.x - (to.x + to.w), crossGap(from.y, from.h, to.y, to.h));
+    case "right":
+        return axisScore(to.x - (from.x + from.w), crossGap(from.y, from.h, to.y, to.h));
+    case "up":
+        return axisScore(from.y - (to.y + to.h), crossGap(from.x, from.w, to.x, to.w));
+    case "down":
+        return axisScore(to.y - (from.y + from.h), crossGap(from.x, from.w, to.x, to.w));
+    }
+    return Infinity;
+}
+
+function axisScore(gap, cross) {
+    return gap < 0 ? Infinity : gap + cross * 2;
+}
+
+function crossGap(a, aSize, b, bSize) {
+    return Math.max(0, b - (a + aSize), a - (b + bSize));
 }
 
 function dimension(value, minimum, maximum, fallback, step = 1) {

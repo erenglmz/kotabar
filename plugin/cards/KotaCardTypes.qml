@@ -17,11 +17,14 @@ QtObject {
 
     property var kota: null
 
-    readonly property Component supportBody: Component {
-        KotaSupportCard {}
-    }
     readonly property Component limitBody: Component {
         KotaLimitCard {}
+    }
+    readonly property Component limitChartBody: Component {
+        KotaLimitChartCard {}
+    }
+    readonly property Component limitResetBody: Component {
+        KotaResetCard {}
     }
     readonly property Component agentsBody: Component {
         KotaAgentsCard {}
@@ -33,16 +36,37 @@ QtObject {
     // The account choice: "" follows the default account (the Claude login in the default folder).
     // Rebuilt only when the accounts change: new state arrives every few seconds, and new definitions
     // would hand the grid new items, which cancels a drag in progress.
-    readonly property string accountKey: JSON.stringify(kota ? kota.providers.map(p => [kota.accountId(p), kota.provTitle(p)]) : [])
+    readonly property string accountKey: JSON.stringify(kota ? kota.providers.map(p => [kota.accountId(p), kota.cardAccountName(p)]) : [])
     property var accountChoices: []
+    // The chart's account choice: every account (each its own line), or one
+    property var chartAccountChoices: []
+    // The Limit tab's default layout: a limit card (2×1) for every account, then one chart of every
+    // account at 4×2
+    property var limitDefaults: []
     function buildAccountChoices() {
+        const accounts = JSON.parse(accountKey).map(a => ({
+                    "value": a[0],
+                    "text": a[1]
+                }));
         accountChoices = [{
                 "value": "",
                 "text": I18n.trFor("kotaBar", "Default account")
-            }].concat(JSON.parse(accountKey).map(a => ({
-                    "value": a[0],
-                    "text": a[1]
-                })));
+            }].concat(accounts);
+        chartAccountChoices = [{
+                "value": "all",
+                "text": I18n.trFor("kotaBar", "All accounts")
+            }].concat(accounts);
+        limitDefaults = accounts.map((a, i) => ({
+                    "id": "limit#" + (i + 1),
+                    "w": 2,
+                    "h": 1,
+                    "account": a.value
+                })).concat([{
+                    "id": "limit-chart#1",
+                    "w": 4,
+                    "h": 2,
+                    "account": "all"
+                }]);
     }
     onAccountKeyChanged: buildAccountChoices()
     Component.onCompleted: buildAccountChoices()
@@ -58,7 +82,7 @@ QtObject {
             "minW": 1,
             "minH": 1,
             "maxW": 4,
-            "maxH": 4,
+            "maxH": 2,
             "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
                     "dynamic": true
                 }), DashRegistry.toneOption()],
@@ -66,12 +90,69 @@ QtObject {
             // A new limit card shows an account no other limit card shows yet (accounts in the helper's
             // order); when every account is shown, the default account
             "initial": placed => {
-                const shown = placed.filter(w => String(w.id).startsWith("limit#")).map(w => w.account || "");
-                const free = (kota ? kota.providers : []).map(p => kota.accountId(p)).find(a => shown.indexOf(a) < 0);
+                if (!kota)
+                    return {};
+                const shown = placed.filter(w => w.id === "limit" || w.id.startsWith("limit#"))
+                                    .map(w => kota.accountId(kota.limitProviderFor(w.account)));
+                const free = kota.providers.map(p => kota.accountId(p)).find(a => shown.indexOf(a) < 0);
                 return free ? {
                     "account": free
                 } : {};
             }
+        },
+        {
+            "type": "limit-chart",
+            "text": I18n.trFor("kotaBar", "Limit chart"),
+            "icon": "show_chart",
+            "component": limitChartBody,
+            "w": 4,
+            "h": 2,
+            "minW": 2,
+            "minH": 2,
+            "maxW": 4,
+            "maxH": 4,
+            "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "all", chartAccountChoices), {
+                    "dynamic": true
+                }), DashRegistry.choice("range", I18n.trFor("kotaBar", "Range"), "5h", [
+                    {
+                        "value": "5h",
+                        "text": I18n.trFor("kotaBar", "5 hours")
+                    },
+                    {
+                        "value": "1w",
+                        "text": I18n.trFor("kotaBar", "1 week")
+                    },
+                    {
+                        "value": "1m",
+                        "text": I18n.trFor("kotaBar", "1 month")
+                    }
+                ]), DashRegistry.toneOption()],
+            "tabs": ["limit"]
+        },
+        {
+            "type": "limit-reset",
+            "text": I18n.trFor("kotaBar", "Reset countdown"),
+            "icon": "timer",
+            "component": limitResetBody,
+            "w": 1,
+            "h": 1,
+            "minW": 1,
+            "minH": 1,
+            "maxW": 1,
+            "maxH": 2,
+            "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
+                    "dynamic": true
+                }), DashRegistry.choice("window", I18n.trFor("kotaBar", "Window"), "session", [
+                    {
+                        "value": "session",
+                        "text": I18n.trFor("kotaBar", "5-hour")
+                    },
+                    {
+                        "value": "weekly",
+                        "text": I18n.trFor("kotaBar", "Weekly")
+                    }
+                ]), DashRegistry.toneOption()],
+            "tabs": ["limit"]
         },
         {
             "type": "agents",
@@ -83,7 +164,7 @@ QtObject {
             "minW": 2,
             "minH": 2,
             "maxW": 6,
-            "maxH": 6,
+            "maxH": 4,
             "options": [DashRegistry.toneOption()],
             "tabs": ["agent"]
         },
@@ -100,25 +181,19 @@ QtObject {
             "maxH": 4,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]
-        },
-        {
-            "type": "support",
-            "text": I18n.trFor("kotaBar", "Support"),
-            "icon": "favorite",
-            "component": supportBody,
-            "w": 2,
-            "h": 2,
-            "minW": 1,
-            "minH": 1,
-            "maxW": 4,
-            "maxH": 3,
-            "options": [DashRegistry.toneOption()],
-            "tabs": ["support"]
         }
     ]
 
     // The types a tab accepts: the Pano every type, another tab the types that list it
     function forTab(tabId) {
         return tabId === "pano" ? types : types.filter(t => (t.tabs || []).indexOf(tabId) >= 0);
+    }
+
+    function defaultsFor(tabId) {
+        if (tabId === "limit")
+            return limitDefaults;
+        if (tabId === "pano")
+            return [{"id": "limit#1", "account": accountChoices[1]?.value ?? ""}];
+        return null;
     }
 }

@@ -29,20 +29,6 @@ Card {
         value: "transparent"
         when: body.item !== null
     }
-    // The squares shrink to the card's height and may grow up to twice their usual size
-    Binding {
-        target: body.item
-        property: "cellMax"
-        value: Theme.iconSizeLarge * 2
-        when: body.item !== null
-    }
-    Binding {
-        target: body.item
-        property: "maxGridHeight"
-        value: body.height - Theme.spacingM * 2
-        when: body.item !== null
-    }
-
     StyledText {
         anchors.fill: parent
         anchors.margins: Theme.spacingM

@@ -1,4 +1,5 @@
-// Adapted from DankMaterialShell Modules/DDash/DashWidgetGrid.qml (MIT)
+// Adapted from DankMaterialShell Modules/DDash/DashWidgetGrid.qml and
+// Modules/DDash/Overview/DashCardGrid.qml and DashCardSlot.qml (MIT).
 //
 // What changed: cards are instances ("limit#3") of a type; the definitions passed in are the tab's
 // allowed types ({ type, text, icon, component, w, h, minW, minH, maxW, maxH, options, tabs }), the
@@ -7,8 +8,7 @@
 // the one card it was opened for. The layout lives in kotaBar's plugin data (KotaWidget.tabLayouts /
 // setTabLayout), not in Dux's dashOptions. The options sheet sits on `sheetParent` (the panel), so a
 // small card or the pages' clip never cuts it. The column count follows the panel's width (as Dux's
-// overview grid follows its panel columns). Keyboard focus walking between cards is left out (Dux's
-// FocusNavigation.js cannot be imported from a plugin).
+// overview grid follows its panel columns).
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -26,19 +26,36 @@ Item {
     property string tabId: ""
     property var kota: null
     property var definitions: []
+    // The tab's default layout while nothing is saved (null: one card of each allowed type)
+    property var defaults: null
     property bool editMode: false
     property bool live: Window.window?.visible ?? false
     property int columns: DashMetrics.defaultGridColumns
+    property int columnCap: DashMetrics.maximumGridColumns
+    property int rowBudget: DashMetrics.maximumGridRows
+    property int storedColumns: DashMetrics.defaultGridColumns
+    property int previewColumns: 0
+    signal panelColumnPreview(int columns)
+    signal panelColumnCommit(int columns)
+    signal navFocusRequested(bool backwards)
+    property string preferredFocusId: ""
+    signal cardFocused(string id)
     property real cardRadius: Theme.cornerRadiusXL
     property var transientSurfaceTracker: null
     // Where the options sheet is drawn (the panel); the grid itself when none is given
     property Item sheetParent: null
     readonly property var savedLayout: kota && kota.tabLayouts ? (kota.tabLayouts[tabId] ?? null) : null
-    readonly property var widgets: KotaCards.resolve(definitions, savedLayout)
-    // One type can be placed many times: every allowed type stays addable
-    readonly property var addable: definitions
-    readonly property Item focusTarget: grid
+    readonly property var widgets: KotaCards.resolve(definitions, savedLayout ?? defaults)
+    // A type can be placed again while a new instance fits the panel.
+    readonly property var addable: definitions.map(spec => ({
+        spec: spec,
+        size: KotaCards.fitNewCard(widgets, columns, rowBudget, spec.type, spec,
+            {w: spec.minW, h: spec.minH}, isAvailable)
+    })).filter(candidate => candidate.size !== null)
+    readonly property Item focusTarget: root
+    readonly property Item previousFocusTarget: lastFocusEntry
     readonly property bool blocksTabNavigation: editMode || addMenu.open || optionsSheet.shown
+        || keyboardSlots().some(slot => slot.keyboardFocused && slot.cardItem.blocksTabNavigation)
     readonly property bool cardResizing: grid.sizePreview !== null
     readonly property bool cardInteracting: grid.interacting
     readonly property bool optionsShown: optionsSheet.shown
@@ -107,27 +124,134 @@ Item {
         return KotaCards.specFor(definitions, id);
     }
 
+    function isAvailable(id) {
+        return specFor(id) !== null;
+    }
+
+    function previewPanelColumns(startCol, width) {
+        const wanted = Math.min(columnCap, startCol + width);
+        const next = wanted > storedColumns ? wanted : 0;
+        if (next === previewColumns)
+            return;
+        previewColumns = next;
+        panelColumnPreview(next);
+    }
+
+    function clearColumnPreview() {
+        if (!previewColumns)
+            return;
+        previewColumns = 0;
+        panelColumnPreview(0);
+    }
+
     function updateWidget(index, changes) {
         grid.commitChange(index, changes);
     }
 
     // A new card: the type's next free instance id, and the type's own first option values (a limit
     // card takes an account no other card shows)
-    function addCard(spec) {
+    function addCard(candidate) {
+        const spec = candidate.spec;
         const item = {
-            "id": KotaCards.newInstanceId(spec.type, root.widgets)
+            "id": KotaCards.newInstanceId(spec.type, root.widgets),
+            "w": candidate.size.w,
+            "h": candidate.size.h
         };
         if (typeof spec.initial === "function")
             Object.assign(item, spec.initial(root.widgets));
         root.save(KotaCards.resolve(root.definitions, root.widgets.concat([item])));
     }
 
-    function handleKeyEvent(event) {
-        if (event.key !== Qt.Key_Escape || !(addMenu.open || optionsSheet.shown))
+    function keyboardSlots() {
+        const result = [];
+        for (let i = 0; i < slots.count; ++i) {
+            const slot = slots.itemAt(i);
+            if (slot?.visible && slot.enabled && slot.focusTarget?.visible && slot.focusTarget.enabled)
+                result.push(slot);
+        }
+        return result.sort((a, b) => a.y - b.y || (I18n.isRtl ? b.x - a.x : a.x - b.x));
+    }
+
+    function focusSlot(slot, reason) {
+        if (!slot)
             return false;
-        addMenu.close();
-        optionsSheet.dismiss();
+        const changed = slot.widget.id !== preferredFocusId;
+        slot.focusTarget.forceActiveFocus(reason);
+        cardFocused(slot.widget.id);
+        if (changed && reason !== Qt.OtherFocusReason)
+            ringHold.restart();
         return true;
+    }
+
+    function preferredSlot(items) {
+        return items.find(slot => slot.widget.id === preferredFocusId) ?? items[0];
+    }
+
+    function requestFocus(backwards) {
+        const items = keyboardSlots();
+        if (editMode || !focusSlot(backwards ? items[items.length - 1] : preferredSlot(items),
+                                  backwards ? Qt.BacktabFocusReason : Qt.TabFocusReason))
+            navFocusRequested(backwards);
+    }
+
+    function restoreFocus() {
+        ringHold.stop();
+        return !editMode && focusSlot(preferredSlot(keyboardSlots()), Qt.OtherFocusReason);
+    }
+
+    function moveCardFocus(direction) {
+        if (editMode)
+            return false;
+        const items = keyboardSlots();
+        const index = items.findIndex(slot => slot.keyboardFocused);
+        if (index < 0)
+            return focusSlot(preferredSlot(items), Qt.TabFocusReason);
+        const next = KotaCards.neighborInDirection(items.map(slot => slot.slot), index, direction);
+        return focusSlot(items[next], Qt.TabFocusReason);
+    }
+
+    function cycleCardFocus(backwards, wrap = true) {
+        const items = keyboardSlots();
+        if (editMode || !items.length)
+            return false;
+        const index = items.findIndex(slot => slot.keyboardFocused);
+        const next = index < 0 && backwards ? items.length - 1 : index + (backwards ? -1 : 1);
+        const slot = items[wrap ? (next + items.length) % items.length : next];
+        return focusSlot(slot, backwards ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+    }
+
+    function handleKeyEvent(event) {
+        if (addMenu.open || optionsSheet.shown) {
+            if (event.key !== Qt.Key_Escape)
+                return false;
+            dismissOptions();
+            return true;
+        }
+        if (editMode)
+            return false;
+        const focused = keyboardSlots().find(slot => slot.keyboardFocused);
+        if (!focused)
+            return false;
+        if (focused.cardItem.handleKeyEvent?.(event) === true)
+            return true;
+        if (focused.cardItem.blocksTabNavigation || (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab))
+            return false;
+        const backwards = event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier);
+        if (!cycleCardFocus(backwards, false))
+            navFocusRequested(backwards);
+        return true;
+    }
+
+    Item {
+        id: lastFocusEntry
+        function requestFocus() {
+            root.requestFocus(true);
+        }
+    }
+
+    Timer {
+        id: ringHold
+        interval: DashMetrics.focusFlashHold
     }
 
     onEditModeChanged: {
@@ -141,7 +265,16 @@ Item {
         editMode: root.editMode
         sourceItems: root.widgets
         slotLayout: KotaCards.packCards(layoutItems, placementOrder, root.columns, width, DashMetrics.gridGap, DashMetrics.gridRowUnit, I18n.isRtl, id => root.specFor(id) !== null)
-        commitHandler: items => root.save(KotaCards.resolve(root.definitions, items))
+        commitHandler: items => {
+            if (root.previewColumns)
+                root.panelColumnCommit(root.previewColumns);
+            root.clearColumnPreview();
+            root.save(KotaCards.resolve(root.definitions, items));
+        }
+        onSizePreviewChanged: {
+            if (!sizePreview)
+                root.clearColumnPreview();
+        }
 
         Repeater {
             id: slots
@@ -153,12 +286,35 @@ Item {
                 readonly property var widget: JSON.parse(json)
                 readonly property var spec: root.specFor(widget.id)
 
+                readonly property Item cardItem: content.item
+                readonly property Item focusTarget: cardItem?.focusTarget ?? cardItem
+                readonly property bool keyboardFocused: content.activeFocus
+                property int startCol: 0
+                property real startPitch: DashMetrics.preferredColumnWidth + DashMetrics.gridGap
+
+                function startResize(px, py) {
+                    startCol = slot.slot?.col ?? 0;
+                    startPitch = (grid.width + DashMetrics.gridGap) / root.columns;
+                    beginResize(px, py);
+                }
+
                 onResizeRequested: (requestedWidth, requestedHeight) => {
-                    const cellWidth = (grid.width + DashMetrics.gridGap) / root.columns;
-                    grid.previewSize(index, {
-                        w: KotaCards.dimension(Math.round((requestedWidth + DashMetrics.gridGap) / cellWidth), spec.minW, spec.maxW, spec.w),
-                        h: KotaCards.dimension(Math.round((requestedHeight + DashMetrics.gridGap) / (DashMetrics.gridRowUnit + DashMetrics.gridGap)), spec.minH, spec.maxH, spec.h)
-                    });
+                    const w = Math.round((requestedWidth + DashMetrics.gridGap) / startPitch);
+                    const h = Math.round((requestedHeight + DashMetrics.gridGap) / (DashMetrics.gridRowUnit + DashMetrics.gridGap));
+                    const wanted = {
+                        w: KotaCards.dimension(w, spec.minW, Math.min(spec.maxW, root.columnCap - startCol), spec.w),
+                        h: KotaCards.dimension(h, spec.minH, spec.maxH, spec.h)
+                    };
+                    const min = {w: spec.minW, h: spec.minH};
+                    root.previewPanelColumns(startCol, wanted.w);
+                    const fit = (size) => KotaCards.fitResize(grid.pinnedItems, grid.placementOrder, root.columns,
+                        root.rowBudget, index, size, min, root.isAvailable);
+                    let size = fit(wanted) ?? {w: slot.slot.cols, h: slot.slot.rows};
+                    if (size.w !== wanted.w) {
+                        root.previewPanelColumns(startCol, size.w);
+                        size = fit(size) ?? {w: slot.slot.cols, h: slot.slot.rows};
+                    }
+                    grid.previewSize(index, size);
                 }
 
                 Loader {
@@ -167,6 +323,8 @@ Item {
                     sourceComponent: slot.spec?.component ?? null
                     active: root.live && slot.spec !== null
                     enabled: !root.editMode
+                    activeFocusOnTab: enabled && active
+                    onActiveFocusChanged: if (activeFocus) root.cardFocused(slot.widget.id)
                     clip: true
                     onLoaded: {
                         if ("kota" in item)
@@ -176,7 +334,28 @@ Item {
                         if ("widgetId" in item)
                             item.widgetId = slot.widget.id;
                         if ("widgetOptions" in item)
-                            item.widgetOptions = Qt.binding(() => slot.widget);
+                            item.widgetOptions = Qt.binding(() => {
+                                const cell = slot.slot;
+                                return cell ? Object.assign({}, slot.widget, {w: cell.cols, h: cell.rows}) : slot.widget;
+                            });
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    z: 2
+                    radius: DashMetrics.cardRadius
+                    color: "transparent"
+                    border.width: Theme.focusRingWidth
+                    border.color: Theme.focusRingColor
+                    opacity: slot.keyboardFocused && ringHold.running ? 1 : 0
+                    Behavior on opacity {
+                        enabled: DashMetrics.animationsEnabled
+                        NumberAnimation {
+                            duration: DashMetrics.fadeDuration
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
+                        }
                     }
                 }
 
@@ -196,7 +375,7 @@ Item {
                         sizeText: (grid.sizePreview?.index === slot.index ? grid.sizePreview.changes.w : slot.widget.w) + "×" + (grid.sizePreview?.index === slot.index ? grid.sizePreview.changes.h : slot.widget.h)
                         onRemoveRequested: root.save(root.widgets.filter((w, i) => i !== slot.index))
                         onOptionsRequested: optionsSheet.presentFor(slot.widget.id)
-                        onResizeStarted: (px, py) => slot.beginResize(px, py)
+                        onResizeStarted: (px, py) => slot.startResize(px, py)
                         onResizeMoved: (px, py) => slot.resizeTo(px, py)
                         onResizeEnded: slot.finishResize()
                         onResizeCanceled: slot.cancelResize()
@@ -217,10 +396,10 @@ Item {
     CcMenu {
         id: addMenu
         transientSurfaceTracker: root.transientSurfaceTracker
-        items: root.addable.map(spec => ({
-                    label: spec.text,
-                    iconName: spec.icon,
-                    action: () => root.addCard(spec)
+        items: root.addable.map(candidate => ({
+                    label: candidate.spec.text,
+                    iconName: candidate.spec.icon,
+                    action: () => root.addCard(candidate)
                 }))
     }
 

@@ -169,6 +169,9 @@ PluginComponent {
     function provTint(p) {
         return p && p.account && multiAccount(p.id) ? accent(p.account.color) : null;
     }
+    function cardAccountName(p) {
+        return p && multiAccount(p.id) && p.account?.name ? p.account.name : (p?.name ?? "");
+    }
     function provTitle(p) {
         if (!p.account || !multiAccount(p.id) || p.account.name === p.name)
             return p.name;
@@ -368,6 +371,32 @@ PluginComponent {
             return claude ? I18n.trFor("kotaBar", "Could not parse the Claude usage response.") : I18n.trFor("kotaBar", "Could not parse the Codex usage response.");
         case "auth_unreadable":
             return I18n.trFor("kotaBar", "Codex login file could not be read.");
+        default:
+            return e.message || "";
+        }
+    }
+
+    // The same errors in a few words, for small cards; the full text goes in their tooltip
+    function shortErrorText(p) {
+        const e = p ? p.error : null;
+        if (!e)
+            return "";
+        switch (e.code) {
+        case "needs_auth":
+            return I18n.trFor("kotaBar", "Login invalid");
+        case "token_expired":
+        case "no_cli":
+            return I18n.trFor("kotaBar", "Login expired");
+        case "rate_limited":
+            return I18n.trFor("kotaBar", "Rate limited");
+        case "forbidden":
+            return I18n.trFor("kotaBar", "Access denied");
+        case "network":
+            return I18n.trFor("kotaBar", "Server unreachable");
+        case "bad_response":
+            return I18n.trFor("kotaBar", "Unreadable response");
+        case "auth_unreadable":
+            return I18n.trFor("kotaBar", "Login unreadable");
         default:
             return e.message || "";
         }
@@ -607,12 +636,10 @@ PluginComponent {
         id: wr
         property var provider
         property var win
-        property bool showPace: false       // the Limit tab: ⇡ when well ahead of a pace that lasts to the reset
         property bool compact: false        // no detail line (many accounts)
         property bool showLabel: true       // the Limit table names its columns once, above the rows
         property bool wrapDetail: false     // the Limit table's cells: a long detail wraps inside the cell
         readonly property bool known: win && win.percent !== null && win.percent !== undefined
-        readonly property var pace: showPace && known && !(provider && provider.stale) && !win.stale ? root.paceDelta(win) : null
 
         width: parent ? parent.width : 0
         spacing: Theme.spacingXS
@@ -627,15 +654,6 @@ PluginComponent {
                 font.pixelSize: Theme.fontSizeMedium
                 color: Theme.surfaceText
                 anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            StyledText {
-                visible: wr.pace !== null && wr.pace >= 10
-                text: "⇡" + Math.round(wr.pace || 0)
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.warning
-                anchors.right: value.left
-                anchors.rightMargin: Theme.spacingS
                 anchors.verticalCenter: parent.verticalCenter
             }
             Pct {
@@ -753,29 +771,11 @@ PluginComponent {
         }
     }
 
-    // The usage card's square size and natural height, shared by the card and by the Pano, which sizes
-    // the panel from the default layout whatever the layout shown
-    readonly property real usageGap: Theme.spacingXS
-    readonly property real usagePad: Theme.spacingXS     // keep the square that grows on hover from being clipped
-    readonly property real usageNav: Theme.buttonHeightXS
-    function usageHead(navOnTop) {
-        return navOnTop ? usageNav + Theme.spacingS : 0;
-    }
-    function usageCellSize(width, cellMax, maxGridHeight, navOnTop) {
-        const sideNav = navOnTop ? 0 : (usageNav + Theme.spacingS) * 2;
-        return Math.max(0, Math.min(cellMax, Math.floor((maxGridHeight - usageHead(navOnTop) - usagePad * 2 - usageGap * 4) / 5),
-            Math.floor((width - Theme.spacingM * 2 - sideNav - usagePad * 2 - usageGap * 6) / 7)));
-    }
-    function usageHeight(cell, navOnTop) {
-        return cell * 5 + usageGap * 4 + usagePad * 2 + usageHead(navOnTop) + Theme.spacingM * 2;
-    }
     component UsageCard: StyledRect {
         id: uc
-        readonly property real gap: root.usageGap
-        readonly property real pad: root.usagePad
-        readonly property real navSize: root.usageNav
-        property real cellMax: Theme.iconSizeLarge
-        property real maxGridHeight: 1e6
+        readonly property real gap: Theme.spacingXS
+        readonly property real pad: Theme.spacingXS
+        readonly property real navSize: Theme.buttonHeightXS
         // Usage tab: a day can be clicked; the chosen one gets a ring
         property bool selectable: false
         property string selectedDate: ""
@@ -788,23 +788,36 @@ PluginComponent {
         signal holdReleased
         signal holdCanceled
         readonly property int shownPage: pager.currentIndex
-        // Usage tab: the arrows sit above the grid with the period's dates, so the squares get the width
-        property bool navOnTop: false
-        readonly property real headHeight: root.usageHead(navOnTop)
-        readonly property real cell: root.usageCellSize(width, cellMax, maxGridHeight, navOnTop)
+        // A billing period contains 35 consecutive days. Fit the largest squares
+        // that preserve their chronological order, spreading spare space between days.
+        readonly property int dayCount: 35
+        readonly property var geometry: {
+            const availableW = Math.max(0, pager.width - pad * 2);
+            const availableH = Math.max(0, pager.height - pad * 2);
+            let best = {cols: 7, rows: 5, side: 0};
+            for (let cols = 1; cols <= dayCount; ++cols) {
+                const rows = Math.ceil(dayCount / cols);
+                const side = Math.min((availableW - gap * (cols - 1)) / cols,
+                                      (availableH - gap * (rows - 1)) / rows);
+                if (side > best.side || (side === best.side && cols * rows < best.cols * best.rows))
+                    best = {cols: cols, rows: rows, side: side};
+            }
+            return best;
+        }
         readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
         readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
         property bool ready: false
 
         width: parent ? parent.width : 0
-        height: root.usageHeight(cell, navOnTop)
+        height: parent ? parent.height : 0
         radius: Theme.cornerRadius
         color: Theme.chipSurface
 
         StyledText {
-            visible: uc.navOnTop
-            x: pager.x + uc.pad
-            y: Theme.spacingM + (uc.navSize - height) / 2
+            x: uc.pad
+            y: uc.pad + (uc.navSize - height) / 2
+            width: Math.max(0, uc.width - uc.pad * 2 - uc.navSize * 2 - Theme.spacingS)
+            elide: Text.ElideRight
             readonly property var pg: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages[pager.currentIndex] : null
             readonly property var st: root.periodStats(pager.currentIndex)
             text: st ? root.longDate(st.start, "d MMM") + " – " + root.longDate(st.end, "d MMM") : ""
@@ -828,8 +841,8 @@ PluginComponent {
         onPageCountChanged: Qt.callLater(uc.showCurrent)
 
         DActionButton {
-            x: uc.navOnTop ? pager.x + pager.width - uc.pad - uc.navSize * 2 - Theme.spacingXS : pager.x - Theme.spacingS - uc.navSize
-            y: uc.navOnTop ? Theme.spacingM : pager.y + (pager.height - uc.navSize) / 2
+            x: uc.width - uc.pad - uc.navSize * 2 - Theme.spacingXS
+            y: uc.pad
             buttonSize: uc.navSize
             iconSize: Theme.iconSizeSmall
             iconName: "chevron_left"
@@ -840,10 +853,9 @@ PluginComponent {
 
         DListView {
             id: pager
-            x: (uc.width - width) / 2
-            y: uc.headHeight + (uc.height - uc.headHeight - height) / 2
-            width: uc.cell * 7 + uc.gap * 6 + uc.pad * 2
-            height: uc.cell * 5 + uc.gap * 4 + uc.pad * 2
+            y: uc.navSize + uc.pad * 2
+            width: uc.width
+            height: Math.max(0, uc.height - y)
             orientation: ListView.Horizontal
             snapMode: ListView.SnapOneItem
             highlightRangeMode: ListView.StrictlyEnforceRange
@@ -868,20 +880,21 @@ PluginComponent {
                 Grid {
                     x: uc.pad
                     y: uc.pad
-                    columns: 7
-                    spacing: uc.gap
+                    columns: uc.geometry.cols
+                    columnSpacing: uc.geometry.cols > 1 ? (pager.width - uc.pad * 2 - uc.geometry.side * columns) / (columns - 1) : 0
+                    rowSpacing: uc.geometry.rows > 1 ? (pager.height - uc.pad * 2 - uc.geometry.side * uc.geometry.rows) / (uc.geometry.rows - 1) : 0
 
                     Repeater {
-                        model: 35
+                        model: uc.dayCount
 
                         StyledRect {
                             id: sq
                             required property int index
                             readonly property var c: pageItem.page && pageItem.page.cells ? pageItem.page.cells[index] || null : null
 
-                            width: uc.cell
-                            height: uc.cell
-                            radius: Math.min(Theme.cornerRadiusS, uc.cell / 2)
+                            width: uc.geometry.side
+                            height: width
+                            radius: Math.min(Theme.cornerRadiusS, width / 2)
                             color: root.gridFill(c)
                             opacity: c && !c.in_period ? 0.5 : 1     // days of the next period
                             scale: hover.containsMouse ? 1.12 : 1
@@ -949,8 +962,8 @@ PluginComponent {
         }
 
         DActionButton {
-            x: uc.navOnTop ? pager.x + pager.width - uc.pad - uc.navSize : pager.x + pager.width + Theme.spacingS
-            y: uc.navOnTop ? Theme.spacingM : pager.y + (pager.height - uc.navSize) / 2
+            x: uc.width - uc.pad - uc.navSize
+            y: uc.pad
             buttonSize: uc.navSize
             iconSize: Theme.iconSizeSmall
             iconName: "chevron_right"
@@ -1426,23 +1439,6 @@ PluginComponent {
         UsageCard {}
     }
 
-    // Limit tab: the accounts in the helper's order (the rows, the chart's lines and its tooltip)
-    readonly property var limitProviders: providers
-    readonly property var limitIds: limitProviders.map(p => accountId(p))
-
-    // The Limit table's columns: every window id the accounts have, 5-hour first, then weekly, then any
-    // other window in the order met. Each is named once, above the rows, from the first window with it.
-    readonly property var limitColumns: {
-        const seen = [];
-        for (const p of limitProviders)
-            for (const w of p.windows || [])
-                if (w && w.id && !seen.some(c => c.id === w.id))
-                    seen.push(w);
-        const rank = id => id === "session" ? 0 : id === "weekly" ? 1 : 2;
-        return seen.map((w, i) => ({ "w": w, "i": i }))
-            .sort((a, b) => rank(a.w.id) - rank(b.w.id) || a.i - b.i)
-            .map(x => ({ "id": x.w.id, "label": windowLabel(x.w) }));
-    }
     // How long ago a reading was taken, to the minute ("just now" under a minute); "" without a time
     function measuredAgo(measuredAt) {
         const t = Date.parse(measuredAt || "");
@@ -1457,547 +1453,23 @@ PluginComponent {
             return I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
         return I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
     }
-    // A Limit row's second line: the plan (if any) and the age of its oldest window reading (provider time as fallback)
-    function limitSubline(p) {
-        let oldest = "";
-        let oldestT = Infinity;
-        for (const w of (p.windows || [])) {
-            const t = Date.parse((w && w.measured_at) || "");
-            if (!isNaN(t) && t < oldestT) {
-                oldestT = t;
-                oldest = w.measured_at;
-            }
-        }
-        return [p.plan, ageText(p) || measuredAgo(oldest || p.measured_at)].filter(x => x).join(" · ");
-    }
-    // The Limit table's footnote: each account's measurement source and age, from its windows' own
-    // source and measured_at (a Claude account can mix the statusline and the API). Nothing is written
-    // for a window without a source.
-    readonly property string limitSources: limitProviders.map(p => {
-        const parts = [];
-        for (const w of p.windows || []) {
-            if (!w || !w.source)
-                continue;
-            const s = w.source + (w.measured_at ? ", " + measuredAgo(w.measured_at) : "");
-            if (parts.indexOf(s) < 0)
-                parts.push(s);
-        }
-        return parts.length ? (p.account ? p.account.name : p.name) + ": " + parts.join("; ") : "";
-    }).filter(x => x).join("  ·  ")
     readonly property string pluginVersion: ((pluginService || PluginService).availablePlugins[pluginId] || {}).version || ""
     readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
 
-    // Limit chart: each account's measured window percentage over time (kotaBar's own log, history.py).
-    // Drawn like Dux's own charts (Shape + PathSvg, theme colors). Honest about gaps: a line is only drawn
-    // between two measurements of the same window that are close in time, or that hold the same value
-    // (inside a window usage only grows, so an equal reading means it held). Anything else stays empty.
-    component LimitChart: Item {
-        id: chart
-
-        // [{ id, name, color, points: [[t, percent, resets_at, source], ...] }], times in epoch seconds
-        property var lines: []
-        property string focusId: ""
-        property real t0: 0
-        property real t1: 1
-        property real now: Date.now() / 1000
-        property real gapSeconds: 900
-        property var pace: null              // { start, end, color }: the sustainable-pace diagonal
-
-        signal viewRequested(real start, real end)
-        signal resetRequested
-        signal lineClicked(string id)
-
-        // The line under the pointer (the drawn line within Theme.spacingS of the pointer, nearest wins):
-        // drawn on top and named in the tooltip; a click highlights its account. Away from every line
-        // the highlighted account (focusId) stays in front.
-        readonly property string hoverId: area.containsMouse && !area.pressed ? lineNear(area.mouseX, area.mouseY) : ""
-        readonly property string frontId: hoverId || focusId
-        function lineNear(mx, my) {
-            let best = "", bestD = Theme.spacingS;
-            for (const l of lines || []) {
-                const d = distToLine(l.points, mx, my);
-                if (d <= bestD) {
-                    best = l.id;
-                    bestD = d;
-                }
-            }
-            return best;
-        }
-        // Distance from (mx, my) to the line as pathFor draws it: a straight segment between two
-        // measurements it joins, a dot for a lone one, nothing across a gap
-        function distToLine(points, mx, my) {
-            const r = Theme.spacingS;
-            const n = points ? points.length : 0;
-            let best = Infinity;
-            for (let i = 0; i < n; i++) {
-                const a = points[i];
-                const ax = xOf(a[0]);
-                if (ax > mx + r)
-                    break;                           // this and every later piece is right of the pointer
-                const b = i + 1 < n && joined(a, points[i + 1]) ? points[i + 1] : null;
-                const ay = yOf(a[1]);
-                if (b) {
-                    const bx = xOf(b[0]), by = yOf(b[1]);
-                    if (bx < mx - r)
-                        continue;
-                    const dx = bx - ax, dy = by - ay;
-                    const len2 = dx * dx + dy * dy;
-                    const u = len2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / len2)) : 0;
-                    best = Math.min(best, Math.hypot(mx - ax - u * dx, my - ay - u * dy));
-                } else if (i === 0 || !joined(points[i - 1], a)) {
-                    best = Math.min(best, Math.hypot(mx - ax, my - ay));   // a lone measurement: a dot
-                }
-            }
-            return best;
-        }
-
-        readonly property real axisWidth: axisProbe.implicitWidth + Theme.spacingS
-        readonly property real axisHeight: Theme.fontSizeSmall + Theme.spacingS
-        readonly property real span: Math.max(1, t1 - t0)
-
-        function xOf(t) {
-            return (t - t0) / span * plot.width;
-        }
-        function yOf(p) {
-            return plot.height * (1 - Math.max(0, Math.min(100, p)) / 100);
-        }
-        function timeAt(x) {
-            return t0 + x / Math.max(1, plot.width) * span;
-        }
-        // Same window: reset times within a few minutes (sources round the reset differently)
-        function sameWindow(a, b) {
-            return a[2] === b[2] || (a[2] !== null && b[2] !== null && Math.abs(a[2] - b[2]) <= 300);
-        }
-        function joined(a, b) {
-            return sameWindow(a, b) && (b[0] - a[0] <= gapSeconds || a[1] === b[1]);
-        }
-
-        StyledText {
-            id: axisProbe
-            visible: false
-            text: "100%"
-            font.pixelSize: Theme.fontSizeSmall
-        }
-
-        // SVG path of one account: a subpath per continuous stretch; a lone measurement becomes a dot
-        function pathFor(points) {
-            let d = "";
-            let lastX = -1e9, open = false;
-            const n = points ? points.length : 0;
-            for (let i = 0; i < n; i++) {
-                const pt = points[i];
-                const next = i + 1 < n ? points[i + 1] : null;
-                const prev = i > 0 ? points[i - 1] : null;
-                if (next && next[0] < t0 && joined(pt, next))
-                    continue;                        // entirely left of the view
-                if (prev && prev[0] > t1 && !open)
-                    break;
-                const x = xOf(pt[0]), y = yOf(pt[1]);
-                const starts = !prev || !joined(prev, pt) || !open;
-                if (starts) {
-                    d += " M " + x.toFixed(1) + " " + y.toFixed(1);
-                    open = true;
-                    if (!next || !joined(pt, next))
-                        d += " L " + (x + 0.01).toFixed(2) + " " + y.toFixed(1);
-                } else if (x - lastX >= 0.75 || !next || !joined(pt, next) || pt[0] > t1) {
-                    d += " L " + x.toFixed(1) + " " + y.toFixed(1);
-                } else {
-                    continue;
-                }
-                lastX = x;
-                if (pt[0] > t1)
-                    open = false;
-            }
-            return d;
-        }
-
-        // The value an account had at time t, or null when it was not measured then
-        function valueAt(points, t) {
-            if (!points)
-                return null;
-            for (let i = points.length - 1; i >= 0; i--) {
-                const pt = points[i];
-                if (pt[0] > t)
-                    continue;
-                if (pt[0] === t)
-                    return pt[1];
-                const next = i + 1 < points.length ? points[i + 1] : null;
-                return next && joined(pt, next) ? pt[1] : (t - pt[0] <= 60 ? pt[1] : null);
-            }
-            return null;
-        }
-
-        // Ticks on local-time boundaries, about one per 90 px
-        readonly property var ticks: {
-            const steps = [900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
-            const want = Math.max(2, plot.width / 90);
-            const step = steps.find(s => span / s <= want) || steps[steps.length - 1];
-            const off = -new Date(t0 * 1000).getTimezoneOffset() * 60;
-            const out = [];
-            let t = Math.ceil((t0 + off) / step) * step - off;
-            const day = step >= 86400;
-            for (; t <= t1 && out.length < 40; t += step) {
-                const date = new Date(t * 1000);
-                out.push({
-                    "t": t,
-                    "label": day ? date.toLocaleDateString(I18n.locale(), step >= 604800 ? "d MMM" : "ddd d")
-                                 : date.toLocaleTimeString(I18n.locale(), "HH:mm")
-                });
-            }
-            return out;
-        }
-
-        // y axis: 100 / 50 / 0 %
-        Repeater {
-            model: [100, 50, 0]
-            Item {
-                required property int modelData
-                x: 0
-                y: chart.yOf(modelData)
-                width: chart.width
-                StyledText {
-                    width: chart.axisWidth - Theme.spacingS
-                    y: -height / 2
-                    horizontalAlignment: Text.AlignRight
-                    text: modelData + "%"
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.onSurfaceVariant
-                }
-                Rectangle {
-                    x: chart.axisWidth
-                    width: plot.width
-                    height: Theme.dividerWidth
-                    color: Theme.outlineVariant
-                }
-            }
-        }
-
-        // x axis labels
-        Repeater {
-            model: chart.ticks
-            StyledText {
-                required property var modelData
-                x: chart.axisWidth + chart.xOf(modelData.t) - width / 2
-                y: plot.height + Theme.spacingXS
-                visible: x >= chart.axisWidth - width / 2 && x + width <= chart.width + width / 2
-                text: modelData.label
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.onSurfaceVariant
-            }
-        }
-
-        Item {
-            id: plot
-            x: chart.axisWidth
-            width: chart.width - chart.axisWidth
-            height: chart.height - chart.axisHeight
-            clip: true
-
-            // now (when the view reaches into the future, e.g. up to a window's reset)
-            Rectangle {
-                visible: chart.now > chart.t0 && chart.now < chart.t1
-                x: chart.xOf(chart.now)
-                width: Theme.dividerWidth
-                height: parent.height
-                color: Theme.outline
-                opacity: 0.6
-            }
-
-            // sustainable pace: from the window's start at 0% to its reset at 100%
-            Shape {
-                anchors.fill: parent
-                visible: chart.pace !== null
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeColor: chart.pace ? Theme.withAlpha(chart.pace.color, 0.7) : "transparent"
-                    strokeWidth: Theme.outlineWidth
-                    strokeStyle: ShapePath.DashLine
-                    dashPattern: [4, 3]
-                    fillColor: "transparent"
-                    capStyle: ShapePath.FlatCap
-                    PathSvg {
-                        path: chart.pace ? "M " + chart.xOf(chart.pace.start) + " " + chart.yOf(0)
-                            + " L " + chart.xOf(chart.pace.end) + " " + chart.yOf(100) : ""
-                    }
-                }
-            }
-
-            Repeater {
-                model: chart.lines
-                Shape {
-                    required property var modelData
-                    anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
-                    opacity: chart.frontId === "" || chart.frontId === modelData.id ? 1 : 0.35
-                    z: chart.frontId === modelData.id ? 1 : 0
-                    ShapePath {
-                        strokeColor: modelData.color
-                        strokeWidth: chart.hoverId === modelData.id ? Theme.outlineWidthFocused + Theme.outlineWidth : Theme.outlineWidthFocused
-                        fillColor: "transparent"
-                        capStyle: ShapePath.RoundCap
-                        joinStyle: ShapePath.RoundJoin
-                        PathSvg {
-                            path: chart.pathFor(modelData.points)
-                        }
-                    }
-                }
-            }
-
-            // hover: a vertical line and the values at that moment
-            Rectangle {
-                id: cursorLine
-                visible: area.containsMouse && !area.pressed
-                x: area.mouseX
-                width: Theme.dividerWidth
-                height: parent.height
-                color: Theme.outline
-            }
-        }
-
-        StyledRect {
-            id: tip
-            readonly property real at: chart.timeAt(area.mouseX)
-            visible: cursorLine.visible
-            x: Math.min(chart.width - width, Math.max(chart.axisWidth, chart.axisWidth + area.mouseX + Theme.spacingS))
-            y: Theme.spacingXS
-            width: tipCol.implicitWidth + Theme.spacingS * 2
-            height: tipCol.implicitHeight + Theme.spacingXS * 2
-            radius: Theme.cornerRadiusSmall
-            color: Theme.surfaceContainerHigh
-            z: 2
-
-            Column {
-                id: tipCol
-                x: Theme.spacingS
-                y: Theme.spacingXS
-                StyledText {
-                    text: new Date(tip.at * 1000).toLocaleString(I18n.locale(), chart.span > 172800 ? "ddd d MMM HH:mm" : "HH:mm")
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.onSurfaceVariant
-                }
-                Repeater {
-                    model: tip.visible ? chart.lines : []
-                    StyledText {
-                        required property var modelData
-                        readonly property var v: chart.valueAt(modelData.points, tip.at)
-                        readonly property bool near: chart.hoverId === modelData.id
-                        text: modelData.name + "  " + (v === null ? "—" : Math.round(v) + "%")
-                        font.pixelSize: Theme.fontSizeSmall
-                        font.weight: near ? Font.Bold : Font.Normal
-                        color: modelData.color
-                        opacity: chart.hoverId === "" || near ? 1 : 0.6
-                    }
-                }
-            }
-        }
-
-        // wheel zooms around the pointer, dragging pans; a click on a line highlights its account. A click
-        // is a press and release with the pointer never past the drag distance and no wheel in between.
-        MouseArea {
-            id: area
-            x: plot.x
-            width: plot.width
-            height: plot.height
-            hoverEnabled: true
-            cursorShape: pressed ? Qt.ClosedHandCursor : chart.hoverId !== "" ? Qt.PointingHandCursor : Qt.CrossCursor
-            property real pressX: 0
-            property real pressY: 0
-            property real pressT0: 0
-            property string pressLine: ""
-            property bool dragged: false        // moved past the drag distance or zoomed while pressed
-            onPressed: mouse => {
-                pressX = mouse.x;
-                pressY = mouse.y;
-                pressT0 = chart.t0;
-                pressLine = chart.lineNear(mouse.x, mouse.y);
-                dragged = false;
-            }
-            onReleased: mouse => {
-                if (pressLine !== "" && !dragged)
-                    chart.lineClicked(pressLine);
-                pressLine = "";
-                dragged = false;
-            }
-            onCanceled: {
-                pressLine = "";
-                dragged = false;
-            }
-            // The view only pans once the pointer is past the drag distance (a click that wobbles a little
-            // is still a click and moves nothing); from then on it pans from the press point, so the time
-            // grabbed stays under the pointer
-            onPositionChanged: mouse => {
-                if (!pressed)
-                    return;
-                if (!dragged && Math.hypot(mouse.x - pressX, mouse.y - pressY) <= Qt.styleHints.startDragDistance)
-                    return;
-                dragged = true;
-                const dt = -(mouse.x - pressX) / Math.max(1, plot.width) * chart.span;
-                chart.viewRequested(pressT0 + dt, pressT0 + dt + chart.span);
-            }
-            onDoubleClicked: chart.resetRequested()
-            onWheel: wheel => {
-                const steps = (wheel.angleDelta.y || wheel.angleDelta.x) / 120;
-                if (steps === 0)
-                    return;
-                const anchor = chart.timeAt(wheel.x);
-                const f = Math.pow(1.25, -steps);
-                chart.viewRequested(anchor - (anchor - chart.t0) * f, anchor + (chart.t1 - anchor) * f);
-                if (pressed) {
-                    // zoomed while pressed: no click, and a following drag pans the new view from here
-                    dragged = true;
-                    pressX = wheel.x;
-                    pressT0 = chart.t0;
-                }
-            }
-        }
-    }
-
-    // One account on the Limit tab, a row of the table: on the left its logo in a disc of its color,
-    // its name and under it the plan and the reading's age (the same line in every row); then one cell
-    // per table column (percentage on the right with ⇡ before it, the bar, the reset below). The column
-    // names sit once above the rows. A click opens the chart with this account highlighted.
-    // `naturalHeight` does not depend on the row's height, so the table can size every row alike.
-    component LimitAccountRow: StyledRect {
-        id: lar
-        property var p
-        property var columns: []            // [{ id, label }]: the table's window columns
-        property real headWidth: 0
-        property real columnGap: 0
-        property bool compact: false        // many accounts: one-line title, no detail lines
-        readonly property real pad: compact ? Theme.spacingS : Theme.spacingM
-        readonly property real disc: compact ? Theme.iconSize : Theme.iconSizeLarge
-        readonly property bool hasWindows: !!(p.windows && p.windows.length)
-        readonly property real cellsWidth: width - Theme.spacingM * 2 - headWidth - columnGap
-        readonly property real columnWidth: (cellsWidth - columnGap * Math.max(0, columns.length - 1)) / Math.max(1, columns.length)
-        readonly property real naturalHeight: Math.max(larHead.implicitHeight, hasWindows ? larWins.implicitHeight : larError.implicitHeight) + pad * 2
-        radius: Theme.cornerRadius
-        color: Theme.chipSurface
-
-        Row {
-            id: larHead
-            x: Theme.spacingM
-            width: lar.headWidth
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingS
-
-            Rectangle {
-                width: lar.disc
-                height: lar.disc
-                radius: width / 2
-                color: Theme.withAlpha(root.accountColor(lar.p), 0.18)
-                anchors.verticalCenter: parent.verticalCenter
-                DSVGIcon {
-                    anchors.centerIn: parent
-                    source: root.logoFor(lar.p.id)
-                    size: Theme.iconSizeSmall
-                    colorOverride: root.accountColor(lar.p)
-                    asynchronous: false
-                }
-            }
-            Column {
-                width: lar.headWidth - lar.disc - Theme.spacingS
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXXS
-                StyledText {
-                    width: parent.width
-                    elide: Text.ElideRight
-                    text: lar.p.account ? lar.p.account.name : lar.p.name
-                    font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Font.Medium
-                    color: Theme.surfaceText
-                }
-                // Compact (many accounts): the title is one line, the plan and age line is left out
-                StyledText {
-                    visible: !lar.compact
-                    width: parent.width
-                    elide: Text.ElideRight
-                    text: root.limitSubline(lar.p)
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: lar.p.stale ? Theme.warning : Theme.surfaceVariantText
-                }
-            }
-        }
-
-        // Each cell sits at its column's own x, as the column names above do: a window the account does
-        // not have still takes its column (it shows a dash), so the next window never slides under the
-        // wrong name (a Row would skip a zero-height cell and shift the rest left).
-        Item {
-            id: larWins
-            x: Theme.spacingM + lar.headWidth + lar.columnGap
-            width: lar.cellsWidth
-            implicitHeight: childrenRect.height
-            height: implicitHeight
-            anchors.verticalCenter: parent.verticalCenter
-            visible: lar.hasWindows
-            Repeater {
-                model: lar.columns.length
-                Item {
-                    id: cell
-                    required property int index
-                    readonly property var win: root.windowOf(lar.p, (lar.columns[index] || {}).id)
-                    x: index * (lar.columnWidth + lar.columnGap)
-                    width: lar.columnWidth
-                    height: win ? cellRow.implicitHeight : cellDash.implicitHeight
-                    StyledText {
-                        id: cellDash
-                        visible: cell.win === null
-                        anchors.right: parent.right
-                        text: "—"
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: Theme.surfaceVariantText
-                    }
-                    WindowRow {
-                        id: cellRow
-                        visible: cell.win !== null
-                        width: cell.width
-                        provider: lar.p
-                        win: cell.win || ({})
-                        showPace: true
-                        showLabel: false
-                        wrapDetail: true
-                        compact: lar.compact
-                    }
-                }
-            }
-        }
-        StyledText {
-            id: larError
-            visible: !lar.hasWindows
-            x: larWins.x
-            width: lar.cellsWidth
-            anchors.verticalCenter: parent.verticalCenter
-            wrapMode: Text.WordWrap
-            maximumLineCount: lar.compact ? 1 : 2
-            elide: Text.ElideRight
-            text: root.errorText(lar.p) || "—"
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
-        }
-
-        // A click opens the chart with this account highlighted. A long press does nothing: a handled
-        // pressAndHold keeps MouseArea from reporting the release as a click. An account with no window
-        // the chart can show is not clickable (normal cursor, no hover layer).
-        StateLayer {
-            anchors.fill: parent
-            z: 2
-            enabled: root.limitChartable(lar.p)
-            cornerRadius: lar.radius
-            stateColor: Theme.surfaceText
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: root.openLimitChart(lar.p)
-            onPressAndHold: {}
-        }
-    }
-
-    // ---------- Limit tab ----------
-    // kotaBar's measurement log (history.py), read while the Limit tab is open
+    // ---------- limit history ----------
+    // kotaBar's measurement log (history.py), shared by the limit chart cards (cards/KotaLimitChartCard):
+    // read while the panel is on screen and a chart card is live, at once and then every 60 s.
+    // { account id: { window id: [[t, percent, resets_at, source], ...] } }, null until first read.
     property var limitHistory: null
-    property bool limitChart: false         // false: every account's bars; true: the chart
-    property int limitViewIndex: 0          // 0: 5 hours, 1: 1 week, 2: 1 month
-    property string limitFocus: ""          // highlighted account; "" = the Pano's account
-    property real limitT0: 0                // zoomed/panned view; 0 = the view's default range
-    property real limitT1: 0
     readonly property real maxHistorySpan: 35 * 86400
+    // Instance ids are local to a tab. During a tab transition both cards may be live.
+    property var historyCards: []
+    function wantHistory(card, wanted) {
+        const next = historyCards.filter(other => other && other !== card);
+        if (wanted)
+            next.push(card);
+        historyCards = next;
+    }
     function loadHistory() {
         Proc.runCommand("kotaBar.history", ["python3", "-I", helperPath, "history", "--since", String(maxHistorySpan)],
             (out, code) => {
@@ -2012,50 +1484,11 @@ PluginComponent {
         interval: 60000
         repeat: true
         triggeredOnStart: true
-        running: root.panelShown && root.currentTab === "limit"
+        running: root.panelShown && root.historyCards.length > 0
         onTriggered: root.loadHistory()
     }
-    // Every visit to the Usage tab starts on today, as its grid comes back to the current period;
-    // leaving the Limit tab forgets the selection (view, zoom, highlight)
-    onCurrentTabChanged: {
-        usageDate = "";
-        if (currentTab === "limit")
-            return;
-        limitChart = false;
-        limitViewIndex = 0;
-        limitT0 = 0;
-        limitT1 = 0;
-        limitFocus = "";
-    }
-    // The one place that maps the chart's views to window ids: 5 hours → the 5-hour window, 1 week and
-    // 1 month → the weekly window (the history log keeps only these two)
-    readonly property var limitViewWindows: ["session", "weekly", "weekly"]
-    readonly property string limitWindowId: limitViewWindows[limitViewIndex] || "session"
-    // The chart views that can show something of this account: those whose window it has
-    function limitViewsOf(p) {
-        return limitViewWindows.map((wid, i) => windowOf(p, wid) !== null ? i : -1).filter(i => i >= 0);
-    }
-    function limitChartable(p) {
-        return limitViewsOf(p).length > 0;
-    }
-    // A Limit row's click: the chart with that account highlighted, on a window the account has. The
-    // current view stays if the account has its window; otherwise the first view it has (an account
-    // without a 5-hour window opens on "1 week", one with only a 5-hour window on "5 hours"). An account
-    // with neither window (e.g. only a 24-hour one) has nothing to chart: the row does not open it.
-    function openLimitChart(p) {
-        const views = limitViewsOf(p);
-        if (views.length === 0)
-            return;
-        limitFocus = accountId(p);
-        const view = views.indexOf(limitViewIndex) >= 0 ? limitViewIndex : views[0];
-        if (view !== limitViewIndex) {
-            limitViewIndex = view;
-            limitT0 = 0;
-            limitT1 = 0;
-        }
-        limitChart = true;
-    }
-    readonly property string limitFocusId: limitFocus || accountId(defaultProvider)
+    // Every visit to the Usage tab starts on today, as its grid comes back to the current period
+    onCurrentTabChanged: usageDate = ""
     function accountColor(p) {
         return accent(p.account ? p.account.color : (p.id === "codex" ? "teal" : "orange"));
     }
@@ -2077,38 +1510,6 @@ PluginComponent {
         const elapsed = Math.max(0, Math.min(1, (now / 1000 - sp.start) / (sp.end - sp.start))) * 100;
         return w.percent - elapsed;
     }
-    readonly property var limitDefault: {
-        const t = now / 1000;
-        const fp = providers.find(p => accountId(p) === limitFocusId) || defaultProvider;
-        const sp = limitViewIndex < 2 ? windowSpan(windowOf(fp, limitWindowId)) : null;
-        if (sp)
-            return [sp.start, sp.end];
-        return [t - [5 * 3600, 7 * 86400, 30 * 86400][limitViewIndex], t];
-    }
-    // The wheel never changes the chosen view: each view zooms within its own bounds
-    // (5 hours: 1 hour – 1 day, 1 week: 6 hours – 2 weeks, 1 month: 1 day – 35 days)
-    readonly property var limitZoomBounds: [[3600, 86400], [6 * 3600, 14 * 86400], [86400, maxHistorySpan]]
-    function requestLimitView(a, b) {
-        const t = now / 1000;
-        const zb = limitZoomBounds[limitViewIndex];
-        const span = Math.max(zb[0], Math.min(zb[1], b - a));
-        if (span !== b - a)         // at a bound: keep the asked range's middle so the view does not drift
-            a = (a + b - span) / 2;
-        const latest = Math.max(t, limitDefault[1]);
-        let start = Math.max(t - maxHistorySpan, Math.min(a, latest - span));
-        limitT0 = start;
-        limitT1 = start + span;
-    }
-    readonly property var limitLines: limitProviders.map(p => {      // the rows' order, also in the tooltip
-        const id = accountId(p);
-        const h = limitHistory && limitHistory[id] ? limitHistory[id][limitWindowId] : null;
-        return {
-            "id": id,
-            "name": p.account ? p.account.name : p.name,
-            "color": accountColor(p),
-            "points": h || []
-        };
-    })
 
     // ---------- Usage tab ----------
     property string usageDate: ""           // the day clicked in the grid; "" = today
@@ -2324,7 +1725,7 @@ PluginComponent {
         }
     }
 
-    // The panel: Dux Dash's editable panel (KotaPanel.qml); its tabs are card grids (KotaGrid.qml)
+    // The panel hosts each tab's grid or the fixed Support page.
     popoutContent: Component {
         KotaPanel {
             kota: root

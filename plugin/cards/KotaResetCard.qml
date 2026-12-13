@@ -1,0 +1,183 @@
+import QtQuick
+import qs.Common
+import qs.DCommon.Widgets
+import qs.Widgets
+import qs.Modules.DDash
+import qs.Modules.DDash.Overview
+
+// The live countdown uses the measured reset time. A second row adds the account,
+// reset time and elapsed share. The tooltip carries the source and measurement age.
+Card {
+    id: card
+
+    property string widgetId: ""
+    property var widgetOptions: ({})
+    property bool live: false
+    property var kota: null
+    readonly property var provider: kota ? kota.limitProviderFor(widgetOptions.account ?? "") : null
+    readonly property string windowId: widgetOptions.window === "weekly" ? "weekly" : "session"
+    readonly property var win: kota ? kota.windowOf(provider, windowId) : null
+
+    readonly property bool tall: (widgetOptions.h ?? 1) === 2
+    readonly property bool stale: !!win && (win.stale === undefined ? !!(provider && provider.stale) : !!win.stale)
+    readonly property real resetAt: win && win.resets_at ? Date.parse(win.resets_at) : NaN
+    property real nowMs: Date.now()
+    Timer {
+        interval: 1000
+        running: card.live && Number.isFinite(card.resetAt)
+        triggeredOnStart: true
+        repeat: true
+        onTriggered: card.nowMs = Date.now()
+    }
+    // The share of the window already gone, or -1 when its length or reset time is unknown
+    readonly property real elapsed: {
+        if (!win || !win.window_seconds || isNaN(resetAt))
+            return -1;
+        const start = resetAt - win.window_seconds * 1000;
+        return Math.max(0, Math.min(1, (nowMs - start) / (win.window_seconds * 1000)));
+    }
+    readonly property string windowName: windowId === "weekly" ? I18n.trFor("kotaBar", "Weekly") : I18n.trFor("kotaBar", "5-hour")
+    readonly property string accountName: kota ? kota.cardAccountName(provider) : ""
+    readonly property string leftText: {
+        if (!kota || !kota.state)
+            return I18n.trFor("kotaBar", "Loading…");
+        if (!provider)
+            return I18n.trFor("kotaBar", "No login");
+        if (!win)
+            return "—";
+        if (win.reset_passed)
+            return I18n.trFor("kotaBar", "Reset");
+        if (win.not_started)
+            return I18n.trFor("kotaBar", "Not started");
+        if (!Number.isFinite(resetAt))
+            return "—";
+        const seconds = Math.max(0, Math.ceil((resetAt - nowMs) / 1000));
+        const two = value => String(value).padStart(2, "0");
+        return two(Math.floor(seconds / 3600)) + ":" + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60);
+    }
+    readonly property string subText: {
+        if (provider && !win)
+            return provider.error ? kota.shortErrorText(provider) : I18n.trFor("kotaBar", "No %1 window").arg(windowName);
+        return windowName;
+    }
+    readonly property string tipText: {
+        if (!kota || !provider)
+            return "";
+        const lines = [accountName + " · " + windowName];
+        if (win) {
+            const detail = kota.windowDetail(win, provider);
+            if (detail)
+                lines.push(detail);
+            const src = [win.source || "", kota.measuredAgo(win.measured_at || provider.measured_at)].filter(x => x).join(", ");
+            if (src)
+                lines.push(src + (stale ? " · " + I18n.trFor("kotaBar", "stale") : ""));
+        }
+        const err = kota.errorText(provider);
+        if (err)
+            lines.push(err);
+        return lines.join("\n");
+    }
+
+    tone: widgetOptions.tone ?? ""
+    pad: Theme.spacingM
+    clipContent: true
+
+    // The second row leaves room for the account.
+    Row {
+        id: head
+        visible: card.tall && card.provider !== null
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        spacing: Theme.spacingXS
+
+        DSVGIcon {
+            id: headLogo
+            anchors.verticalCenter: parent.verticalCenter
+            source: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
+            size: Theme.iconSizeSmall
+            colorOverride: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
+            asynchronous: false
+        }
+        StyledText {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, head.width - headLogo.width - head.spacing)
+            text: card.accountName
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Theme.fontWeightMedium
+            color: card.contentColor
+            elide: Text.ElideRight
+        }
+    }
+
+    // As MetricCard's value: large, at the bottom left, shrinking to fit the width
+    Column {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        spacing: Theme.spacingXS
+
+        StyledText {
+            width: parent.width
+            wrapMode: Text.NoWrap
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.fontSizeMedium
+            text: card.leftText
+            font.pixelSize: DashMetrics.tileValueSizeCompact
+            font.weight: Theme.fontWeightMedium
+            color: card.stale ? Theme.surfaceVariantText : card.contentColor
+            elide: Text.ElideRight
+        }
+        StyledText {
+            width: parent.width
+            text: card.subText
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.mutedColor
+            elide: Text.ElideRight
+        }
+        StyledText {
+            visible: card.tall && text !== ""
+            text: card.kota && card.win?.resets_at && !card.win.reset_passed ? "→ " + card.kota.clockText(card.win.resets_at) : ""
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.mutedColor
+        }
+        // The window's elapsed share: Dux's meter bar, thin
+        Rectangle {
+            visible: card.tall && card.elapsed >= 0
+            width: parent.width
+            height: Theme.spacingXS
+            radius: Theme.fullRadius(width, height)
+            color: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
+
+            Rectangle {
+                anchors.left: parent.left
+                width: parent.width * Math.max(0, card.elapsed)
+                height: parent.height
+                radius: parent.radius
+                color: card.stale ? Theme.surfaceVariantText : card.accentColor
+
+                Behavior on width {
+                    enabled: DashMetrics.animationsEnabled
+                    NumberAnimation {
+                        duration: DashMetrics.meterDuration
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.expressiveCurves.standard
+                    }
+                }
+            }
+        }
+    }
+
+    MouseArea {
+        id: hover
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+    }
+    DTooltipHost {
+        target: card
+        hoverArea: hover
+        multiline: true
+        text: card.tipText
+    }
+}

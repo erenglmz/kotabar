@@ -1,4 +1,10 @@
 {
+    "kotabar": {
+        "kotabar": "kotabar"
+    },
+    "kotabar %1": {
+        "kotabar %1": "kotabar %1"
+    },
     "Show and query the Claude quota": {
         "Show and query the Claude quota": "Claude kotasını göster ve sorgula"
     },
@@ -373,5 +379,62 @@
     },
     "Remove": {
         "Remove": "Kaldır"
+    },
+    "5h": {
+        "5h": "5s"
+    },
+    "stale": {
+        "stale": "bayat"
+    },
+    "No login": {
+        "No login": "Giriş yok"
+    },
+    "Reset": {
+        "Reset": "Sıfırlandı"
+    },
+    "Not started": {
+        "Not started": "Başlamadı"
+    },
+    "No %1 window": {
+        "No %1 window": "%1 pencere yok"
+    },
+    "Login invalid": {
+        "Login invalid": "Giriş geçersiz"
+    },
+    "Login expired": {
+        "Login expired": "Giriş süresi doldu"
+    },
+    "Rate limited": {
+        "Rate limited": "Hız sınırında"
+    },
+    "Access denied": {
+        "Access denied": "Erişim reddedildi"
+    },
+    "Server unreachable": {
+        "Server unreachable": "Sunucuya ulaşılamadı"
+    },
+    "Unreadable response": {
+        "Unreadable response": "Yanıt okunamadı"
+    },
+    "Login unreadable": {
+        "Login unreadable": "Giriş okunamadı"
+    },
+    "All accounts": {
+        "All accounts": "Tüm hesaplar"
+    },
+    "Limit chart": {
+        "Limit chart": "Limit grafiği"
+    },
+    "Reset countdown": {
+        "Reset countdown": "Sıfırlanma sayacı"
+    },
+    "Range": {
+        "Range": "Aralık"
+    },
+    "Window": {
+        "Window": "Pencere"
+    },
+    "No measurements yet": {
+        "No measurements yet": "Henüz ölçüm yok"
     }
 }

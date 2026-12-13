@@ -9,7 +9,7 @@
 //   PopoutMetrics.contentPadding; the panel lays itself out on the whole surface (`surface`, reaching
 //   over that padding) so its geometry is the dash's own (DashMetrics.contentPadding around).
 // - Tabs, their order, position and spacing, the layouts and each tab's panel size come from kotaBar's
-//   plugin data (KotaWidget), not from DashRegistry / SettingsData. Every tab is a KotaGrid.
+//   plugin data (KotaWidget), not from DashRegistry / SettingsData. Support has a fixed page.
 // - No detail tabs, tab actions or tab options sheet (kotaBar's tabs have none). The empty state's
 //   Settings button opens kotaBar's settings page.
 // - The opening deadline (present when ready) is left to the plugin popout.
@@ -46,8 +46,9 @@ FocusScope {
     // ---------- tabs ----------
     readonly property var tabEntries: kota ? kota.tabsSetting : []
     readonly property var visibleTabIds: tabEntries.filter(t => t.enabled).map(t => t.id)
-    // The panel opens on the Pano; with the Pano off, on the first tab shown
-    readonly property string defaultTabId: visibleTabIds.indexOf("pano") >= 0 ? "pano" : (visibleTabIds[0] ?? "")
+    readonly property string defaultTabId: visibleTabIds[0] ?? ""
+    property var focusedCards: ({})
+    readonly property bool editablePage: activeTabId !== "" && activeTabId !== "support"
     readonly property string activeTabId: currentTabId
     readonly property int currentTabIndex: visibleTabIds.indexOf(currentTabId)
     readonly property bool showTabs: visibleTabIds.length > 1 && currentTabIndex >= 0
@@ -113,11 +114,13 @@ FocusScope {
         return mine && typeof mine === "object" ? mine : {};
     }
 
-    function panelColumnsFor(id) {
-        if (panelPreview && panelPreview.id === id)
-            return panelPreview.columns;
+    function storedColumnsFor(id) {
         const value = Number(storedPanel(id).columns);
-        return Number.isFinite(value) && value > 0 ? DashMetrics.clampColumns(value) : DashMetrics.defaultGridColumns;
+        return Math.min(columnCap, Number.isFinite(value) && value > 0 ? DashMetrics.clampColumns(value) : DashMetrics.defaultGridColumns);
+    }
+
+    function panelColumnsFor(id) {
+        return panelPreview?.id === id ? panelPreview.columns : storedColumnsFor(id);
     }
 
     function panelFloorRowsFor(id) {
@@ -176,8 +179,8 @@ FocusScope {
         cardResizeRows = panelRows;
     }
     readonly property int panelColumns: panelColumnsFor(activeTabId)
-    readonly property int contentRows: DashMetrics.rowsForHeight(pages.currentHostImplicitHeight)
-    readonly property int panelRows: Math.max(panelFloorRowsFor(activeTabId), contentRows)
+    readonly property int contentRows: Math.min(pages.rowBudget, DashMetrics.rowsForHeight(pages.currentHostImplicitHeight))
+    readonly property int panelRows: Math.min(pages.rowBudget, Math.max(panelFloorRowsFor(activeTabId), contentRows))
     readonly property bool panelAtDefault: panelColumns === DashMetrics.defaultGridColumns && panelRows === Math.max(DashMetrics.defaultTabRows, contentRows)
     readonly property DPanelResizer panelResizer: DPanelResizer {
         popout: root.popout
@@ -189,7 +192,7 @@ FocusScope {
         maxStep: root.columnCap
         rowUnit: DashMetrics.gridRowUnit + DashMetrics.gridGap
         minRows: root.contentRows
-        maxRows: Math.min(pages.rowBudget, DashMetrics.maximumGridRows)
+        maxRows: pages.rowBudget
         onPreview: (columns, rows) => root.panelPreview = {
                 "id": root.activeTabId,
                 "columns": columns,
@@ -218,6 +221,24 @@ FocusScope {
         property: "popoutWidth"
         value: root.popupWidth
         when: root.kota !== null
+    }
+    Binding {
+        target: root.popout
+        property: "fullHeightSurface"
+        value: true
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "contentHandlesKeys"
+        value: true
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "closesWithSource"
+        value: false
+        when: root.popout !== null
     }
     Binding {
         target: root.popout
@@ -310,10 +331,12 @@ FocusScope {
         if (pages.currentHost)
             pages.currentHost.focus = false;
         root.forceActiveFocus(Qt.OtherFocusReason);
+        if (!editMode)
+            pages.currentItem?.restoreFocus?.();
     }
 
     function dismissOptions() {
-        pages.currentItem?.dismissOptions();
+        pages.currentItem?.dismissOptions?.();
         editControls.cancelConfirmation();
     }
 
@@ -350,13 +373,13 @@ FocusScope {
 
         function onShouldBeVisibleChanged() {
             if (root.popout.shouldBeVisible) {
+                root.currentTabId = root.defaultTabId;
                 Qt.callLater(() => focusTimer.restart());
                 return;
             }
-            // Closed: edit mode ends, the next open starts on the Pano, recently finished agents are seen
+            // Leave the closing page in place through its exit animation.
             root.editMode = false;
             root.dismissOptions();
-            root.currentTabId = root.defaultTabId;
             root.kota?.markSeen();
         }
 
@@ -382,7 +405,7 @@ FocusScope {
         id: keyboard
 
         active: root.popout?.shouldBeVisible ?? true
-        editable: root.activeTabId !== ""
+        editable: root.editablePage
         editMode: root.editMode
         optionsShown: false
         menuOpen: false
@@ -473,7 +496,7 @@ FocusScope {
 
                         width: parent.width
                         height: parent.height
-                        editable: true
+                        editable: root.editablePage
                         evenlySpaced: root.kota ? root.kota.tabsEvenlySpaced : true
                         onEditRequested: root.editMode = true
                         visible: root.showTabs && !root.editMode
@@ -493,7 +516,7 @@ FocusScope {
                     Item {
                         id: pageTitle
 
-                        readonly property bool editable: root.activeTabId !== ""
+                        readonly property bool editable: root.editablePage
 
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width
@@ -576,12 +599,12 @@ FocusScope {
                     property real settledHeight: DashMetrics.tabDefaultHeight
                     readonly property var currentItem: root.activeTabId !== "" ? currentHost?.item ?? null : null
                     readonly property Item focusTarget: root.activeTabId === "" ? emptySettings : currentHost?.focusTarget ?? null
-                    readonly property bool currentSettled: !!currentHost && !!currentHost.item
+                    readonly property bool currentSettled: !!currentHost && (!!currentHost.item || currentHost.failed)
                     readonly property real currentHostImplicitHeight: currentHost?.implicitHeight ?? 0
                     readonly property real targetHeight: root.activeTabId === "" ? emptyContent.implicitHeight : currentSettled && currentHost.isCurrent ? DashMetrics.heightForRows(root.panelRows) : -1
                     readonly property real bodyHeight: root.activeTabId === "" ? emptyContent.implicitHeight : Math.max(settledHeight, currentHostImplicitHeight)
                     readonly property real availableHeight: Number.isFinite(root.screenHeight) ? root.screenHeight - root.horizontalChromeHeight - DashMetrics.contentPadding * 2 - Theme.barHeight - Theme.spacingL * 2 : contentHeight
-                    readonly property int rowBudget: DashMetrics.rowCapFor(availableHeight)
+                    readonly property int rowBudget: Number.isFinite(root.screenHeight) ? Math.min(DashMetrics.maximumGridRows, DashMetrics.rowCapFor(availableHeight)) : DashMetrics.maximumGridRows
                     // Growing a panel not hung from a top bar moves the grid under a held card, which retargets the drop.
                     readonly property bool heightHeld: (currentItem?.cardInteracting ?? false) && root.effectiveBarPosition % 4 !== SettingsData.Top
 
@@ -638,6 +661,7 @@ FocusScope {
                             required property string modelData
                             readonly property bool isCurrent: root.activeTabId === modelData
                             property bool animatingOut: false
+                            readonly property bool failed: loader.active && (loader.status === Loader.Error || loader.sourceComponent === null)
                             readonly property var item: loader.item
                             readonly property Item focusTarget: loader.item?.focusTarget ?? loader.item ?? null
 
@@ -718,14 +742,40 @@ FocusScope {
                                 anchors.margins: root.editGutter
                                 focus: true
                                 active: host.isCurrent || host.animatingOut
-                                sourceComponent: Component {
+                                sourceComponent: host.modelData === "support" ? supportPage : editableGrid
+
+                                Component {
+                                    id: supportPage
+                                    KotaSupportCard {
+                                        kota: root.kota
+                                    }
+                                }
+                                Component {
+                                    id: editableGrid
                                     KotaGrid {
                                         tabId: host.modelData
                                         kota: root.kota
                                         definitions: cardTypes.forTab(host.modelData)
+                                        defaults: cardTypes.defaultsFor(host.modelData)
                                         editMode: root.editMode
                                         live: (host.isCurrent || host.animatingOut) && root.presented
                                         columns: root.panelColumnsFor(host.modelData)
+                                        storedColumns: root.storedColumnsFor(host.modelData)
+                                        columnCap: root.columnCap
+                                        rowBudget: pages.rowBudget
+                                        preferredFocusId: root.focusedCards[host.modelData] ?? ""
+                                        onCardFocused: id => {
+                                            if (preferredFocusId !== id)
+                                                root.focusedCards = Object.assign({}, root.focusedCards, {[host.modelData]: id});
+                                        }
+                                        onNavFocusRequested: backwards => keyboard.focusHeader(backwards)
+                                        onPanelColumnPreview: count => {
+                                            if (count)
+                                                root.panelPreview = {id: host.modelData, columns: count, rows: root.panelFloorRowsFor(host.modelData)};
+                                            else if (root.panelPreview?.id === host.modelData)
+                                                root.panelPreview = null;
+                                        }
+                                        onPanelColumnCommit: count => root.setPanelSize(host.modelData, {columns: count})
                                         transientSurfaceTracker: root.popout ? root.popout.transientSurfaceTracker ?? null : null
                                         sheetParent: surface
                                     }
