@@ -22,7 +22,7 @@ kotabar is a bar plugin for Dux Shell (DMS, built on Quickshell/QML). It shows C
 - Code comments and docstrings are in English.
 
 ## Technical principles
-- **Credentials are borrowed, never managed.** Claude Code's and Codex's own logins are read only. The plugin never writes to their credential files and has no login flow of its own. A provider without a login is simply not shown.
+- **Credentials are borrowed, never managed.** Claude Code's and Codex's own logins are read only. The plugin never writes to their credential files and has no login flow of its own. A provider without a login is simply not shown. Token renewal is done by Claude Code itself: when a token is about to expire the helper starts `claude -p` with empty input and `--no-session-persistence`, which renews it on startup and exits without calling a model (no tokens spent, no session log); kotabar never writes the credential file.
 - **No made-up numbers.** Every value travels with its source and the time it was measured; a stale value never looks fresh. Any future estimate must be marked with `~`.
 - **No impersonation.** Requests never pretend to be another program (no borrowed User-Agent). For this reason Claude's reset credits are not fetched.
 - **No dependencies.** The helper uses only the Python standard library. Nothing may depend on paths specific to one machine.
