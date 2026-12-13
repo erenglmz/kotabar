@@ -69,9 +69,11 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(accounts.folder_label("/h/profiles/second", "claude"), "second")
 
     def test_new_id_is_unique_and_safe(self):
-        self.assertEqual(accounts.new_id("claude", "İş Hesabı!", set()), "claude-i-hesab")
-        self.assertEqual(accounts.new_id("claude", "alt", {"claude-alt"}), "claude-alt-2")
-        self.assertEqual(accounts.new_id("codex", "", set()), "codex-account")
+        first = accounts.new_id("claude", "İş Hesabı!", set())
+        second = accounts.new_id("claude", "İş Hesabı!", {first})
+        self.assertRegex(first, r"^claude-[a-f0-9]{32}$")
+        self.assertNotEqual(first, second)
+        self.assertEqual(accounts._clean({"id": second, "provider": "claude"})["id"], second)
 
     def test_observation_file_per_account(self):
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/x"}, clear=False):
@@ -129,9 +131,11 @@ class DiscoveryTest(Home):
         claude_login(self.alt, uid="same")
         found = self.listing()["found"]
         self.assertEqual(found[0]["duplicate_of"], "claude")
-        self.assertEqual(self.run_cmd("accounts", "add", "claude", self.alt).returncode, 0)
+        result = self.run_cmd("accounts", "add", "claude", self.alt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        aid = result.stdout.strip()
         acc = {a["id"]: a for a in self.listing()["accounts"]}
-        self.assertEqual(acc["claude-alt"]["duplicate_of"], "claude")
+        self.assertEqual(acc[aid]["duplicate_of"], "claude")
 
 
 class CommandTest(Home):
@@ -146,25 +150,43 @@ class CommandTest(Home):
     def test_add_set_remove(self):
         claude_login(self.alt)
         r = self.run_cmd("accounts", "add", "claude", self.alt, "--name", "Alt", "--color", "blue")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "claude-alt"), r.stderr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        aid = r.stdout.strip()
         self.assertEqual(self.run_cmd("accounts", "add", "claude", self.alt).returncode, 1)   # already followed
         self.assertEqual(self.run_cmd("accounts", "add", "claude", self.root).returncode, 1)  # no login there
-        self.assertEqual(self.run_cmd("accounts", "set", "claude-alt", "--color", "#123456").returncode, 2)
-        self.assertEqual(self.run_cmd("accounts", "set", "claude-alt", "--enabled", "false",
+        self.assertEqual(self.run_cmd("accounts", "set", aid, "--color", "#123456").returncode, 2)
+        self.assertEqual(self.run_cmd("accounts", "set", aid, "--enabled", "false",
                                       "--name", "Second").returncode, 0)
         acc = {a["id"]: a for a in self.listing()["accounts"]}
-        self.assertEqual(list(acc), ["claude", "codex", "claude-alt"])
-        self.assertEqual((acc["claude-alt"]["name"], acc["claude-alt"]["enabled"]), ("Second", False))
-        self.assertEqual(self.run_cmd("accounts", "remove", "claude-alt").returncode, 0)
+        self.assertEqual(list(acc), ["claude", "codex", aid])
+        self.assertEqual((acc[aid]["name"], acc[aid]["enabled"]), ("Second", False))
+        self.assertEqual(self.run_cmd("accounts", "remove", aid).returncode, 0)
         self.assertEqual([a["id"] for a in self.listing()["accounts"]], ["claude", "codex"])
         self.assertEqual(self.run_cmd("accounts", "remove", "nope").returncode, 1)
+
+    def test_same_name_in_another_folder_does_not_reuse_removed_id(self):
+        other = os.path.join(self.root, "profiles", ".claude-alt")
+        claude_login(self.alt, uid="u-alt")
+        claude_login(other, uid="u-other")
+        first = self.run_cmd("accounts", "add", "claude", self.alt, "--name", "Work")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        old_id = first.stdout.strip()
+        self.assertEqual(self.run_cmd("accounts", "remove", old_id).returncode, 0)
+
+        second = self.run_cmd("accounts", "add", "claude", other, "--name", "Work")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        new_id = second.stdout.strip()
+        self.assertNotEqual(old_id, new_id)
+        by_id = {a["id"]: a for a in self.listing()["accounts"]}
+        self.assertNotIn(old_id, by_id)
+        self.assertEqual((by_id[new_id]["path"], by_id[new_id]["name"]), (other, "Work"))
 
     def test_auto_detects_the_provider_and_names_after_the_folder(self):
         work = os.path.join(self.root, ".codex-work")
         codex_login(work)
         r = self.run_cmd("accounts", "add", "auto", work)
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "codex-work"), r.stderr)
-        acc = {a["id"]: a for a in self.listing()["accounts"]}["codex-work"]
+        self.assertEqual(r.returncode, 0, r.stderr)
+        acc = {a["id"]: a for a in self.listing()["accounts"]}[r.stdout.strip()]
         self.assertEqual((acc["provider"], acc["name"], acc["color"]), ("codex", "work", "teal"))
 
     def test_default_folder_added_back_keeps_its_id(self):
@@ -185,42 +207,48 @@ class TwoAccountsTest(Home):
     def test_each_account_has_its_own_reading(self):
         claude_login(self.main, uid="u-main", profile=os.path.join(self.root, ".claude.json"))
         claude_login(self.alt, uid="u-alt")
-        self.run_cmd("accounts", "add", "claude", self.alt, "--name", "Alt", "--color", "blue")
+        added = self.run_cmd("accounts", "add", "claude", self.alt, "--name", "Alt", "--color", "blue")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        aid = added.stdout.strip()
         self.observe(os.path.join(self.root, "claude-usage.json"), 40.0)
-        self.observe(os.path.join(self.root, "claude-usage.claude-alt.json"), 70.0)
+        self.observe(os.path.join(self.root, f"claude-usage.{aid}.json"), 70.0)
         r = self.run_cmd("refresh")
         self.assertEqual(r.returncode, 0, r.stderr)
         st = json.loads(self.run_cmd("json").stdout)
         got = [(p["id"], p["account"]["id"], p["account"]["color"], p["windows"][0]["percent"])
                for p in st["providers"]]
-        self.assertEqual(got, [("claude", "claude", "orange", 40.0), ("claude", "claude-alt", "blue", 70.0)])
-        self.assertTrue(os.path.exists(os.path.join(self.state, "kotabar", "claude-alt.json")))
-        self.run_cmd("accounts", "set", "claude-alt", "--enabled", "false")   # off: not shown
+        self.assertEqual(got, [("claude", "claude", "orange", 40.0), ("claude", aid, "blue", 70.0)])
+        self.assertTrue(os.path.exists(os.path.join(self.state, "kotabar", f"{aid}.json")))
+        self.run_cmd("accounts", "set", aid, "--enabled", "false")   # off: not shown
         st = json.loads(self.run_cmd("json").stdout)
         self.assertEqual([p["account"]["id"] for p in st["providers"]], ["claude"])
 
     def test_statusline_writes_to_its_accounts_file(self):
         claude_login(self.alt)
-        self.run_cmd("accounts", "add", "claude", self.alt)
+        added = self.run_cmd("accounts", "add", "claude", self.alt)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        aid = added.stdout.strip()
         payload = json.dumps({"rate_limits": {"five_hour": {"used_percentage": 61, "resets_at": 1794941400},
                                               "seven_day": {"used_percentage": 9, "resets_at": 1795510800}}})
         r = self.run_cmd("statusline", env={**self.env, "CLAUDE_CONFIG_DIR": self.alt + "/"}, stdin=payload)
         self.assertEqual(r.returncode, 0)
-        with open(os.path.join(self.root, "claude-usage.claude-alt.json")) as fh:
+        with open(os.path.join(self.root, f"claude-usage.{aid}.json")) as fh:
             self.assertEqual(json.load(fh)["five"], 61.0)
         self.assertFalse(os.path.exists(os.path.join(self.root, "claude-usage.json")))   # main untouched
 
     def test_agents_carry_their_account(self):
         claude_login(self.alt, uid="u-alt")
-        self.run_cmd("accounts", "add", "claude", self.alt)
+        added = self.run_cmd("accounts", "add", "claude", self.alt)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        aid = added.stdout.strip()
         # A live session of the second account (this test's own process stands in for Claude Code)
         write(os.path.join(self.alt, "sessions", f"{os.getpid()}.json"),
               {"pid": os.getpid(), "sessionId": "s-alt", "status": "busy", "cwd": self.root,
                "statusUpdatedAt": int(time.time() * 1000)})
         self.assertEqual(self.run_cmd("refresh").returncode, 0)
         tree = json.loads(self.run_cmd("json").stdout)["agents"]["tree"]
-        self.assertEqual([(n["id"], n["account"]) for n in tree], [("claude:s-alt", "claude-alt")])
-        self.run_cmd("accounts", "set", "claude-alt", "--enabled", "false")   # off: its agents are not followed
+        self.assertEqual([(n["id"], n["account"]) for n in tree], [("claude:s-alt", aid)])
+        self.run_cmd("accounts", "set", aid, "--enabled", "false")   # off: its agents are not followed
         import agents
         for _ in range(agents.MISSING_ROUNDS):     # a vanished session is kept a few rounds (one bad read)
             self.assertEqual(self.run_cmd("refresh").returncode, 0)
@@ -237,20 +265,22 @@ class TwoAccountsTest(Home):
 
     def test_watcher_restarts_when_accounts_change(self):
         claude_login(self.alt, uid="u-alt")
-        self.observe(os.path.join(self.root, "claude-usage.claude-alt.json"), 70.0)
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch"], env=self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             import select
             p.stdout.readline()                                     # startup line
-            self.run_cmd("accounts", "add", "claude", self.alt)
+            added = self.run_cmd("accounts", "add", "claude", self.alt)
+            self.assertEqual(added.returncode, 0, added.stderr)
+            aid = added.stdout.strip()
+            self.observe(os.path.join(self.root, f"claude-usage.{aid}.json"), 70.0)
             deadline = time.time() + 20
             while time.time() < deadline:
                 ready, _, _ = select.select([p.stdout], [], [], deadline - time.time())
                 if not ready:
                     break
                 st = json.loads(p.stdout.readline())
-                if any((x.get("account") or {}).get("id") == "claude-alt" for x in st["providers"]):
+                if any((x.get("account") or {}).get("id") == aid for x in st["providers"]):
                     return
             self.fail("the watcher did not pick up the new account")
         finally:

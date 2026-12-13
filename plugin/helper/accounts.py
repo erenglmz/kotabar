@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import re
+import uuid
 
 from common import read_json, state_dir
 
@@ -89,12 +90,11 @@ def folder_label(folder, provider):
     return base
 
 
-def new_id(provider, name, taken):
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24] or "account"
-    base = f"{provider}-{slug}"
-    aid, n = base, 2
-    while aid in taken or aid in PROVIDERS:
-        aid, n = f"{base}-{n}", n + 1
+def new_id(provider, _name, taken):
+    # A full UUID also puts new IDs outside the old name-derived format.
+    aid = f"{provider}-{uuid.uuid4().hex}"
+    while aid in taken:
+        aid = f"{provider}-{uuid.uuid4().hex}"
     return aid
 
 

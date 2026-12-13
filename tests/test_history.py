@@ -143,14 +143,16 @@ class RecorderTest(unittest.TestCase):
 class WatcherTest(Home):
     def test_watcher_logs_readings_and_remove_forgets_them(self):
         claude_login(self.alt, uid="u-alt")
+        added = self.run_cmd("accounts", "add", "claude", self.alt)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        aid = added.stdout.strip()
         now = time.time()
-        write(os.path.join(self.root, "claude-usage.claude-alt.json"),
+        write(os.path.join(self.root, f"claude-usage.{aid}.json"),
               {"epoch": int(now - 5), "five": 70.0, "seven": 3.0,
                "five_reset": int(now + 7200), "seven_reset": int(now + 400000)})
-        self.assertEqual(self.run_cmd("accounts", "add", "claude", self.alt).returncode, 0)
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch"], env=self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        log = os.path.join(self.state, "kotabar", "history", "claude-alt.json")
+        log = os.path.join(self.state, "kotabar", "history", f"{aid}.json")
         try:
             deadline = time.time() + 20
             while time.time() < deadline and not os.path.exists(log):
@@ -164,9 +166,9 @@ class WatcherTest(Home):
             wins = json.load(fh)["windows"]
         self.assertEqual(wins["session"][-1][1], 70.0)
         self.assertEqual(wins["session"][-1][3], "statusline")
-        r = self.run_cmd("history", "--account", "claude-alt")
-        self.assertEqual(json.loads(r.stdout)["accounts"]["claude-alt"]["weekly"][-1][1], 3.0)
-        self.assertEqual(self.run_cmd("accounts", "remove", "claude-alt").returncode, 0)
+        r = self.run_cmd("history", "--account", aid)
+        self.assertEqual(json.loads(r.stdout)["accounts"][aid]["weekly"][-1][1], 3.0)
+        self.assertEqual(self.run_cmd("accounts", "remove", aid).returncode, 0)
         self.assertFalse(os.path.exists(log))
 
 

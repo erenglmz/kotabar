@@ -239,6 +239,9 @@
     "Default account": {
         "Default account": "Varsayılan hesap"
     },
+    "%1 (%2)": {
+        "%1 (%2)": "%1 (%2)"
+    },
     "Edit": {
         "Edit": "Düzenle"
     },

@@ -55,19 +55,37 @@ QtObject {
     // The Limit tab's default layout: a limit card (2×1) for every account, then one chart of every
     // account at 4×2
     property var limitDefaults: []
+    function accountOptions(first, accounts) {
+        // DashOptionRow looks up a selected choice by its text, so every label must be unique.
+        const names = new Set(accounts.map(a => a.text));
+        const used = new Set([first.text]);
+        return [first].concat(accounts.map(a => {
+            let text = a.text;
+            if (used.has(text)) {
+                const format = I18n.trFor("kotaBar", "%1 (%2)");
+                let n = 2;
+                do {
+                    text = format.replace(/%[12]/g, token => token === "%1" ? a.text : String(n));
+                    n++;
+                } while (names.has(text) || used.has(text));
+            }
+            used.add(text);
+            return {"value": a.value, "text": text};
+        }));
+    }
     function buildAccountChoices() {
         const accounts = JSON.parse(accountKey).map(a => ({
                     "value": a[0],
                     "text": a[1]
                 }));
-        accountChoices = [{
+        accountChoices = accountOptions({
                 "value": "",
                 "text": I18n.trFor("kotaBar", "Default account")
-            }].concat(accounts);
-        chartAccountChoices = [{
+            }, accounts);
+        chartAccountChoices = accountOptions({
                 "value": "all",
                 "text": I18n.trFor("kotaBar", "All accounts")
-            }].concat(accounts);
+            }, accounts);
         limitDefaults = accounts.map((a, i) => ({
                     "id": "limit#" + (i + 1),
                     "w": 2,

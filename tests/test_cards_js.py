@@ -7,6 +7,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARDS = os.path.join(ROOT, "plugin", "KotaCards.js")
+TYPES = os.path.join(ROOT, "plugin", "cards", "KotaCardTypes.qml")
 USAGE = os.path.join(ROOT, "plugin", "cards", "KotaUsageData.js")
 
 
@@ -21,6 +22,31 @@ def run_js(body, path=CARDS):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CardsLayoutTest(unittest.TestCase):
+    def test_account_choice_labels_select_their_own_ids(self):
+        with open(TYPES, encoding="utf-8") as f:
+            source = f.read()
+        start = source.index("    function accountOptions(")
+        end = source.index("    function buildAccountChoices(", start)
+        result = run_js(source[start:end] + """
+            const I18n = {trFor: (_plugin, text) => text};
+            const accounts = [
+                {value: "a", text: "Work"},
+                {value: "b", text: "Work"},
+                {value: "c", text: "Work (2)"},
+                {value: "d", text: "Default account"},
+                {value: "e", text: "All accounts"}
+            ];
+            function selectedIds(first) {
+                const choices = accountOptions(first, accounts);
+                return choices.map(option => choices.find(c => c.text === option.text).value);
+            }
+            console.log(JSON.stringify([
+                selectedIds({value: "", text: "Default account"}),
+                selectedIds({value: "all", text: "All accounts"})
+            ]));
+        """)
+        self.assertEqual(result, [["", "a", "b", "c", "d", "e"], ["all", "a", "b", "c", "d", "e"]])
+
     def test_resize_never_pushes_a_card_past_the_last_row(self):
         # Five columns, eight rows: growing the lower card used to be checked in the stored order
         # while the preview places it first, so it could push the other card to a ninth row.
