@@ -3476,17 +3476,6 @@ PluginComponent {
                                 color: Theme.surfaceVariantText
                             }
 
-                            StyledText {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.margins: Theme.spacingM
-                                wrapMode: Text.Wrap
-                                visible: root.agentLayout.nodes.length > 0 && !root.agentSelNode
-                                text: I18n.trFor("kotaBar", "Triangle: Fable · Astra  ·  square: Opus · Sol  ·  circle: Sonnet · Haiku · Luna. Click a node for details.")
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceVariantText
-                            }
 
                             // details of the picked node: plain text at the top left, no card of its own
                             Item {

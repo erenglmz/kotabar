@@ -451,7 +451,13 @@ def claude_sessions():
             continue
         if not _alive(pid, r.get("procStart")):
             continue
-        out.append({"pid": pid, "sid": sid, "account": aid, "status": r.get("status"), "name": r.get("name"),
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                args = [a.decode(errors="replace") for a in fh.read().split(b"\0") if a]
+        except OSError:
+            args = []
+        out.append({"pid": pid, "sid": sid, "account": aid, "args": args,
+                    "status": r.get("status"), "name": r.get("name"),
                     "kind": r.get("kind"), "entrypoint": r.get("entrypoint"), "cwd": r.get("cwd"),
                     "status_since": (num(r.get("statusUpdatedAt")) or 0) / 1000 or None,
                     "started": (num(r.get("startedAt")) or 0) / 1000 or None})
@@ -704,7 +710,9 @@ def collect(store, deps=None, force=False):
                 fin = _finish_turn(sid, old_root, info, since or now, until=since)
                 if fin:
                     turns_done.append(fin)
-        root = _node("claude", f"claude:{sid}", name=label, model=info.get("model"),
+        # Until its log names the model, a session started with --model shows that alias ("haiku")
+        root = _node("claude", f"claude:{sid}", name=label,
+                     model=info.get("model") or _arg(s.get("args") or [], "--model"),
                      effort=info.get("effort"), status=status,
                      started_at=start if status != "idle" else None,
                      # Duration is this turn's; tokens are this turn's only too (not the session total)

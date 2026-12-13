@@ -360,6 +360,16 @@ class CollectTests(Tmp):
         agents.collect(self.store, self.f.deps())
         self.assertEqual(self.store["running"]["claude:W1"]["parent"], "claude:S1")
 
+    def test_session_shows_its_model_flag_until_the_log_names_one(self):
+        self.store = {}
+        self.f.sessions = [{"pid": 8801, "sid": "W2", "status": "busy", "name": "w", "kind": "interactive",
+                            "entrypoint": "sdk-cli", "args": ["claude", "-p", "x", "--model", "haiku"],
+                            "cwd": "/p", "status_since": NOW - 5, "started": NOW - 5}]
+        self.f.transcripts["W2"] = self.file("empty.jsonl", "")
+        agents.collect(self.store, self.f.deps())
+        self.assertEqual(self.store["running"]["claude:W2"]["model"], "haiku")
+        self.assertEqual(agents.model_label("haiku"), "Haiku")
+
     def test_idle_session_alone_is_hidden(self):
         self.store = {}
         self.session("idle")
