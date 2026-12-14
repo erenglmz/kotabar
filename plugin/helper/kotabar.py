@@ -485,7 +485,7 @@ def status():
         print("No provider is logged in." + (f" (disabled: {', '.join(sorted(off))})" if off else ""))
         return 0
     for p in st["providers"]:
-        flag = {"ok": "fresh", "stale": "STALE", "error": "ERROR"}[p["status"]]
+        flag = "OFFLINE" if p.get("offline") else {"ok": "fresh", "stale": "STALE", "error": "ERROR"}[p["status"]]
         src = p["windows"][0]["source"] if p["windows"] else None
         plan = f" ({p['plan']})" if p.get("plan") else ""
         from common import parse_iso

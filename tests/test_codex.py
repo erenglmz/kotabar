@@ -315,6 +315,17 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(codex.due(s, NOW + codex.NETWORK_RETRY), (True, False))
         self.assertEqual(codex.due(s, NOW + codex.NETWORK_RETRY - 1)[0], False)
 
+    def test_network_error_withholds_old_percent(self):
+        f = Fake(responses=[(200, {}, load("wham_full.json")), (None, {}, None)], cli=None)
+        s = codex.collect({}, f.deps())
+        self.assertIsNotNone(codex.view(s, NOW)["windows"][0]["percent"])
+        f.t += codex.MIN_FETCH
+        s = codex.collect(s, f.deps())
+        v = codex.view(s, f.t)
+        self.assertTrue(v["offline"])
+        self.assertTrue(all(w["offline"] and w["percent"] is None for w in v["windows"]))
+        self.assertFalse(v["limit_reached"])
+
     def test_reset_credits(self):
         body = load("wham_not_started.json")
         body["rate_limit_reset_credits"] = {"available_count": 2, "applicable_available_count": 2}

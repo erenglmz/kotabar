@@ -33,6 +33,7 @@ MIN_FETCH = 60              # min gap between requests in normal polling (as Usa
 MIN_FETCH_FORCED = 30       # minimum in a forced round (startup, wake, window reset)
 NETWORK_RETRY = 20          # retry after a network error (e.g. at startup before Wi-Fi is up)
 STALE_AFTER = 15 * 60       # a reading older than this counts as "stale"
+OFFLINE_GRACE = 60          # without network, a value at least this much older than the failed request is withheld
 
 RENEW_ARGS = ["-p", "--no-session-persistence", "--strict-mcp-config",
               "--setting-sources", "user", "--settings", '{"disableAllHooks":true}']
@@ -432,20 +433,27 @@ def view(store, now=None):
     reading = store.get("reading") or {}
     measured = reading.get("measured_at")
     stale = measured is None or now - measured > STALE_AFTER
+    err = store.get("error")
+    # The last request found no network: a value measured well before it is not shown (the percentage
+    # is withheld, the reset time stays). One measured just before or after it (the status line of a
+    # Claude Code that still reached the server) is shown as usual.
+    lost = err.get("at", 0) if err and err.get("code") == "network" else None
     windows = []
     for w in reading.get("windows") or []:
         out = dict(w)
+        wt = w.get("measured_at", measured)
+        out["offline"] = lost is not None and (wt is None or wt <= lost - OFFLINE_GRACE)
+        if out["offline"]:
+            out["percent"] = None
         reset = w.get("resets_at")
         if reset is not None and reset <= now:
             # The window reset after this reading: the old percentage is wrong now and the new one unknown.
             out["percent"] = None
             out["reset_passed"] = True
         out["resets_at"] = iso(reset)
-        wt = w.get("measured_at", measured)
         out.update(source=w.get("source", reading.get("source")), measured_at=iso(wt),
                    stale=wt is None or now - wt > STALE_AFTER)
         windows.append(out)
-    err = store.get("error")
     return {
         "id": "claude",
         "name": "Claude",
@@ -453,6 +461,7 @@ def view(store, now=None):
         "status": ("stale" if stale else "ok") if windows else "error",
         "measured_at": iso(measured),
         "stale": stale,
+        "offline": any(w["offline"] for w in windows),
         "windows": windows,
         "error": {"code": err["code"], "message": err["message"]} if err else None,
         "token_expires_at": iso(store.get("token_expires_at")),

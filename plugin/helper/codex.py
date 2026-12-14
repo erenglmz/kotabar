@@ -37,6 +37,7 @@ APP_SERVER_TIMEOUT = 20
 APP_SERVER_AUTH_STAND_DOWN = 5 * 60
 APP_SERVER_STAND_DOWN = 30 * 60
 STALE_AFTER = 15 * 60
+OFFLINE_GRACE = 60      # as in claude.py
 ROLLOUT_FILES = 3            # most recently written files; the active session is always on top
 TAIL_BYTES = 256 * 1024
 RESET_MATCH = 15             # difference (s) at which two readings count as the same reset time
@@ -549,14 +550,21 @@ def view(store, now=None):
     reading = store.get("reading") or {}
     measured = reading.get("measured_at")
     stale = measured is None or now - measured > STALE_AFTER
+    # As in claude.view: a value measured before a failed request without network is withheld.
+    # `error` (not `last_error`) is the current one: a successful request clears it.
+    cur = store.get("error")
+    offline = bool(cur) and cur.get("code") == "network" and (measured is None or measured <= cur.get("at", 0) - OFFLINE_GRACE)
     windows, full_window_open = [], False
     for w in reading.get("windows") or []:
         out = dict(w)
+        out["offline"] = offline
         reset = w.get("resets_at")
+        if offline:
+            out["percent"] = None
         if reset is not None and reset <= now:
             out["percent"] = None
             out["reset_passed"] = True
-        elif (w.get("percent") or 0) >= LIMIT_FULL:
+        elif (out.get("percent") or 0) >= LIMIT_FULL:
             full_window_open = True
         out["resets_at"] = iso(reset)
         out.update(source=reading.get("source"), measured_at=iso(measured), stale=stale)
@@ -581,6 +589,7 @@ def view(store, now=None):
         "status": ("stale" if stale else "ok") if windows else "error",
         "measured_at": iso(measured),
         "stale": stale,
+        "offline": offline and bool(windows),
         "limit_reached": bool(reading.get("limit_reached_at")) and full_window_open,
         "reset_credits": store.get("reset_credits"),
         "windows": windows,

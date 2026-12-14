@@ -59,6 +59,12 @@
     "%1 hours": {
         "%1 hours": "%1 saat"
     },
+    "Offline": {
+        "Offline": "Çevrimdışı"
+    },
+    "Offline · no current value": {
+        "Offline · no current value": "Çevrimdışı · güncel değer yok"
+    },
     "Reset · waiting for a new value": {
         "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
     },

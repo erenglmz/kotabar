@@ -519,6 +519,8 @@ Card {
                                 return "";
                             if (bars.twoLines)
                                 return card.kota.windowDetail(row.win, card.provider);
+                            if (row.win.offline)
+                                return I18n.trFor("kotaBar", "Offline");
                             if (row.win.reset_passed)
                                 return I18n.trFor("kotaBar", "Reset");
                             return row.win.resets_at && !row.win.not_started ? card.kota.clockText(row.win.resets_at) : "";
@@ -540,7 +542,7 @@ Card {
             wrapMode: Text.WordWrap
             maximumLineCount: 2
             elide: Text.ElideRight
-            text: card.provider && card.provider.stale && card.provider.error ? card.kota.shortErrorText(card.provider) + " · " + card.sourceText : card.sourceText
+            text: card.provider && (card.provider.stale || card.provider.offline) && card.provider.error ? card.kota.shortErrorText(card.provider) + " · " + card.sourceText : card.sourceText
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
         }

@@ -171,8 +171,25 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(s["error"]["code"], "network")
         v = claude.view(s, f.t)
         self.assertEqual(v["status"], "stale")
-        self.assertEqual(v["windows"][0]["percent"], 54)  # nothing made up: the last known value, marked stale
         self.assertTrue(v["windows"][0]["stale"])
+        self.assertEqual(s["reading"]["windows"][0]["percent"], 54)  # the reading itself is kept
+
+    def test_network_error_withholds_old_percent(self):
+        # Without network the old percentage is not shown at all (not even greyed); the reset time stays.
+        f = Fake(responses=[ok(), (None, {}, None), ok()])
+        s = claude.collect({}, f.deps())
+        f.t += claude.MIN_FETCH
+        claude.collect(s, f.deps())
+        v = claude.view(s, f.t)
+        self.assertTrue(v["offline"])
+        self.assertTrue(all(w["offline"] and w["percent"] is None for w in v["windows"]))
+        self.assertIsNotNone(v["windows"][0]["resets_at"])
+        self.assertEqual(v["error"]["code"], "network")
+        f.t += claude.NETWORK_RETRY
+        claude.collect(s, f.deps())          # back online
+        v = claude.view(s, f.t)
+        self.assertFalse(v["offline"])
+        self.assertEqual(v["windows"][0]["percent"], 54)
 
     def test_protocol_change_keeps_last_reading(self):
         # The server changed its format: 200 but no field we know → nothing made up, the last reading stays and goes stale

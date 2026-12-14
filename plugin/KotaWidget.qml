@@ -244,11 +244,12 @@ PluginComponent {
 
     // The bar shows only the 5-hour window; weekly lives in the panel. Exception: past the critical
     // threshold the weekly one shows on the bar too (5-hour can look empty while weekly is full).
-    // Without any 5-hour window (weekly-only plans) the weekly one is shown.
+    // Without any 5-hour window (weekly-only plans) the weekly one is shown. Without network the
+    // helper withholds the old percentage: the window stays on the bar as a dash.
     function barWindows(p) {
         if (!p || !p.windows)
             return [];
-        const known = p.windows.filter(w => w.percent !== null && w.percent !== undefined);
+        const known = p.windows.filter(w => (w.percent !== null && w.percent !== undefined) || w.offline);
         const session = known.filter(w => w.id === "session");
         const weekly = known.filter(w => w.id === "weekly");
         if (session.length === 0)
@@ -343,6 +344,11 @@ PluginComponent {
     }
 
     function windowDetail(w, p) {
+        if (w.offline) {
+            // No network: the old percentage is withheld; the reset time is still known
+            const off = I18n.trFor("kotaBar", "Offline · no current value");
+            return w.resets_at && !w.reset_passed ? off + " · " + untilText(w.resets_at) : off;
+        }
         if (w.reset_passed)
             return I18n.trFor("kotaBar", "Reset · waiting for a new value");
         // If the provider is fresh but this window is old (e.g. a model-specific weekly that only the
@@ -425,7 +431,7 @@ PluginComponent {
         property color baseColor: Theme.widgetTextColor
         property int _prev: -1
 
-        text: value < 0 ? "" : root.pctText(value)
+        text: value < 0 ? "—" : root.pctText(value)
         color: baseColor
 
         StyledText {
@@ -554,7 +560,7 @@ PluginComponent {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Pct {
-                                value: cell.win ? Math.round(cell.win.percent) : -1
+                                value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
                                 baseColor: root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
@@ -629,7 +635,7 @@ PluginComponent {
                         Pct {
                             required property int index
                             readonly property var win: vgroup.wins[index] || null
-                            value: win ? Math.round(win.percent) : -1
+                            value: win && win.percent !== null && win.percent !== undefined ? Math.round(win.percent) : -1
                             baseColor: root.levelColor(vgroup.prov, win, Theme.widgetTextColor)
                             font.pixelSize: root.textSize
                             anchors.horizontalCenter: parent.horizontalCenter
