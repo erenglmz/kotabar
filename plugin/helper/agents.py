@@ -83,14 +83,15 @@ def probe_dir():
 
 
 def model_label(model):
-    """claude-opus-5-5 → Opus 5.5, gpt-6.1-sol → GPT-6.1 Sol."""
+    """claude-opus-5-5 → Opus 5.5, claude-haiku-4-5-20251001 → Haiku 4.5, gpt-6.1-sol → GPT-6.1 Sol."""
     if not isinstance(model, str) or not model:
         return None
     m = model
     if m.startswith("claude-"):
         parts = m[len("claude-"):].split("-")
         name = parts[0].capitalize()
-        ver = ".".join(p for p in parts[1:] if p.isdigit())
+        # A dated snapshot (8-digit date) names the same model: the date is not a version part
+        ver = ".".join(p for p in parts[1:] if p.isdigit() and len(p) != 8)
         return f"{name} {ver}".strip()
     if m in ("fable", "opus", "sonnet", "haiku"):
         return m.capitalize()    # a subagent's alias from its meta file, before its log names the model

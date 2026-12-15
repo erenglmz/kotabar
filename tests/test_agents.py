@@ -60,6 +60,12 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(agents.model_label("gpt-6-astra"), "GPT-6 Astra")
         self.assertIsNone(agents.model_label(None))
 
+    def test_dated_snapshot_keeps_the_display_name(self):
+        # A dated model id names the same model; the date is not part of its version
+        # (the usage cards' modelLabel in KotaUsageData.js drops it the same way).
+        self.assertEqual(agents.model_label("claude-haiku-4-5-20251001"), "Haiku 4.5")
+        self.assertEqual(agents.model_label("claude-sonnet-4-20250514"), "Sonnet 4")
+
 
 class TranscriptTests(Tmp):
     def test_dedupe_split_message_and_incremental(self):
