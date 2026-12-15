@@ -594,7 +594,7 @@ PluginComponent {
                     required property int index
                     readonly property var prov: root.shownProviders()[index] || null
                     readonly property var wins: root.barWindows(prov)
-                    readonly property var left: root.criticalLeft(prov)
+                    readonly property var timeLeft: root.criticalLeft(prov)
                     spacing: Theme.spacingXS
                     anchors.verticalCenter: parent.verticalCenter
 
@@ -606,14 +606,14 @@ PluginComponent {
                     }
                     // Weekly limit critical: the time left until it resets, in place of the percentages
                     StyledText {
-                        visible: group.left.length > 0
-                        text: group.left.join(" ")
+                        visible: group.timeLeft.length > 0
+                        text: group.timeLeft.join(" ")
                         color: Theme.error
                         font.pixelSize: root.textSize
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Repeater {
-                        model: group.left.length > 0 ? 0 : group.wins.length
+                        model: group.timeLeft.length > 0 ? 0 : group.wins.length
 
                         Row {
                             id: cell
@@ -682,7 +682,7 @@ PluginComponent {
                     required property int index
                     readonly property var prov: root.shownProviders()[index] || null
                     readonly property var wins: root.barWindows(prov)
-                    readonly property var left: root.criticalLeft(prov)
+                    readonly property var timeLeft: root.criticalLeft(prov)
                     spacing: 0
                     anchors.horizontalCenter: parent.horizontalCenter
 
@@ -694,7 +694,7 @@ PluginComponent {
                     }
                     // Weekly limit critical: the time left, one unit per line to stay narrow
                     Repeater {
-                        model: vgroup.left
+                        model: vgroup.timeLeft
                         StyledText {
                             required property string modelData
                             text: modelData
@@ -705,7 +705,7 @@ PluginComponent {
                     }
                     // Otherwise as in the horizontal bar: 5-hour + weekly if critical, stacked
                     Repeater {
-                        model: vgroup.left.length > 0 ? 0 : vgroup.wins.length
+                        model: vgroup.timeLeft.length > 0 ? 0 : vgroup.wins.length
                         Pct {
                             required property int index
                             readonly property var win: vgroup.wins[index] || null
