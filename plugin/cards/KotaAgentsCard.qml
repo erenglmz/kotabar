@@ -21,8 +21,9 @@ Card {
     readonly property string summary: {
         if (!ready)
             return "—";
+        // Nothing running: the card stays empty rather than saying so
         if (!running.length)
-            return I18n.trFor("kotaBar", "No agents running");
+            return "";
         if (!leads.length)
             return I18n.trFor("kotaBar", "%1 agent").arg(running.length);
         const workers = running.length - leads.length;
@@ -75,7 +76,7 @@ Card {
         id: summaryRow
         anchors.centerIn: parent
         width: Math.min(implicitWidth, Math.max(0, parent.width - Theme.spacingM * 2))
-        visible: card.wide && !card.tall
+        visible: card.wide && !card.tall && card.summary !== ""
         spacing: Theme.spacingS
 
         Loader {

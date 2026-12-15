@@ -1058,9 +1058,10 @@ PluginComponent {
                 }
             }
 
+            // Not loaded yet: a dash; nothing running: the title alone
             StyledText {
-                visible: agc.runRows.length + root.agFresh.length === 0
-                text: root.ag === null ? "—" : I18n.trFor("kotaBar", "No agents running")
+                visible: root.ag === null
+                text: "—"
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.surfaceVariantText
             }
