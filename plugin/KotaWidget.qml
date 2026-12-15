@@ -539,7 +539,6 @@ PluginComponent {
 
                     Logo {
                         which: group.prov ? group.prov.id : ""
-                        tint: root.provTint(group.prov)
                         pulsing: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
                         size: root.iconSize
                         anchors.verticalCenter: parent.verticalCenter
@@ -624,7 +623,6 @@ PluginComponent {
 
                     Logo {
                         which: vgroup.prov ? vgroup.prov.id : ""
-                        tint: root.provTint(vgroup.prov)
                         pulsing: root.agRunning > 0 && !!vgroup.prov && root.accountBusy(vgroup.prov)
                         size: root.iconSize
                         anchors.horizontalCenter: parent.horizontalCenter
