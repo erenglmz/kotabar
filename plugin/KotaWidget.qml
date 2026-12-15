@@ -212,7 +212,7 @@ PluginComponent {
         return shownProviders().some(p => p.id === id);
     }
 
-    // Bar counter: single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
+    // Agent counter (agents card): single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
     // A Claude session under another session (an orchestration worker) is a worker, not a lead.
     function agentLeads(running) {
         return running.filter(n => n.kind === "claude" && !n.parent);
@@ -569,17 +569,18 @@ PluginComponent {
                 }
             }
 
-            // Running agents: hidden when there are none. No separate icon; the provider's logo pulses.
+            // Running agents show only as a pulsing logo, without text. A provider on the bar pulses its
+            // own logo; one that is not on the bar (e.g. its quota is disabled) gets a pulsing logo here.
+            // The chip is hidden when it has nothing to show, so it leaves no spacing behind.
             Row {
                 id: agentChip
-                visible: root.agRunning > 0
-                readonly property var running: root.runningNodes()
+                readonly property var offBar: root.agRunning > 0 ? ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id)) : []
+                visible: offBar.length > 0
                 spacing: Theme.spacingXS
                 anchors.verticalCenter: parent.verticalCenter
 
-                // If the agent's provider is not on the bar (e.g. its quota is disabled), its logo pulses here
                 Repeater {
-                    model: ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id))
+                    model: agentChip.offBar
                     Logo {
                         required property string modelData
                         which: modelData
@@ -587,12 +588,6 @@ PluginComponent {
                         size: root.iconSize
                         anchors.verticalCenter: parent.verticalCenter
                     }
-                }
-                StyledText {
-                    text: root.agentCountText(agentChip.running)
-                    font.pixelSize: root.textSize
-                    color: Theme.widgetTextColor
-                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
         }
