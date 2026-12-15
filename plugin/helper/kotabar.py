@@ -631,7 +631,7 @@ def accounts_cmd(args):
         if not accts.identity(provider, folder)["logged_in"]:
             print(f"error: no_login: no {provider} login in {folder}", file=sys.stderr)
             return 1
-        if any(a["provider"] == provider and accts.resolve_dir(a) == folder for a in items):
+        if any(a["provider"] == provider and os.path.realpath(accts.resolve_dir(a)) == folder for a in items):
             print("error: already_followed: this folder is already followed", file=sys.stderr)
             return 1
         is_def = folder == os.path.realpath(accts.default_dir(provider))

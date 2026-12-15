@@ -189,6 +189,15 @@ class CommandTest(Home):
         acc = {a["id"]: a for a in self.listing()["accounts"]}[r.stdout.strip()]
         self.assertEqual((acc["provider"], acc["name"], acc["color"]), ("codex", "work", "teal"))
 
+    def test_symlinked_default_folder_is_not_offered_or_added_twice(self):
+        # ~/.claude as a link (e.g. kept in a dotfiles folder): the default account follows it already
+        target = os.path.join(self.root, "dotfiles", "claude")
+        claude_login(target, profile=os.path.join(self.root, ".claude.json"))
+        os.symlink(target, self.main)
+        self.assertEqual(self.listing()["found"], [])
+        self.assertEqual(self.run_cmd("accounts", "add", "claude", self.main).returncode, 1)
+        self.assertEqual([a["id"] for a in self.listing()["accounts"]], ["claude", "codex"])
+
     def test_default_folder_added_back_keeps_its_id(self):
         claude_login(self.main, profile=os.path.join(self.root, ".claude.json"))
         self.run_cmd("accounts", "remove", "claude")

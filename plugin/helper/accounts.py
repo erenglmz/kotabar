@@ -247,7 +247,8 @@ def listing(accounts):
     used = set()
     for a in accounts:
         folder = resolve_dir(a)
-        used.add((a["provider"], folder))
+        # Found folders are real paths: a linked default folder (~/.claude → elsewhere) is the same one
+        used.add((a["provider"], os.path.realpath(folder)))
         ident = identity(a["provider"], folder, is_default(a))
         key = (a["provider"], ident["uid"]) if ident["uid"] else None
         dup = by_uid.get(key) if key else None
