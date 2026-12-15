@@ -770,6 +770,7 @@ FocusScope {
                                                 root.focusedCards = Object.assign({}, root.focusedCards, {[host.modelData]: id});
                                         }
                                         onNavFocusRequested: backwards => keyboard.focusHeader(backwards)
+                                        onEditRequested: root.editMode = true
                                         onPanelColumnPreview: count => {
                                             if (count)
                                                 root.panelPreview = {id: host.modelData, columns: count, rows: root.panelFloorRowsFor(host.modelData)};

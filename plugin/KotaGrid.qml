@@ -15,6 +15,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Common
 import qs.Widgets
+import qs.Modules.ControlCenter
 import qs.Modules.ControlCenter.Widgets
 import qs.Modules.Settings.Widgets
 import qs.Modules.DDash
@@ -41,6 +42,7 @@ Item {
     signal navFocusRequested(bool backwards)
     property string preferredFocusId: ""
     signal cardFocused(string id)
+    signal editRequested()
     property real cardRadius: Theme.cornerRadiusXL
     property var transientSurfaceTracker: null
     // Where the options sheet is drawn (the panel); the grid itself when none is given
@@ -164,6 +166,19 @@ Item {
         root.save(KotaCards.resolve(root.definitions, root.widgets.concat([item])));
     }
 
+    // From the empty tab: edit mode first (which closes any menu), then the add menu once that change
+    // has settled
+    function addFromEmpty() {
+        if (!addable.length)
+            return;
+        if (!editMode)
+            editRequested();
+        Qt.callLater(() => {
+            if (root.editMode && root.addable.length && !addMenu.open)
+                addMenu.openAt(emptyMenuAnchor);
+        });
+    }
+
     function keyboardSlots() {
         const result = [];
         for (let i = 0; i < slots.count; ++i) {
@@ -191,6 +206,10 @@ Item {
 
     function requestFocus(backwards) {
         const items = keyboardSlots();
+        if (!editMode && !items.length && emptyAction.enabled) {
+            emptyAction.forceActiveFocus(backwards ? Qt.BacktabFocusReason : Qt.TabFocusReason);
+            return;
+        }
         if (editMode || !focusSlot(backwards ? items[items.length - 1] : preferredSlot(items),
                                   backwards ? Qt.BacktabFocusReason : Qt.TabFocusReason))
             navFocusRequested(backwards);
@@ -401,12 +420,58 @@ Item {
         }
     }
 
-    CcEmptyState {
+    // The empty tab's hint is also its action: a click (or Enter/Space) turns on edit mode and opens
+    // the add menu right away.
+    Item {
+        id: emptyAction
+
         anchors.centerIn: parent
+        width: parent.width
+        height: emptyState.height
         visible: !root.widgets.some(w => root.specFor(w.id) !== null)
-        iconName: "widgets"
-        title: I18n.trFor("kotaBar", "No widgets")
-        subtitle: I18n.trFor("kotaBar", "Add widget")
+        enabled: visible && root.addable.length > 0
+
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                root.addFromEmpty();
+                event.accepted = true;
+            } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                root.navFocusRequested(event.key === Qt.Key_Backtab || !!(event.modifiers & Qt.ShiftModifier));
+                event.accepted = true;
+            }
+        }
+
+        CcEmptyState {
+            id: emptyState
+            iconName: "widgets"
+            title: I18n.trFor("kotaBar", "No widgets")
+            subtitle: I18n.trFor("kotaBar", "Add widget")
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.addFromEmpty()
+        }
+
+        // The menu opens under the hint, centred on it
+        Item {
+            id: emptyMenuAnchor
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.spacingL
+            width: CcMetrics.menuMinWidth
+            height: 0
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: root.cardRadius
+            color: "transparent"
+            border.width: Theme.focusRingWidth
+            border.color: Theme.focusRingColor
+            visible: emptyAction.activeFocus
+        }
     }
 
     CcMenu {
