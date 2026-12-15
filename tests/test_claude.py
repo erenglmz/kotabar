@@ -80,6 +80,15 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(claude.parse_usage({"limits": [{"kind": "session", "percent": "54"}]}), [])
         self.assertEqual(claude.parse_usage({"limits": "x", "five_hour": {"utilization": True}}), [])
 
+    def test_odd_shaped_item_only_loses_itself(self):
+        # A scoped weekly whose model is not an object, or a non-list `limits`, must not raise:
+        # the exception left every later round without a reading or an error.
+        body = {"limits": [{"kind": "session", "percent": 54},
+                           {"kind": "weekly_scoped", "percent": 12, "scope": {"model": "Fable"}}]}
+        self.assertEqual([(x["id"], x["percent"]) for x in claude.parse_usage(body)], [("session", 54)])
+        body = {"limits": 7, "five_hour": {"utilization": 3}}
+        self.assertEqual([(x["id"], x["percent"]) for x in claude.parse_usage(body)], [("session", 3)])
+
 
 class CollectTests(unittest.TestCase):
     def test_happy_path(self):

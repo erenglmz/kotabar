@@ -162,7 +162,8 @@ def parse_usage(body):
     if not isinstance(body, dict):
         return []
     windows = []
-    for item in body.get("limits") or []:
+    limits = body.get("limits")
+    for item in limits if isinstance(limits, list) else []:
         if not isinstance(item, dict):
             continue
         pct = num(item.get("percent"))
@@ -174,8 +175,9 @@ def parse_usage(body):
         elif kind == "weekly_all":
             wid, label, dur = "weekly", "7d", SEVEN_DAYS
         elif kind == "weekly_scoped":
-            scope = item.get("scope") or {}
-            name = ((scope.get("model") or {}).get("display_name")) if isinstance(scope, dict) else None
+            scope = item.get("scope")
+            model = scope.get("model") if isinstance(scope, dict) else None
+            name = model.get("display_name") if isinstance(model, dict) else None
             if not isinstance(name, str) or not name:
                 continue
             wid, label, dur = f"weekly:{name}", name, SEVEN_DAYS
