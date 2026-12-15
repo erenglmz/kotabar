@@ -56,7 +56,7 @@ import codex  # noqa: E402
 import grid  # noqa: E402
 import history  # noqa: E402
 import activity  # noqa: E402
-from common import epoch, iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
+from common import default_route, epoch, iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
 
 PROVIDERS = {"claude": claude, "codex": codex}
 LOCAL = {"agents": agents, "activity": activity}   # local collectors that never touch the network
@@ -132,6 +132,9 @@ class Source:
 
     def collect(self, store, force=False):
         return self.mod.collect(store, deps=self.deps(), force=force)
+
+    def mark_offline(self, store, now):
+        self.mod.mark_offline(store, now)
 
     def view(self, store, now):
         v = self.mod.view(store, now)
@@ -309,14 +312,36 @@ def _collect_round(collectors, stores, sigs, forced, now):
             _log(name, e)
 
 
+def _network_change(collectors, stores, was, now, route=default_route):
+    """→ (route now, forced names). When the default route goes away every account is marked offline
+    at once (its old values are withheld without waiting for the next request); when it comes back
+    every account is asked again. Unknown (no /proc) changes nothing."""
+    up = route()
+    if up is None or was is None or up == was:
+        return (was if up is None else up), set()
+    if not up:
+        for name, mod in collectors.items():
+            try:
+                mod.mark_offline(stores[name], now)
+                write_json(store_path(name), stores[name])
+            except Exception as e:
+                _log(name, e)
+        return up, set()
+    return up, set(collectors)
+
+
 def _loop(collectors, stop, interval, wake_gap, after_round=None):
-    """Collector loop. A forced round at startup and after waking from sleep (a gap longer than `wake_gap`)."""
+    """Collector loop. A forced round at startup, after waking from sleep (a gap longer than `wake_gap`)
+    and when the network comes back."""
     stores = {name: load_store(name) for name in collectors}
     sigs, forced, last_tick = {}, set(collectors), time.time()
+    net = default_route()
     while not stop.is_set():
         now = time.time()
         if now - last_tick > wake_gap:
             forced = set(collectors)  # wake from sleep or a clock jump
+        net, back = _network_change(collectors, stores, net, now)
+        forced |= back
         last_tick = now
         _collect_round(collectors, stores, sigs, forced, now)
         forced.clear()

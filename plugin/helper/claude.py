@@ -33,7 +33,7 @@ MIN_FETCH = 60              # min gap between requests in normal polling (as Usa
 MIN_FETCH_FORCED = 30       # minimum in a forced round (startup, wake, window reset)
 NETWORK_RETRY = 20          # retry after a network error (e.g. at startup before Wi-Fi is up)
 STALE_AFTER = 15 * 60       # a reading older than this counts as "stale"
-OFFLINE_GRACE = 60          # without network, a value at least this much older than the failed request is withheld
+OFFLINE_GRACE = 60          # a status line value this close before a failed request is still shown (see view)
 
 RENEW_ARGS = ["-p", "--no-session-persistence", "--strict-mcp-config",
               "--setting-sources", "user", "--settings", '{"disableAllHooks":true}']
@@ -295,6 +295,12 @@ def _api_round(store, deps, creds, now, force):
         _set_error(store, "bad_response", now, detail=f"HTTP {status}")
 
 
+def mark_offline(store, now):
+    """The watcher saw the network go away: the values are withheld now, not at the next request."""
+    if store.get("present"):
+        _set_error(store, "network", now)
+
+
 def _floor(store, force):
     """Minimum time between two API requests. Retry often without network (e.g. at startup before Wi-Fi)."""
     if (store.get("error") or {}).get("code") == "network":
@@ -434,15 +440,16 @@ def view(store, now=None):
     measured = reading.get("measured_at")
     stale = measured is None or now - measured > STALE_AFTER
     err = store.get("error")
-    # The last request found no network: a value measured well before it is not shown (the percentage
-    # is withheld, the reset time stays). One measured just before or after it (the status line of a
-    # Claude Code that still reached the server) is shown as usual.
+    # No network (a request failed, or the default route went away): a value measured before that is
+    # not shown (the percentage is withheld, the reset time stays). Claude Code's own status line
+    # reached the server itself, so one written just before (or after) the failure is still shown.
     lost = err.get("at", 0) if err and err.get("code") == "network" else None
     windows = []
     for w in reading.get("windows") or []:
         out = dict(w)
         wt = w.get("measured_at", measured)
-        out["offline"] = lost is not None and (wt is None or wt <= lost - OFFLINE_GRACE)
+        grace = OFFLINE_GRACE if w.get("source", reading.get("source")) == "statusline" else 0
+        out["offline"] = lost is not None and (wt is None or wt <= lost - grace)
         if out["offline"]:
             out["percent"] = None
         reset = w.get("resets_at")

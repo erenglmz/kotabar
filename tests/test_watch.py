@@ -69,3 +69,59 @@ class GridCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkChangeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def write_routes(self, v4, v6=""):
+        head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+        with open(os.path.join(self.dir, "route"), "w") as fh:
+            fh.write(head + v4)
+        with open(os.path.join(self.dir, "ipv6_route"), "w") as fh:
+            fh.write(v6)
+
+    def test_default_route(self):
+        import common
+        default = "wlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
+        local = "docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+        self.write_routes(local + default)
+        self.assertTrue(common.default_route(self.dir))
+        self.write_routes(local, "fe800000000000000000000000000000 40 " + "0" * 32 + " 00 " + "0" * 32
+                          + " 00000100 00000001 00000000 00000001 wlan0\n")
+        self.assertFalse(common.default_route(self.dir))
+        self.write_routes(local, "0" * 32 + " 00 " + "0" * 32 + " 00 fe800000000000000000000000000001"
+                          + " 00000400 00000001 00000000 00000003 wlan0\n")
+        self.assertTrue(common.default_route(self.dir))       # IPv6-only network
+        self.assertIsNone(common.default_route(os.path.join(self.dir, "missing")))
+
+    def test_route_loss_withholds_values_at_once_and_return_forces_a_round(self):
+        import claude
+
+        class Mod:
+            def __init__(self):
+                self.marked = []
+
+            def mark_offline(self, store, now):
+                claude.mark_offline(store, now)
+                self.marked.append(now)
+
+        now = 1797294400.0
+        store = {"present": True, "error": None, "reading": {
+            "windows": [{"id": "session", "label": "5h", "percent": 40.0, "resets_at": now + 3600}],
+            "measured_at": now - 20, "source": "api"}}
+        mod = Mod()
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        net, forced = kotabar._network_change({"claude": mod}, {"claude": store}, True, now, route=lambda: False)
+        self.assertEqual((net, forced, mod.marked), (False, set(), [now]))
+        w = claude.view(store, now + 1)["windows"][0]
+        self.assertEqual((w["offline"], w["percent"]), (True, None))   # 20 s old, hidden at once
+        net, forced = kotabar._network_change({"claude": mod}, {"claude": store}, False, now + 30, route=lambda: True)
+        self.assertEqual((net, forced), (True, {"claude"}))
+        # Unknown route state, or no change: nothing happens
+        self.assertEqual(kotabar._network_change({"claude": mod}, {"claude": store}, True, now, route=lambda: None),
+                         (True, set()))
+        self.assertEqual(len(mod.marked), 1)

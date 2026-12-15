@@ -37,7 +37,7 @@ APP_SERVER_TIMEOUT = 20
 APP_SERVER_AUTH_STAND_DOWN = 5 * 60
 APP_SERVER_STAND_DOWN = 30 * 60
 STALE_AFTER = 15 * 60
-OFFLINE_GRACE = 60      # as in claude.py
+OFFLINE_GRACE = 60      # as in claude.py, for Codex's own log
 ROLLOUT_FILES = 3            # most recently written files; the active session is always on top
 TAIL_BYTES = 256 * 1024
 RESET_MATCH = 15             # difference (s) at which two readings count as the same reset time
@@ -511,6 +511,12 @@ def collect(store, deps=None, force=False):
     return store
 
 
+def mark_offline(store, now):
+    """As in claude.mark_offline."""
+    if store.get("present"):
+        _set_error(store, "network", now)
+
+
 def _floor(store, force):
     if (store.get("error") or {}).get("code") == "network":
         return NETWORK_RETRY
@@ -550,10 +556,12 @@ def view(store, now=None):
     reading = store.get("reading") or {}
     measured = reading.get("measured_at")
     stale = measured is None or now - measured > STALE_AFTER
-    # As in claude.view: a value measured before a failed request without network is withheld.
-    # `error` (not `last_error`) is the current one: a successful request clears it.
+    # As in claude.view: a value measured before the network went away is withheld; Codex's own
+    # log line written just before is still shown. `error` (not `last_error`) is the current one:
+    # a successful request clears it.
     cur = store.get("error")
-    offline = bool(cur) and cur.get("code") == "network" and (measured is None or measured <= cur.get("at", 0) - OFFLINE_GRACE)
+    grace = OFFLINE_GRACE if reading.get("source") == "rollout" else 0
+    offline = bool(cur) and cur.get("code") == "network" and (measured is None or measured <= cur.get("at", 0) - grace)
     windows, full_window_open = [], False
     for w in reading.get("windows") or []:
         out = dict(w)

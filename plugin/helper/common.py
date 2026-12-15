@@ -115,6 +115,31 @@ def tighten_state_dir():
         pass
 
 
+def default_route(root="/proc/net"):
+    """Is there a default route (IPv4 or IPv6, any interface but loopback)? None if unknown.
+    Read locally, without sending anything: losing it (Wi-Fi off, cable out) is seen at once."""
+    seen = False
+    try:
+        with open(os.path.join(root, "route")) as fh:
+            seen = True
+            for line in fh.readlines()[1:]:
+                f = line.split()
+                if len(f) >= 8 and f[0] != "lo" and f[1] == "00000000" and f[7] == "00000000":
+                    return True
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(root, "ipv6_route")) as fh:
+            seen = True
+            for line in fh:
+                f = line.split()
+                if len(f) >= 10 and f[9] != "lo" and f[1] == "00" and set(f[0]) == {"0"}:
+                    return True
+    except OSError:
+        pass
+    return False if seen else None
+
+
 def http_get_json(url, headers, timeout=15):
     """→ (status code | None, headers dict, body | None). Network error: (None, {}, None).
 
