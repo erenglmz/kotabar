@@ -321,6 +321,8 @@ def _network_change(collectors, stores, was, now, route=default_route):
         return (was if up is None else up), set()
     if not up:
         for name, mod in collectors.items():
+            if not hasattr(mod, "mark_offline"):
+                continue     # a local collector (agents, activity): nothing measured over the network
             try:
                 mod.mark_offline(stores[name], now)
                 write_json(store_path(name), stores[name])

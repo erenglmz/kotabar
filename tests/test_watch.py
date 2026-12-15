@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
@@ -125,3 +126,15 @@ class NetworkChangeTests(unittest.TestCase):
         self.assertEqual(kotabar._network_change({"claude": mod}, {"claude": store}, True, now, route=lambda: None),
                          (True, set()))
         self.assertEqual(len(mod.marked), 1)
+
+    def test_route_loss_skips_local_collectors_quietly(self):
+        # The local loop (agents, activity) watches the route too; those have nothing to withhold
+        # and no mark_offline: losing the network must not log an error for them.
+        import agents
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        with mock.patch.object(kotabar, "_log") as log:
+            net, forced = kotabar._network_change({"agents": agents}, {"agents": {}}, True, 1797294400.0,
+                                                  route=lambda: False)
+        self.assertEqual((net, forced), (False, set()))
+        log.assert_not_called()
