@@ -136,6 +136,9 @@ class Source:
     def mark_offline(self, store, now):
         self.mod.mark_offline(store, now)
 
+    def mark_online(self, store, now):
+        self.mod.mark_online(store, now)
+
     def view(self, store, now):
         v = self.mod.view(store, now)
         if v is not None:
@@ -315,21 +318,23 @@ def _collect_round(collectors, stores, sigs, forced, now):
 def _network_change(collectors, stores, was, now, route=default_route):
     """→ (route now, forced names). When the default route goes away every account is marked offline
     at once (its old values are withheld without waiting for the next request); when it comes back
-    every account is asked again. Unknown (no /proc) changes nothing."""
+    every account is asked again (one still waiting after a 429 gets its wait's error back). Unknown
+    (no /proc) changes nothing."""
     up = route()
     if up is None or was is None or up == was:
         return (was if up is None else up), set()
-    if not up:
-        for name, mod in collectors.items():
-            if not hasattr(mod, "mark_offline"):
-                continue     # a local collector (agents, activity): nothing measured over the network
-            try:
-                mod.mark_offline(stores[name], now)
+    mark = "mark_online" if up else "mark_offline"
+    for name, mod in collectors.items():
+        if not hasattr(mod, mark):
+            continue     # a local collector (agents, activity): nothing measured over the network
+        try:
+            before = json.dumps(stores[name], sort_keys=True)
+            getattr(mod, mark)(stores[name], now)
+            if json.dumps(stores[name], sort_keys=True) != before:
                 write_json(store_path(name), stores[name])
-            except Exception as e:
-                _log(name, e)
-        return up, set()
-    return up, set(collectors)
+        except Exception as e:
+            _log(name, e)
+    return up, (set(collectors) if up else set())
 
 
 def _loop(collectors, stop, interval, wake_gap, after_round=None):

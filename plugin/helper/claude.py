@@ -303,6 +303,14 @@ def mark_offline(store, now):
         _set_error(store, "network", now)
 
 
+def mark_online(store, now):
+    """The default route came back. Normally the forced round's request settles the network error;
+    during a 429 wait no request is sent, so the outage error would stay (withholding the values)
+    until the wait ends, up to hours. The wait's own error is put back instead."""
+    if (store.get("error") or {}).get("code") == "network" and now < store.get("backoff_until", 0):
+        _set_error(store, "rate_limited", now)
+
+
 def _floor(store, force):
     """Minimum time between two API requests. Retry often without network (e.g. at startup before Wi-Fi)."""
     if (store.get("error") or {}).get("code") == "network":

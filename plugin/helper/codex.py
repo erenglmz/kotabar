@@ -517,6 +517,12 @@ def mark_offline(store, now):
         _set_error(store, "network", now)
 
 
+def mark_online(store, now):
+    """As in claude.mark_online."""
+    if (store.get("error") or {}).get("code") == "network" and now < store.get("backoff_until", 0):
+        _set_error(store, "rate_limited", now)
+
+
 def _floor(store, force):
     if (store.get("error") or {}).get("code") == "network":
         return NETWORK_RETRY

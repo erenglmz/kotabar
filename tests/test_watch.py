@@ -127,6 +127,34 @@ class NetworkChangeTests(unittest.TestCase):
                          (True, set()))
         self.assertEqual(len(mod.marked), 1)
 
+    def test_route_return_during_a_429_wait_shows_the_values_again(self):
+        # No request is sent while a 429 wait runs, so nothing else would clear the outage error:
+        # the values stayed withheld until the wait ended (Retry-After can be an hour).
+        import claude
+        import codex
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        now = 1797294400.0
+        for mod in (claude, codex):
+            store = {"present": True, "backoff_until": now + 3600, "backoff_n": 1,
+                     "error": {"code": "rate_limited", "message": "", "at": now - 60},
+                     "reading": {"windows": [{"id": "session", "label": "5h", "percent": 40.0,
+                                              "resets_at": now + 3600, "window_seconds": 18000}],
+                                 "measured_at": now - 120, "source": "api"}}
+            name = mod.__name__
+            kotabar._network_change({name: mod}, {name: store}, True, now, route=lambda: False)
+            self.assertIsNone(mod.view(store, now + 1)["windows"][0]["percent"])
+            net, forced = kotabar._network_change({name: mod}, {name: store}, False, now + 30, route=lambda: True)
+            self.assertEqual((net, forced), (True, {name}))
+            v = mod.view(store, now + 31)
+            self.assertEqual((v["windows"][0]["percent"], v["offline"], v["error"]["code"]),
+                             (40.0, False, "rate_limited"), name)
+            # Without a wait the error stays for the forced round's request to settle
+            store["backoff_until"] = 0
+            kotabar._network_change({name: mod}, {name: store}, True, now + 40, route=lambda: False)
+            kotabar._network_change({name: mod}, {name: store}, False, now + 50, route=lambda: True)
+            self.assertEqual(store["error"]["code"], "network", name)
+
     def test_route_loss_skips_local_collectors_quietly(self):
         # The local loop (agents, activity) watches the route too; those have nothing to withhold
         # and no mark_offline: losing the network must not log an error for them.
