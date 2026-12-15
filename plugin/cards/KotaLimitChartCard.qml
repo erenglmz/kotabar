@@ -6,6 +6,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
+import "../KotaCards.js" as KotaCards
 
 // Limit chart card: the measured window percentages over time, of one account or of every account
 // (each in its own color), over the range picked in the options (5 hours, 1 week, 1 month). The history
@@ -110,21 +111,18 @@ Card {
                 }
         return [isFinite(first) ? first : t - 30 * 86400, t];
     }
-    readonly property real t0: viewT0 > 0 ? viewT0 : defaultView[0]
-    readonly property real t1: viewT0 > 0 ? viewT1 : defaultView[1]
+    // The wheel never changes the range: each range zooms and pans within its own limits
+    // (KotaCards.chartLimits). A zoomed view is clamped again whenever the limits move (a new
+    // window, a new measurement), so it never drifts out of them.
+    readonly property var viewLimits: KotaCards.chartLimits(rangeIndex, defaultView, nowS, maxSpan)
+    readonly property var shownView: viewT0 > 0 ? KotaCards.clampChartView(viewT0, viewT1, viewLimits) : defaultView
+    readonly property real t0: shownView[0]
+    readonly property real t1: shownView[1]
 
-    // The wheel never changes the range: each range zooms within its own bounds
-    // (5 hours: 1 hour – 1 day, 1 week: 6 hours – 2 weeks, 1 month: 1 day – 35 days)
-    readonly property var zoomBounds: [[3600, 86400], [6 * 3600, 14 * 86400], [86400, maxSpan]]
     function requestView(a, b) {
-        const zb = zoomBounds[rangeIndex];
-        const span = Math.max(zb[0], Math.min(zb[1], b - a));
-        if (span !== b - a)
-            a = (a + b - span) / 2;
-        const latest = Math.max(nowS, defaultView[1]);
-        const start = Math.max(nowS - maxSpan, Math.min(a, latest - span));
-        viewT0 = start;
-        viewT1 = start + span;
+        const v = KotaCards.clampChartView(a, b, viewLimits);
+        viewT0 = v[0];
+        viewT1 = v[1];
     }
 
     // The history is read while a chart card is on screen

@@ -82,6 +82,88 @@ class CardsLayoutTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ChartViewLimitsTest(unittest.TestCase):
+    NOW = 1_800_000_000
+    H = 3600
+    D = 86400
+    MAX_HISTORY = 35 * 86400
+
+    def view(self, range_index, default_view, asked):
+        """The view the chart card shows for an asked [start, end], and its limits."""
+        return run_js(f"""
+            const limits = chartLimits({range_index}, {json.dumps(default_view)}, {self.NOW}, {self.MAX_HISTORY});
+            console.log(JSON.stringify({{limits: limits, view: clampChartView({asked[0]}, {asked[1]}, limits)}}));
+        """)
+
+    def test_five_hours_zooms_out_to_the_window_only(self):
+        window = [self.NOW - 2 * self.H, self.NOW + 3 * self.H]
+        result = self.view(0, window, [self.NOW - 10 * self.H, self.NOW + 10 * self.H])
+        self.assertEqual(result["view"], window)
+
+    def test_five_hours_zooms_in_to_half_an_hour(self):
+        window = [self.NOW - 2 * self.H, self.NOW + 3 * self.H]
+        result = self.view(0, window, [self.NOW, self.NOW + 60])
+        self.assertEqual(result["view"][1] - result["view"][0], 1800)
+        self.assertEqual(result["view"][0] + result["view"][1], 2 * self.NOW + 60)
+
+    def test_five_hours_pans_only_inside_the_window(self):
+        window = [self.NOW - 2 * self.H, self.NOW + 3 * self.H]
+        before = self.view(0, window, [self.NOW - 4 * self.H, self.NOW - 3 * self.H])["view"]
+        after = self.view(0, window, [self.NOW + 5 * self.H, self.NOW + 6 * self.H])["view"]
+        self.assertEqual(before, [window[0], window[0] + self.H])
+        self.assertEqual(after, [window[1] - self.H, window[1]])
+
+    def test_several_accounts_windows_stay_reachable(self):
+        # Two accounts' 5-hour windows together cover 8 hours: the default view must stay reachable.
+        both = [self.NOW - 5 * self.H, self.NOW + 3 * self.H]
+        result = self.view(0, both, [self.NOW - 20 * self.H, self.NOW + 20 * self.H])
+        self.assertEqual(result["view"], both)
+
+    def test_one_week_zooms_between_a_day_and_the_weekly_window(self):
+        week = [self.NOW - 3 * self.D, self.NOW + 4 * self.D]
+        wide = self.view(1, week, [self.NOW - 30 * self.D, self.NOW + 30 * self.D])["view"]
+        narrow = self.view(1, week, [self.NOW, self.NOW + self.H])["view"]
+        self.assertEqual(wide, week)
+        self.assertEqual(narrow[1] - narrow[0], self.D)
+
+    def test_one_week_pans_only_inside_the_weekly_window(self):
+        week = [self.NOW - 3 * self.D, self.NOW + 4 * self.D]
+        result = self.view(1, week, [self.NOW - 10 * self.D, self.NOW - 8 * self.D])
+        self.assertEqual(result["view"], [week[0], week[0] + 2 * self.D])
+
+    def test_one_month_zooms_between_three_days_and_thirty_days(self):
+        log = [self.NOW - 20 * self.D, self.NOW]
+        wide = self.view(2, log, [self.NOW - 60 * self.D, self.NOW + 60 * self.D])["view"]
+        narrow = self.view(2, log, [self.NOW - self.D, self.NOW])["view"]
+        self.assertEqual(wide, [self.NOW - 30 * self.D, self.NOW])
+        self.assertEqual(narrow, [self.NOW - 3 * self.D, self.NOW])
+
+    def test_one_month_pans_only_inside_the_last_thirty_days(self):
+        log = [self.NOW - 20 * self.D, self.NOW]
+        result = self.view(2, log, [self.NOW - 40 * self.D, self.NOW - 35 * self.D])
+        self.assertEqual(result["view"], [self.NOW - 30 * self.D, self.NOW - 25 * self.D])
+
+    def test_a_short_month_log_keeps_its_own_view(self):
+        # A day of measurements: the default view is narrower than the usual 3-day zoom limit.
+        log = [self.NOW - self.D, self.NOW]
+        result = self.view(2, log, log)
+        self.assertEqual(result["view"], log)
+
+    def test_unknown_window_falls_back_to_the_range_length(self):
+        result = self.view(1, None, [self.NOW - 30 * self.D, self.NOW])
+        self.assertEqual(result["limits"]["lo"], self.NOW - 7 * self.D)
+        self.assertEqual(result["view"], [self.NOW - 7 * self.D, self.NOW])
+
+    def test_a_broken_asked_view_falls_back_to_the_widest_view(self):
+        window = [self.NOW - 2 * self.H, self.NOW + 3 * self.H]
+        result = run_js(f"""
+            const limits = chartLimits(0, {json.dumps(window)}, {self.NOW}, {self.MAX_HISTORY});
+            console.log(JSON.stringify([clampChartView(NaN, 5, limits), clampChartView(10, 10, limits)]));
+        """)
+        self.assertEqual(result, [window, window])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class BarCriticalWeeklyTest(unittest.TestCase):
     NOW = "2026-12-15T12:00:00Z"
     RESET = "2026-12-15T16:19:00Z"   # 4 h 19 min after NOW

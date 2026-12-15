@@ -336,3 +336,49 @@ function dimension(value, minimum, maximum, fallback, step = 1) {
     const max = Math.max(min, maximum ?? fallback ?? min);
     return Math.max(min, Math.min(max, typeof value === "number" && Number.isInteger(value / step) ? value : (fallback ?? min)));
 }
+
+// ---------- Limit chart view (kotaBar's own) ----------
+// Times are epoch seconds. Range indexes follow the chart card: 0 = 5 hours, 1 = 1 week, 2 = 1 month.
+
+// The tightest and widest zoom of each range: 5 hours zooms in to 30 minutes and out to the 5-hour
+// window; 1 week to a day and out to the weekly window; 1 month to 3 days and out to 30 days.
+var CHART_ZOOM = [[1800, 5 * 3600], [86400, 7 * 86400], [3 * 86400, 30 * 86400]];
+
+// Where a range's view may go: { lo, hi, minSpan, maxSpan }. The view pans only inside [lo, hi]:
+// 5 hours and 1 week stay in their current window (defaultView, the card's own view of the range),
+// 1 month in the last 30 days (up to the end of the default view, if it reaches past now). The
+// default view itself is always allowed, so zooming out and a double click both reach it, also
+// when it is wider (several accounts' 5-hour windows) or narrower (a short month log) than the
+// range's usual bounds. maxHistory caps the span to the history kotaBar reads.
+function chartLimits(rangeIndex, defaultView, now, maxHistory) {
+    const zoom = CHART_ZOOM[rangeIndex] || CHART_ZOOM[0];
+    const d0 = defaultView && isFinite(defaultView[0]) ? defaultView[0] : now - zoom[1];
+    const d1 = defaultView && isFinite(defaultView[1]) && defaultView[1] > d0 ? defaultView[1] : Math.max(now, d0 + zoom[1]);
+    let lo = d0, hi = d1;
+    if (rangeIndex === 2) {
+        lo = Math.min(d0, now - zoom[1]);
+        hi = Math.max(d1, now);
+    }
+    const defaultSpan = d1 - d0;
+    const cap = isFinite(maxHistory) && maxHistory > 0 ? maxHistory : Infinity;
+    const maxSpan = Math.max(defaultSpan, Math.min(zoom[1], cap, hi - lo));
+    return {
+        "lo": lo,
+        "hi": hi,
+        "minSpan": Math.min(zoom[0], defaultSpan),
+        "maxSpan": maxSpan
+    };
+}
+
+// The view [start, end] closest to the asked one that fits the limits: the span is clamped between
+// minSpan and maxSpan (around the asked view's middle), then the view is slid back inside [lo, hi].
+// A view that is not a pair of finite times falls back to the widest view.
+function clampChartView(a, b, limits) {
+    const room = limits.hi - limits.lo;
+    if (!isFinite(a) || !isFinite(b) || !(b > a))
+        return [limits.hi - Math.min(limits.maxSpan, room), limits.hi];
+    const span = Math.min(room, Math.max(limits.minSpan, Math.min(limits.maxSpan, b - a)));
+    let start = span === b - a ? a : (a + b - span) / 2;
+    start = Math.max(limits.lo, Math.min(limits.hi - span, start));
+    return [start, start + span];
+}
