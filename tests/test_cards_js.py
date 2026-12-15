@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARDS = os.path.join(ROOT, "plugin", "KotaCards.js")
 TYPES = os.path.join(ROOT, "plugin", "cards", "KotaCardTypes.qml")
 USAGE = os.path.join(ROOT, "plugin", "cards", "KotaUsageData.js")
+BAR = os.path.join(ROOT, "plugin", "KotaBar.js")
 
 
 def run_js(body, path=CARDS):
@@ -78,6 +79,61 @@ class CardsLayoutTest(unittest.TestCase):
         """, USAGE)
         self.assertEqual(result["coverage"], {"used": 2, "known": 1})
         self.assertEqual(result["totals"], [{"id": "claude-sonnet-5-5", "tokens": 50}])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BarCriticalWeeklyTest(unittest.TestCase):
+    NOW = "2026-12-15T12:00:00Z"
+    RESET = "2026-12-15T16:19:00Z"   # 4 h 19 min after NOW
+
+    def critical(self, provider):
+        return run_js(f"""
+            const r = criticalWeekly({json.dumps(provider)}, Date.parse("{self.NOW}"), 90);
+            console.log(JSON.stringify(r ? r.window.resets_at : null));
+        """, BAR)
+
+    def weekly(self, **fields):
+        w = {"id": "weekly", "percent": 95, "resets_at": self.RESET}
+        w.update(fields)
+        return {"id": "claude", "windows": [{"id": "session", "percent": 55}, w]}
+
+    def test_below_the_threshold_keeps_the_percentages(self):
+        self.assertIsNone(self.critical(self.weekly(percent=89.9)))
+
+    def test_at_the_threshold_shows_the_reset(self):
+        self.assertEqual(self.critical(self.weekly(percent=90)), self.RESET)
+
+    def test_a_passed_or_missing_reset_keeps_the_percentages(self):
+        self.assertIsNone(self.critical(self.weekly(reset_passed=True)))
+        self.assertIsNone(self.critical(self.weekly(resets_at="2026-12-15T11:59:00Z")))
+        self.assertIsNone(self.critical(self.weekly(resets_at=None)))
+
+    def test_an_unknown_offline_or_stale_value_keeps_the_old_behaviour(self):
+        self.assertIsNone(self.critical(self.weekly(percent=None)))
+        self.assertIsNone(self.critical(self.weekly(percent=None, offline=True)))
+        self.assertIsNone(self.critical(self.weekly(stale=True)))
+        stale_provider = self.weekly()
+        stale_provider["stale"] = True
+        self.assertIsNone(self.critical(stale_provider))
+
+    def test_a_critical_session_window_alone_does_not_count(self):
+        self.assertIsNone(self.critical({"id": "codex", "windows": [
+            {"id": "session", "percent": 99, "resets_at": self.RESET},
+            {"id": "weekly", "percent": 40, "resets_at": self.RESET}]}))
+
+    def test_time_left_formats(self):
+        result = run_js(f"""
+            const now = Date.parse("{self.NOW}");
+            const m = 60000;
+            console.log(JSON.stringify([
+                leftParts(now + (2 * 1440 + 4 * 60 + 30) * m, now),
+                leftParts(now + (4 * 60 + 19) * m, now),
+                leftParts(now + 45 * m, now),
+                leftParts(now + 30 * 1000, now),
+                leftParts(now + 60 * m, now)
+            ].map(parts => parts.map(p => p.value + p.unit).join(" "))));
+        """, BAR)
+        self.assertEqual(result, ["2d 4h", "4h 19m", "45m", "1m", "1h 0m"])
 
 
 if __name__ == "__main__":

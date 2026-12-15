@@ -8,6 +8,7 @@ import qs.Modules.Plugins
 import qs.Modules.DDash
 import qs.Services
 import "KotaCards.js" as KotaCards
+import "KotaBar.js" as KotaBar
 import "cards/KotaUsageData.js" as UsageData
 
 // Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
@@ -290,6 +291,21 @@ PluginComponent {
         return I18n.trFor("kotaBar", "%1 min").arg(m);
     }
 
+    // Bar: once a weekly window is past the critical threshold, the provider shows the time left
+    // until it resets instead of its percentages (KotaBar.criticalWeekly decides when).
+    function criticalLeft(p) {
+        const c = KotaBar.criticalWeekly(p, now, critAt);
+        return c ? KotaBar.leftParts(c.t, now).map(leftPartText) : [];
+    }
+
+    function leftPartText(part) {
+        if (part.unit === "d")
+            return I18n.trFor("kotaBar", "%1d").arg(part.value);
+        if (part.unit === "h")
+            return I18n.trFor("kotaBar", "%1h").arg(part.value);
+        return I18n.trFor("kotaBar", "%1m").arg(part.value);
+    }
+
     function clockText(iso) {
         const t = new Date(Date.parse(iso));
         if (isNaN(t.getTime()))
@@ -534,6 +550,7 @@ PluginComponent {
                     required property int index
                     readonly property var prov: root.shownProviders()[index] || null
                     readonly property var wins: root.barWindows(prov)
+                    readonly property var left: root.criticalLeft(prov)
                     spacing: Theme.spacingXS
                     anchors.verticalCenter: parent.verticalCenter
 
@@ -543,8 +560,16 @@ PluginComponent {
                         size: root.iconSize
                         anchors.verticalCenter: parent.verticalCenter
                     }
+                    // Weekly limit critical: the time left until it resets, in place of the percentages
+                    StyledText {
+                        visible: group.left.length > 0
+                        text: group.left.join(" ")
+                        color: Theme.error
+                        font.pixelSize: root.textSize
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                     Repeater {
-                        model: group.wins.length
+                        model: group.left.length > 0 ? 0 : group.wins.length
 
                         Row {
                             id: cell
@@ -613,6 +638,7 @@ PluginComponent {
                     required property int index
                     readonly property var prov: root.shownProviders()[index] || null
                     readonly property var wins: root.barWindows(prov)
+                    readonly property var left: root.criticalLeft(prov)
                     spacing: 0
                     anchors.horizontalCenter: parent.horizontalCenter
 
@@ -622,9 +648,20 @@ PluginComponent {
                         size: root.iconSize
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
-                    // As in the horizontal bar: 5-hour + weekly if critical, stacked
+                    // Weekly limit critical: the time left, one unit per line to stay narrow
                     Repeater {
-                        model: vgroup.wins.length
+                        model: vgroup.left
+                        StyledText {
+                            required property string modelData
+                            text: modelData
+                            color: Theme.error
+                            font.pixelSize: root.textSize
+                            anchors.horizontalCenter: parent.horizontalCenter
+                        }
+                    }
+                    // Otherwise as in the horizontal bar: 5-hour + weekly if critical, stacked
+                    Repeater {
+                        model: vgroup.left.length > 0 ? 0 : vgroup.wins.length
                         Pct {
                             required property int index
                             readonly property var win: vgroup.wins[index] || null
