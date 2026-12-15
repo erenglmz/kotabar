@@ -14,8 +14,23 @@
     "+%1": {
         "+%1": "+%1"
     },
+    "%1 token": {
+        "%1 token": "%1 token"
+    },
     "%1 tokens": {
         "%1 tokens": "%1 token"
+    },
+    "API": {
+        "API": "API"
+    },
+    "status line": {
+        "status line": "durum satırı"
+    },
+    "session log": {
+        "session log": "oturum kaydı"
+    },
+    "app server": {
+        "app server": "uygulama sunucusu"
     },
     "%1 s": {
         "%1 s": "%1 sn"
@@ -62,11 +77,17 @@
     "Weekly · %1": {
         "Weekly · %1": "Haftalık · %1"
     },
+    "%1 day": {
+        "%1 day": "%1 gün"
+    },
     "%1 days": {
         "%1 days": "%1 gün"
     },
-    "%1 hours": {
-        "%1 hours": "%1 saat"
+    "%1-day": {
+        "%1-day": "%1 günlük"
+    },
+    "%1-hour": {
+        "%1-hour": "%1 saatlik"
     },
     "Offline": {
         "Offline": "Çevrimdışı"
@@ -78,7 +99,7 @@
         "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
     },
     "Not used · the %1 window starts on first use": {
-        "Not used · the %1 window starts on first use": "Kullanılmadı · ilk kullanımda %1 başlar"
+        "Not used · the %1 window starts on first use": "Kullanılmadı · %1 pencere ilk kullanımda başlar"
     },
     "Claude login is invalid. Run `claude` in a terminal and log in once.": {
         "Claude login is invalid. Run `claude` in a terminal and log in once.": "Claude girişi geçersiz. Terminalde `claude` ile bir kez giriş yap."
@@ -143,8 +164,14 @@
     "agent": {
         "agent": "agent"
     },
+    "agents": {
+        "agents": "agent"
+    },
     "%1 agent": {
         "%1 agent": "%1 agent"
+    },
+    "%1 agents": {
+        "%1 agents": "%1 agent"
     },
     "%1 + %2": {
         "%1 + %2": "%1 + %2"
@@ -365,8 +392,8 @@
     "1w": {
         "1w": "1h"
     },
-    "1m": {
-        "1m": "1a"
+    "1mo": {
+        "1mo": "1a"
     },
     "stale": {
         "stale": "bayat"
@@ -380,8 +407,11 @@
     "Not started": {
         "Not started": "Başlamadı"
     },
-    "No %1 window": {
-        "No %1 window": "%1 pencere yok"
+    "No 5-hour window": {
+        "No 5-hour window": "5 saatlik pencere yok"
+    },
+    "No weekly window": {
+        "No weekly window": "Haftalık pencere yok"
     },
     "Login invalid": {
         "Login invalid": "Giriş geçersiz"

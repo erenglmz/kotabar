@@ -62,7 +62,8 @@ Card {
     }
     readonly property string subText: {
         if (provider && !win)
-            return provider.error ? kota.shortErrorText(provider) : I18n.trFor("kotaBar", "No %1 window").arg(windowName);
+            return provider.error ? kota.shortErrorText(provider)
+                : windowId === "weekly" ? I18n.trFor("kotaBar", "No weekly window") : I18n.trFor("kotaBar", "No 5-hour window");
         return windowName;
     }
     readonly property string tipText: {
@@ -73,7 +74,7 @@ Card {
             const detail = kota.windowDetail(win, provider);
             if (detail)
                 lines.push(detail);
-            const src = [win.source || "", kota.measuredAgo(win.measured_at || provider.measured_at)].filter(x => x).join(", ");
+            const src = [kota.sourceName(win.source), kota.measuredAgo(win.measured_at || provider.measured_at)].filter(x => x).join(", ");
             if (src)
                 lines.push(src + (stale ? " · " + I18n.trFor("kotaBar", "stale") : ""));
         }

@@ -335,7 +335,7 @@ Item {
                         width: Math.min(implicitWidth, reading.maxWidth)
                         height: moreReadings.implicitHeight
                         text: [new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm"),
-                            reading.pt[3]].filter(Boolean).join(" · ")
+                            chart.kota?.sourceName(reading.pt[3]) ?? reading.pt[3]].filter(Boolean).join(" · ")
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: Font.Normal
                         color: Theme.onSurfaceVariant

@@ -25,7 +25,7 @@ Card {
         if (!running.length)
             return "";
         if (!leads.length)
-            return I18n.trFor("kotaBar", "%1 agent").arg(running.length);
+            return (running.length === 1 ? I18n.trFor("kotaBar", "%1 agent") : I18n.trFor("kotaBar", "%1 agents")).arg(running.length);
         const workers = running.length - leads.length;
         if (leads.length > 2)
             return I18n.trFor("kotaBar", "%1 sessions + %2").arg(leads.length).arg(workers);
@@ -54,7 +54,8 @@ Card {
         }
         StyledText {
             width: parent.width
-            text: I18n.trFor("kotaBar", "agent")
+            // Counts the running agents above it: "1 agent", "0 agents", "1+4 agents"
+            text: card.ready && card.running.length === 1 ? I18n.trFor("kotaBar", "agent") : I18n.trFor("kotaBar", "agents")
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor

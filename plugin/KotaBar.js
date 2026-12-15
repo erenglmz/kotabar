@@ -1,4 +1,4 @@
-// Bar rules that need no shell, kept here so they can be tested with Node.
+// Bar and label rules that need no shell, kept here so they can be tested with Node.
 .pragma library
 
 // The weekly window past the critical threshold whose reset is still ahead: { window, t } with t the
@@ -39,4 +39,13 @@ function leftParts(resetMs, now) {
     if (h > 0)
         return [{ "unit": "h", "value": h }, { "unit": "m", "value": m }];
     return [{ "unit": "m", "value": m }];
+}
+
+// A subscription plan as its name: the logins give a lowercase id ("max", "plus"), the interface
+// shows it capitalized ("Max", "Plus"). Anything that is not a non-empty string gives "".
+function planName(plan) {
+    if (typeof plan !== "string" || plan.trim() === "")
+        return "";
+    const p = plan.trim();
+    return p.charAt(0).toUpperCase() + p.slice(1);
 }

@@ -7,6 +7,7 @@ import qs.Widgets
 import qs.Modules.Plugins
 import qs.Modules.Settings.Widgets
 import "KotaCards.js" as KotaCards
+import "KotaBar.js" as KotaBar
 
 // Settings → Plugins → kotabar. A disabled provider disappears from the bar and the panel; no
 // request is ever sent for it (including token refresh and app-server). Agent tracking is unaffected.
@@ -36,8 +37,8 @@ PluginSettings {
         const parts = [];
         if (a.email)
             parts.push(a.email);
-        if (a.plan)
-            parts.push(a.plan);
+        if (KotaBar.planName(a.plan))
+            parts.push(KotaBar.planName(a.plan));
         parts.push(a.path);
         return parts.join("  ·  ");
     }

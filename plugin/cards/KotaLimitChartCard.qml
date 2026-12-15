@@ -161,14 +161,14 @@ Card {
             color: card.contentColor
             elide: Text.ElideRight
         }
-        // Short range names; the tooltip gives the full one
+        // Short range names; the tooltip gives the full one. A month is "1mo": "m" is a minute on the bar.
         DButtonGroup {
             id: ranges
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             size: "small"
             checkEnabled: false
-            model: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1w"), I18n.trFor("kotaBar", "1m")].map((text, i) => ({
+            model: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1w"), I18n.trFor("kotaBar", "1mo")].map((text, i) => ({
                         "text": text,
                         "tooltip": card.rangeNames[i]
                     }))

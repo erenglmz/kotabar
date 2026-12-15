@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -216,6 +217,73 @@ class BarCriticalWeeklyTest(unittest.TestCase):
             ].map(parts => parts.map(p => p.value + p.unit).join(" "))));
         """, BAR)
         self.assertEqual(result, ["2d 4h", "4h 19m", "45m", "1m", "1h 0m"])
+
+    def test_plan_names_are_capitalized(self):
+        result = run_js("""
+            console.log(JSON.stringify(["max", "plus", "Pro", " team ", "", null, undefined, 5].map(planName)));
+        """, BAR)
+        self.assertEqual(result, ["Max", "Plus", "Pro", "Team", "", "", "", ""])
+
+
+WIDGET = os.path.join(ROOT, "plugin", "KotaWidget.qml")
+# English source text in, QString.arg out: the lowest %N takes the value
+TR_STUB = """
+    const I18n = {trFor: (_plugin, text) => text};
+    String.prototype.arg = function (value) {
+        const numbers = (this.match(/%\\d+/g) || []).map(p => +p.slice(1));
+        if (!numbers.length)
+            return String(this);
+        return this.split("%" + Math.min(...numbers)).join(String(value));
+    };
+"""
+
+
+def widget_functions(*names):
+    """The QML file's JS functions with these names, ready to run in Node."""
+    with open(WIDGET, encoding="utf-8") as f:
+        source = f.read()
+    out = []
+    for name in names:
+        start = source.index(f"    function {name}(")
+        end = source.index("\n    }\n", start) + len("\n    }\n")
+        out.append(source[start:end])
+    return TR_STUB + "\n".join(out)
+
+
+def run_widget(names, body):
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
+        f.write(widget_functions(*names))
+    try:
+        return run_js(body, f.name)
+    finally:
+        os.unlink(f.name)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class WidgetTextTest(unittest.TestCase):
+    def test_token_counts_agree_in_number(self):
+        result = run_widget(["compactTokens", "fmtTokens"], """
+            console.log(JSON.stringify([0, 1, 2, 999, 1500, 2500000, null].map(fmtTokens)));
+        """)
+        self.assertEqual(result, ["0 tokens", "1 token", "2 tokens", "999 tokens", "2k tokens", "2.5M tokens", ""])
+
+    def test_window_lengths_read_as_modifiers(self):
+        # "the 5-hour window", never "the 5 hours window"
+        result = run_widget(["spanName"], """
+            console.log(JSON.stringify([
+                spanName({window_seconds: 5 * 3600}),
+                spanName({window_seconds: 7 * 86400}),
+                spanName({window_seconds: 86400}),
+                spanName({window_seconds: 0, label: "5h"})
+            ]));
+        """)
+        self.assertEqual(result, ["5-hour", "7-day", "1-day", "5h"])
+
+    def test_sources_are_named_in_words(self):
+        result = run_widget(["sourceName"], """
+            console.log(JSON.stringify(["api", "statusline", "rollout", "app-server", "other", "", undefined].map(sourceName)));
+        """)
+        self.assertEqual(result, ["API", "status line", "session log", "app server", "other", "", ""])
 
 
 if __name__ == "__main__":

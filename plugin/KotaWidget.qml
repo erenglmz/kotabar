@@ -107,7 +107,30 @@ PluginComponent {
 
     function fmtTokens(n) {
         const value = compactTokens(n);
-        return value ? I18n.trFor("kotaBar", "%1 tokens").arg(value) : "";
+        if (!value)
+            return "";
+        return n === 1 ? I18n.trFor("kotaBar", "%1 token").arg(value) : I18n.trFor("kotaBar", "%1 tokens").arg(value);
+    }
+
+    // Where a value was read, in the README's words; an unknown source keeps the helper's name
+    function sourceName(src) {
+        switch (src) {
+        case "api":
+            return I18n.trFor("kotaBar", "API");
+        case "statusline":
+            return I18n.trFor("kotaBar", "status line");
+        case "rollout":
+            return I18n.trFor("kotaBar", "session log");
+        case "app-server":
+            return I18n.trFor("kotaBar", "app server");
+        default:
+            return src || "";
+        }
+    }
+
+    // A plan id as a name ("max" → "Max"); the plan itself is a product name and is not translated
+    function planName(plan) {
+        return KotaBar.planName(plan);
     }
 
     function fmtDur(sec) {
@@ -347,16 +370,17 @@ PluginComponent {
             return I18n.trFor("kotaBar", "Weekly");
         if (w.id.indexOf("weekly:") === 0)
             return I18n.trFor("kotaBar", "Weekly · %1").arg(w.label);
-        return spanText(w);
+        return spanName(w);
     }
 
-    // Window length ("5 hours", "7 days"); the helper's short label is only a fallback
-    function spanText(w) {
+    // Window length as a modifier, like "5-hour" ("the 7-day window"); the helper's short label is
+    // only a fallback
+    function spanName(w) {
         const s = w.window_seconds;
         if (!s)
             return w.label || "";
         const h = Math.round(s / 3600);
-        return h % 24 === 0 ? I18n.trFor("kotaBar", "%1 days").arg(h / 24) : I18n.trFor("kotaBar", "%1 hours").arg(h);
+        return h % 24 === 0 ? I18n.trFor("kotaBar", "%1-day").arg(h / 24) : I18n.trFor("kotaBar", "%1-hour").arg(h);
     }
 
     function windowDetail(w, p) {
@@ -372,7 +396,7 @@ PluginComponent {
         const own = w.stale && !(p && p.stale) ? agoText(w.measured_at, true) : "";
         let s;
         if (w.not_started)
-            s = I18n.trFor("kotaBar", "Not used · the %1 window starts on first use").arg(spanText(w));
+            s = I18n.trFor("kotaBar", "Not used · the %1 window starts on first use").arg(spanName(w));
         else if (w.resets_at)
             s = untilText(w.resets_at) + "  →  " + clockText(w.resets_at);  // time left → reset time
         else

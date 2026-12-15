@@ -55,7 +55,7 @@ Card {
             return "";
         const lines = windows.map(w => {
             const pct = w.percent === null || w.percent === undefined ? "—" : kota.pctText(w.percent);
-            const src = [w.source || "", kota.measuredAgo(w.measured_at || provider.measured_at)].filter(x => x).join(", ");
+            const src = [kota.sourceName(w.source), kota.measuredAgo(w.measured_at || provider.measured_at)].filter(x => x).join(", ");
             return kota.windowLabel(w) + ": " + pct + (src ? " · " + src : "") + (w.stale ? " · " + I18n.trFor("kotaBar", "stale") : "");
         });
         const err = kota.errorText(provider);
@@ -69,7 +69,7 @@ Card {
         for (const w of windows) {
             if (!w.source)
                 continue;
-            const s = w.source + (w.measured_at ? ", " + kota.measuredAgo(w.measured_at) : "");
+            const s = kota.sourceName(w.source) + (w.measured_at ? ", " + kota.measuredAgo(w.measured_at) : "");
             if (parts.indexOf(s) < 0)
                 parts.push(s);
         }
@@ -434,7 +434,7 @@ Card {
                 }
                 StyledText {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: barsState.reached ? I18n.trFor("kotaBar", "Limit reached") : [card.provider ? card.provider.plan : "", barsState.age].filter(x => x).join(" · ")
+                    text: barsState.reached ? I18n.trFor("kotaBar", "Limit reached") : [card.provider && card.kota ? card.kota.planName(card.provider.plan) : "", barsState.age].filter(x => x).join(" · ")
                     font.pixelSize: Theme.fontSizeSmall
                     color: barsState.reached ? Theme.error : card.provider && card.provider.stale ? Theme.warning : card.mutedColor
                 }

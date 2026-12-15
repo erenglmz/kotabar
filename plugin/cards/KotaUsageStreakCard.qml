@@ -60,7 +60,8 @@ Card {
             width: parent.width
             visible: card.wide
             text: I18n.trFor("kotaBar", "Longest streak: %1").arg(UsageData.isCount(card.streak?.longest)
-                ? I18n.trFor("kotaBar", "%1 days").arg(card.atLeast + card.streak.longest) : card.noData)
+                ? (card.streak.longest === 1 && !card.atLeast ? I18n.trFor("kotaBar", "%1 day") : I18n.trFor("kotaBar", "%1 days"))
+                    .arg(card.atLeast + card.streak.longest) : card.noData)
             font.pixelSize: Theme.fontSizeSmall
             elide: Text.ElideRight
             color: card.mutedColor
