@@ -180,7 +180,7 @@
         "%1 running": "%1 çalışıyor"
     },
     "Recently finished": {
-        "Recently finished": "Yeni biten"
+        "Recently finished": "Yeni bitenler"
     },
     "No Claude or Codex login found": {
         "No Claude or Codex login found": "Claude ya da Codex girişi bulunamadı"
@@ -204,7 +204,7 @@
         "Accounts": "Hesaplar"
     },
     "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": {
-        "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": "Her Claude Code veya Codex girişinin kendi klasörü vardır. kotabar bu klasörleri yalnızca okur; giriş yapmaz, onları değiştirmez."
+        "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": "Her Claude Code ya da Codex girişinin kendi klasörü vardır. kotabar bu klasörleri yalnızca okur; giriş yapmaz, onları değiştirmez."
     },
     "Name and color": {
         "Name and color": "İsim ve renk"
@@ -231,13 +231,13 @@
         "Another login folder, e.g. ~/.claude-work": "Başka bir giriş klasörü, ör. ~/.claude-is"
     },
     "There is no Claude Code or Codex login in this folder.": {
-        "There is no Claude Code or Codex login in this folder.": "Bu klasörde Claude Code veya Codex girişi yok."
+        "There is no Claude Code or Codex login in this folder.": "Bu klasörde Claude Code ya da Codex girişi yok."
     },
     "This folder is already followed.": {
         "This folder is already followed.": "Bu klasör zaten takip ediliyor."
     },
     "The settings file could not be read; fix or remove it and try again.": {
-        "The settings file could not be read; fix or remove it and try again.": "Ayar dosyası okunamadı; düzeltip ya da silip yeniden deneyin."
+        "The settings file could not be read; fix or remove it and try again.": "Ayar dosyası okunamadı; düzeltip ya da silip yeniden dene."
     },
     "The account list could not be changed.": {
         "The account list could not be changed.": "Hesap listesi değiştirilemedi."
@@ -324,7 +324,7 @@
         "No agents running": "Çalışan agent yok"
     },
     "+%1 more in the Agent tab": {
-        "+%1 more in the Agent tab": "+%1 tane daha, Agent sekmesinde"
+        "+%1 more in the Agent tab": "Agent sekmesinde +%1 tane daha"
     },
     "5 hours": {
         "5 hours": "5 saat"
@@ -360,7 +360,7 @@
         "idle": "boşta"
     },
     "unknown account": {
-        "unknown account": "hesap bilinmiyor"
+        "unknown account": "bilinmeyen hesap"
     },
     "Kind": {
         "Kind": "Tür"
@@ -378,7 +378,7 @@
         "Tokens": "Token"
     },
     "Started": {
-        "Started": "Başladı"
+        "Started": "Başlangıç"
     },
     "Limits": {
         "Limits": "Limitler"
@@ -387,7 +387,7 @@
         "Reset to default": "Varsayılana dön"
     },
     "5h": {
-        "5h": "5s"
+        "5h": "5sa"
     },
     "1w": {
         "1w": "1h"
@@ -486,7 +486,7 @@
         "Usage streak": "Kullanım serisi"
     },
     "day streak": {
-        "day streak": "gün"
+        "day streak": "günlük seri"
     },
     "Longest streak: %1": {
         "Longest streak: %1": "En uzun seri: %1"
@@ -504,7 +504,7 @@
         "Model usage": "Model kullanımı"
     },
     "Other models": {
-        "Other models": "Diğer"
+        "Other models": "Diğer modeller"
     },
     "%1%": {
         "%1%": "%%1"
