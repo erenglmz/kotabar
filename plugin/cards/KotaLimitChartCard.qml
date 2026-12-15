@@ -163,26 +163,21 @@ Card {
             color: card.contentColor
             elide: Text.ElideRight
         }
-        Row {
+        // Short range names; the tooltip gives the full one
+        DButtonGroup {
             id: ranges
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingXS
-            Repeater {
-                model: ["schedule", "date_range", "calendar_month"]
-                DActionButton {
-                    required property int index
-                    required property string modelData
-                    readonly property bool current: card.rangeIndex === index
-                    buttonSize: Theme.buttonHeightS
-                    iconName: modelData
-                    iconColor: current ? Theme.onSecondaryContainer : card.contentColor
-                    backgroundColor: current ? Theme.secondaryContainer : "transparent"
-                    tooltipText: card.rangeNames[index]
-                    Accessible.checkable: true
-                    Accessible.checked: current
-                    onClicked: card.selectedRange = index
-                }
+            size: "small"
+            checkEnabled: false
+            model: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1w"), I18n.trFor("kotaBar", "1m")].map((text, i) => ({
+                        "text": text,
+                        "tooltip": card.rangeNames[i]
+                    }))
+            currentIndex: card.rangeIndex
+            onSelectionChanged: (index, selected) => {
+                if (selected)
+                    card.selectedRange = index;
             }
         }
     }
