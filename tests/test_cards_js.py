@@ -1,6 +1,7 @@
 """Layout rules of plugin/KotaCards.js, run with Node when it is installed."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,8 +23,31 @@ def run_js(body, path=CARDS):
     return json.loads(out.stdout)
 
 
+def card_types():
+    """The card types' default sizes and bounds, read from KotaCardTypes.qml (Dux's DashMetrics
+    values filled in)."""
+    metrics = {"DashMetrics.maximumGridColumns": 8, "DashMetrics.maximumGridRows": 8,
+               "DashMetrics.defaultGridColumns": 6, "DashMetrics.defaultTabRows": 5}
+    with open(TYPES, encoding="utf-8") as f:
+        source = f.read()
+    body = source[source.index("readonly property var types:"):source.index("function forTab(")]
+    out = []
+    for block in re.split(r'\n        \{\n', body)[1:]:
+        spec = {"type": re.search(r'"type": "([^"]+)"', block).group(1)}
+        for key in ("w", "h", "minW", "minH", "maxW", "maxH"):
+            value = re.search(rf'"{key}": ([\w.]+)', block).group(1)
+            spec[key] = int(value) if value.isdigit() else metrics[value]
+        out.append(spec)
+    return out
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CardsLayoutTest(unittest.TestCase):
+    def test_every_card_type_is_read(self):
+        self.assertEqual([t["type"] for t in card_types()],
+                         ["limit", "limit-chart", "limit-reset", "agents", "agents-canvas",
+                          "usage", "usage-total", "usage-streak", "usage-models"])
+
     def test_account_choice_labels_select_their_own_ids(self):
         with open(TYPES, encoding="utf-8") as f:
             source = f.read()
@@ -61,6 +85,71 @@ class CardsLayoutTest(unittest.TestCase):
         """)
         self.assertLessEqual(result["rows"], 8)
         self.assertEqual(result["size"]["w"], 4)
+
+    def test_every_card_size_fits_every_panel_width(self):
+        # Every type at every size its bounds allow, on panels of 3 to 8 columns: resolve keeps the
+        # size, packing clamps only the width to the panel, and the slot has room on the panel.
+        result = run_js("""
+            const defs = %s;
+            const problems = [];
+            for (const d of defs) {
+                if (!(1 <= d.minW && d.minW <= d.w && d.w <= d.maxW && d.minH <= d.h && d.h <= d.maxH))
+                    problems.push([d.type, "default outside bounds"]);
+                if (d.minW > 3)
+                    problems.push([d.type, "wider than the narrowest panel"]);
+                for (let w = d.minW; w <= d.maxW; w++)
+                    for (let h = d.minH; h <= d.maxH; h++)
+                        for (let columns = 3; columns <= 8; columns++) {
+                            const card = resolve(defs, [{id: d.type + "#1", w: w, h: h}])[0];
+                            if (card.w !== w || card.h !== h)
+                                problems.push([d.type, w, h, "resized to", card.w, card.h]);
+                            const layout = packCards([card], [0], columns, 800, 8, 96, false);
+                            const slot = layout.slots[0];
+                            if (slot.cols !== Math.min(w, columns) || slot.rows !== h || slot.col + slot.cols > columns
+                                    || !(slot.w > 0) || !(slot.h > 0) || slot.x + slot.w > 800.001)
+                                problems.push([d.type, w, h, columns, slot]);
+                        }
+            }
+            console.log(JSON.stringify(problems));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result, [])
+
+    def test_mixed_cards_never_overlap(self):
+        result = run_js("""
+            const defs = %s;
+            let seed = 7;
+            const rand = n => (seed = (seed * 1103515245 + 12345) %% 2147483648) %% n;
+            const problems = [];
+            for (let round = 0; round < 300; round++) {
+                const columns = 3 + rand(6);
+                const cards = [];
+                const count = 1 + rand(8);
+                for (let i = 0; i < count; i++) {
+                    const d = defs[rand(defs.length)];
+                    const card = {id: d.type + "#" + (i + 1), w: d.minW + rand(d.maxW - d.minW + 1),
+                                  h: d.minH + rand(d.maxH - d.minH + 1)};
+                    if (rand(2)) {
+                        card.col = rand(columns);
+                        card.row = rand(6);
+                    }
+                    cards.push(card);
+                }
+                const placed = resolve(defs, cards);
+                const cells = packCells(placed, placed.map((c, i) => i), columns).cells;
+                for (let i = 0; i < cells.length; i++) {
+                    const a = cells[i];
+                    if (a.col < 0 || a.col + a.cols > columns)
+                        problems.push([round, "outside", a]);
+                    for (let j = i + 1; j < cells.length; j++) {
+                        const b = cells[j];
+                        if (a.col < b.col + b.cols && b.col < a.col + a.cols && a.row < b.row + b.rows && b.row < a.row + a.rows)
+                            problems.push([round, "overlap", a, b]);
+                    }
+                }
+            }
+            console.log(JSON.stringify(problems));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result, [])
 
     def test_a_damaged_saved_place_is_placed_anew(self):
         result = run_js("""
@@ -266,6 +355,43 @@ class WidgetTextTest(unittest.TestCase):
             console.log(JSON.stringify([0, 1, 2, 999, 1500, 2500000, null].map(fmtTokens)));
         """)
         self.assertEqual(result, ["0 tokens", "1 token", "2 tokens", "999 tokens", "2k tokens", "2.5M tokens", ""])
+
+    def test_a_count_that_rounds_to_a_thousand_k_reads_as_millions(self):
+        # 999 600 used to read "1000k"; as a lower bound it is still below a million
+        result = run_widget(["compactTokens"], """
+            console.log(JSON.stringify([
+                compactTokens(999499), compactTokens(999500), compactTokens(999600, 1),
+                compactTokens(999600, 1, true), compactTokens(1000000), compactTokens(0)
+            ]));
+        """)
+        self.assertEqual(result, ["999k", "1.0M", "1.0M", "999.6k", "1.0M", "0"])
+
+    def test_agent_summary_never_counts_zero_workers(self):
+        result = run_widget(["shortModel", "agentLeads", "agentSummary"], """
+            const lead = label => ({kind: "claude", model_label: label});
+            const worker = {kind: "claude", parent: "x", model_label: "Haiku 4.5"};
+            const codex = {kind: "codex", model_label: "GPT-6.2 Sol"};
+            console.log(JSON.stringify([
+                agentSummary([]),
+                agentSummary([codex]),
+                agentSummary([codex, worker]),
+                agentSummary([lead("Opus 5.5")]),
+                agentSummary([lead("Opus 5.5"), worker, worker]),
+                agentSummary([lead("Opus 5.5"), lead("Sonnet 5.5")]),
+                agentSummary([lead("A"), lead("B"), lead("C")]),
+                agentSummary([lead("A"), lead("B"), lead("C"), worker])
+            ]));
+        """)
+        self.assertEqual(result, ["", "1 agent", "2 agents", "Opus 5.5", "Opus 5.5 + 2",
+                                  "Opus 5.5 + Sonnet 5.5", "3 sessions", "3 sessions + 1"])
+
+    def test_time_left_in_the_panel_rounds_up_as_on_the_bar(self):
+        result = run_widget(["untilText"], """
+            const now = Date.parse("2026-12-15T10:00:00Z");
+            const at = s => new Date(now + s * 1000).toISOString();
+            console.log(JSON.stringify([at(20), at(60), at(61), at(2 * 3600 + 10 * 60 + 20), at(-30), at(86400), "bad"].map(untilText)));
+        """)
+        self.assertEqual(result, ["1 min", "1 min", "2 min", "2 h 11 min", "0 min", "1 d 0 h", ""])
 
     def test_window_lengths_read_as_modifiers(self):
         # "the 5-hour window", never "the 5 hours window"

@@ -18,21 +18,8 @@ Card {
     readonly property var running: kota ? kota.runningNodes() : []
     readonly property var leads: kota ? kota.agentLeads(running) : []
     readonly property var logoNode: leads[0] ?? running[0] ?? null
-    readonly property string summary: {
-        if (!ready)
-            return "—";
-        // Nothing running: the card stays empty rather than saying so
-        if (!running.length)
-            return "";
-        if (!leads.length)
-            return (running.length === 1 ? I18n.trFor("kotaBar", "%1 agent") : I18n.trFor("kotaBar", "%1 agents")).arg(running.length);
-        const workers = running.length - leads.length;
-        if (leads.length > 2)
-            return I18n.trFor("kotaBar", "%1 sessions + %2").arg(leads.length).arg(workers);
-        const models = leads.map(lead => lead.model_label || kota.shortModel(lead));
-        const label = models.length === 2 ? I18n.trFor("kotaBar", "%1 + %2").arg(models[0]).arg(models[1]) : models[0];
-        return workers > 0 ? I18n.trFor("kotaBar", "%1 + %2").arg(label).arg(workers) : label;
-    }
+    // Nothing running: the card stays empty rather than saying so (KotaWidget.agentSummary)
+    readonly property string summary: !ready ? "—" : kota.agentSummary(running)
 
     tone: widgetOptions.tone ?? ""
     pad: 0

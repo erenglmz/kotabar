@@ -521,6 +521,9 @@
     "%1 sessions + %2": {
         "%1 sessions + %2": "%1 oturum + %2"
     },
+    "%1 sessions": {
+        "%1 sessions": "%1 oturum"
+    },
     "History could not be read": {
         "History could not be read": "Geçmiş okunamadı"
     },

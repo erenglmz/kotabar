@@ -90,7 +90,8 @@ PluginComponent {
     function compactTokens(n, millionDecimals, lowerBound = false) {
         if (n === null || n === undefined)
             return "";
-        if (n >= 1000000) {
+        // A count that rounds up to a thousand thousands reads as millions ("1.0M", not "1000k")
+        if (n >= 1000000 || (!lowerBound && Math.round(n / 1000) >= 1000)) {
             const decimals = millionDecimals ?? (n >= 10000000 ? 0 : 1);
             const scale = 10 ** decimals;
             const millions = lowerBound ? Math.floor(n / (1000000 / scale)) / scale : n / 1000000;
@@ -250,6 +251,24 @@ PluginComponent {
         return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
     }
 
+    // Agents card summary: no leads → "3 agents"; one or two leads by model, their workers counted
+    // ("Opus 5.5 + 2"); more leads by number ("3 sessions + 2", or "3 sessions" without workers).
+    // "" when nothing runs.
+    function agentSummary(running) {
+        if (!running.length)
+            return "";
+        const leads = agentLeads(running);
+        if (!leads.length)
+            return (running.length === 1 ? I18n.trFor("kotaBar", "%1 agent") : I18n.trFor("kotaBar", "%1 agents")).arg(running.length);
+        const workers = running.length - leads.length;
+        if (leads.length > 2)
+            return workers > 0 ? I18n.trFor("kotaBar", "%1 sessions + %2").arg(leads.length).arg(workers)
+                : I18n.trFor("kotaBar", "%1 sessions").arg(leads.length);
+        const models = leads.map(lead => lead.model_label || shortModel(lead));
+        const label = models.length === 2 ? I18n.trFor("kotaBar", "%1 + %2").arg(models[0]).arg(models[1]) : models[0];
+        return workers > 0 ? I18n.trFor("kotaBar", "%1 + %2").arg(label).arg(workers) : label;
+    }
+
     // Column and Row place their children lazily, just before the next frame. Dux reads the popout's
     // height as it opens, so on a first open the panel started short and grew a moment later: Dux
     // then hides the shadow while resizing and the panel blinked. Laying out every positioner at once
@@ -302,7 +321,8 @@ PluginComponent {
         const t = Date.parse(iso);
         if (isNaN(t))
             return "";
-        let m = Math.max(0, Math.round((t - now) / 60000));
+        // Minutes round up as on the bar (KotaBar.leftParts): a reset still ahead never reads "0 min"
+        let m = Math.max(0, Math.ceil((t - now) / 60000));
         const d = Math.floor(m / 1440);
         m -= d * 1440;
         const h = Math.floor(m / 60);
