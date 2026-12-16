@@ -321,9 +321,11 @@ def _floor(store, force):
 RESET_MATCH = 120   # same window for two readings (API: fractional seconds, status line: whole)
 
 
-def _verdict(old, new_pct, new_reset):
+def _verdict(old, new_pct, new_reset, *, observation_now=None):
     """A new value against the old window value: "newer" (new window or not comparable), "same_up"
-    (same window, ≥), "stale" (lower in the same window, or an older window).
+    (same window, ≥), "stale" (lower in the same window, an older window, or an early rollover).
+
+    When observation_now is given, a later reset needs API confirmation until the old window expires.
 
     Usage never goes down within a window. A lower value is an old reading: every Claude Code
     session left open but idle reruns the status line every 5 s with its own last (old) quota
@@ -337,7 +339,9 @@ def _verdict(old, new_pct, new_reset):
         return "newer"
     if abs(o_r - new_reset) <= RESET_MATCH:
         return "same_up" if new_pct >= old["percent"] else "stale"
-    return "newer" if new_reset > o_r else "stale"
+    if new_reset > o_r and (observation_now is None or observation_now >= o_r):
+        return "newer"
+    return "stale"
 
 
 def _monotonic_api(old_reading, windows, now):
@@ -362,15 +366,19 @@ def _monotonic_api(old_reading, windows, now):
 def merge_observation(store, obs, now=None):
     """If the status line observation is newer than the API reading, it updates the 5 h / 7 d windows.
     Windows the observation does not give (e.g. a model-specific weekly) stay from the API, with their own times.
-    An observation lower than the known value in the same window is old and ignored (`_verdict`).
+    A lower value in the same window or an early rollover is ignored (`_verdict`).
     An observation measured more than FUTURE_SLACK ahead of `now` is ignored: it would never turn stale
     and would override every later reading."""
     reading = store.get("reading") or {}
     base_t = reading.get("measured_at") or 0
-    if not obs or obs["measured_at"] <= base_t:
+    if not obs:
         return
-    if now is not None and obs["measured_at"] > now + FUTURE_SLACK:
+    measured_at = obs["measured_at"]
+    if measured_at < base_t or (measured_at == base_t and reading.get("source") != "statusline"):
         return
+    if now is not None and measured_at > now + FUTURE_SLACK:
+        return
+    now = time.time() if now is None else now
     windows = {}
     for w in reading.get("windows") or []:
         w = dict(w)
@@ -381,16 +389,20 @@ def merge_observation(store, obs, now=None):
     for wid, label, dur in (("session", "5h", FIVE_HOURS), ("weekly", "7d", SEVEN_DAYS)):
         if wid in obs:
             pct, reset = obs[wid]
-            if _verdict(windows.get(wid), pct, reset) == "stale":
+            old = windows.get(wid)
+            # A replay can fill a previously skipped window after its reset.
+            if old and measured_at <= (old.get("measured_at") or 0):
+                continue
+            if _verdict(old, pct, reset, observation_now=now) == "stale":
                 continue
             taken = True
             windows[wid] = {"id": wid, "label": label, "percent": pct, "resets_at": reset,
-                            "window_seconds": dur, "source": "statusline", "measured_at": obs["measured_at"]}
+                            "window_seconds": dur, "source": "statusline", "measured_at": measured_at}
     if not taken:
         return
     order = {"session": 0, "weekly": 1}
     store["reading"] = {"windows": sorted(windows.values(), key=lambda w: (order.get(w["id"], 2), w["id"])),
-                        "measured_at": obs["measured_at"], "source": "statusline"}
+                        "measured_at": measured_at, "source": "statusline"}
 
 
 def collect(store, deps=None, force=False):

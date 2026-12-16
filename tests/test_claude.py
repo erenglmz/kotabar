@@ -275,12 +275,12 @@ class ObservationTests(unittest.TestCase):
 
     def test_new_window_resets_monotonic_guard(self):
         reset = parse_iso("2026-11-17T02:50:00+00:00")
-        f = Fake(responses=[ok()])
+        f = Fake(responses=[ok(), (429, {}, None)])
         s = claude.collect({}, f.deps())
         f.t += 5
         f.obs = self.obs(f.t, five=80.0, seven=17.0, five_reset=reset)
         claude.collect(s, f.deps())
-        f.t += 5
+        f.t = reset + 1
         f.obs = self.obs(f.t, five=3.0, seven=17.0, five_reset=reset + 5 * HOUR)   # new window
         claude.collect(s, f.deps())
         self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
@@ -288,6 +288,36 @@ class ObservationTests(unittest.TestCase):
         f.obs = self.obs(f.t, five=80.0, seven=17.0, five_reset=reset)              # left over from the old window
         claude.collect(s, f.deps())
         self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
+
+    def test_later_reset_requires_expired_window_or_api_confirmation(self):
+        old_reset = "2026-12-16T04:00:00+03:00"
+        new_reset = "2026-12-16T06:30:00+03:00"
+        early = parse_iso("2026-12-16T03:40:00+03:00")
+        late = parse_iso("2026-12-16T04:01:00+03:00")
+        f = Fake(responses=[(200, {}, {"five_hour": {"utilization": 35, "resets_at": old_reset}}),
+                            (200, {}, {"five_hour": {"utilization": 0, "resets_at": new_reset}})])
+        f.t = parse_iso("2026-12-16T03:00:00+03:00")
+        f.creds["expires_at"] = late + HOUR
+        store = claude.collect({}, f.deps())
+        f.obs = self.obs(early, five=0, seven=17, five_reset=parse_iso(new_reset))
+
+        claude.merge_observation(store, f.obs, early)
+        old = store["reading"]["windows"][0]
+        self.assertEqual((old["percent"], old["resets_at"], old["source"], old["measured_at"]),
+                         (35, parse_iso(old_reset), "api", f.t))
+        self.assertEqual(store["reading"]["windows"][1]["percent"], 17)
+
+        after_reset = {"reading": store["reading"]}
+        claude.merge_observation(after_reset, f.obs, late)
+        rolled = after_reset["reading"]["windows"][0]
+        self.assertEqual((rolled["percent"], rolled["resets_at"], rolled["source"], rolled["measured_at"]),
+                         (0, parse_iso(new_reset), "statusline", early))
+
+        f.t = early
+        claude.collect(store, f.deps())
+        confirmed = store["reading"]["windows"][0]
+        self.assertEqual((confirmed["percent"], confirmed["resets_at"], confirmed["source"], confirmed["measured_at"]),
+                         (0, parse_iso(new_reset), "api", early))
 
     def test_kept_statusline_percent_keeps_its_own_source_and_time(self):
         # Status line 70 %, then 33 min later the API says 60 % in the same window: 70 stays

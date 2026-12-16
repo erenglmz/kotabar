@@ -434,11 +434,13 @@ class ClaudeTimestampTests(Isolated):
         self.assertEqual((w["percent"], w["resets_at"]), (20.0, common.iso(reset)))
 
     def test_future_observation_is_not_taken(self):
-        f_obs = {"measured_at": CLAUDE_NOW + HOUR, "session": (61.0, CLAUDE_NOW + 2 * HOUR)}
-        store = claude.collect({}, claude_deps(CLAUDE_NOW, obs=f_obs, responses=[(200, {}, claude_usage())]))
+        reset = CLAUDE_NOW + 2 * HOUR
+        usage = {"five_hour": {"utilization": 54, "resets_at": common.iso(reset)}}
+        f_obs = {"measured_at": CLAUDE_NOW + HOUR, "session": (61.0, reset)}
+        store = claude.collect({}, claude_deps(CLAUDE_NOW, obs=f_obs, responses=[(200, {}, usage)]))
         self.assertEqual(store["reading"]["source"], "api")
         # Within the slack (a clock a little ahead) it is still taken.
-        near = {"measured_at": CLAUDE_NOW + 200, "session": (61.0, CLAUDE_NOW + 2 * HOUR)}
+        near = {"measured_at": CLAUDE_NOW + 200, "session": (61.0, reset)}
         claude.collect(store, claude_deps(CLAUDE_NOW + 1, obs=near))
         self.assertEqual(store["reading"]["source"], "statusline")
 
