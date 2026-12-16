@@ -494,6 +494,9 @@
     "%1 / %2 active days": {
         "%1 / %2 active days": "%1 / %2 aktif gün"
     },
+    "Active days": {
+        "Active days": "Aktif gün"
+    },
     "Active days: %1": {
         "Active days: %1": "Aktif gün: %1"
     },

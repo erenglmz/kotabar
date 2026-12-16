@@ -211,8 +211,9 @@ QtObject {
             "h": 2,
             "minW": 2,
             "minH": 2,
-            "maxW": 4,
-            "maxH": 4,
+            // The grid is 7×5 squares: in a wider or taller card it leaves more room than it fills
+            "maxW": 3,
+            "maxH": 3,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]
         },

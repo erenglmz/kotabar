@@ -170,6 +170,34 @@ class CardsLayoutTest(unittest.TestCase):
         self.assertEqual(result["coverage"], {"used": 2, "known": 1})
         self.assertEqual(result["totals"], [{"id": "claude-sonnet-5-5", "tokens": 50}])
 
+    def test_usage_grid_fills_every_allowed_card_size(self):
+        # The squares used to stop at 32 px, so larger cards were mostly empty. In every size the card
+        # type allows, the grid (with the figures beside or below it) reaches close to the edges.
+        spec = next(t for t in card_types() if t["type"] == "usage")
+        sizes = [(w, h) for w in range(spec["minW"], spec["maxW"] + 1) for h in range(spec["minH"], spec["maxH"] + 1)]
+        self.assertEqual(sizes, [(2, 2), (2, 3), (3, 2), (3, 3)])
+        result = run_js("""
+            // Cells of 128×96 with gaps of 8; the card's padding (12) and its header (32 - 8) taken off
+            console.log(JSON.stringify(%s.map(([w, h]) => {
+                const width = w * 136 - 8 - 24, height = h * 104 - 8 - 24 - 24;
+                return Object.assign(gridLayout(width, height, 4, 16, 96, 46), {width, height});
+            })));
+        """ % json.dumps(sizes), USAGE)
+        self.assertEqual([r["figures"] for r in result], ["", "bottom", "right", ""])
+        for size, r in zip(sizes, result):
+            with self.subTest(size=size):
+                self.assertLessEqual(r["x"] + r["gridWidth"], r["width"])
+                self.assertLessEqual(r["y"] + r["gridHeight"], r["height"])
+                if r["figures"] != "bottom":
+                    self.assertLess(r["height"] - r["gridHeight"], 10)
+                if r["figures"] != "right":
+                    self.assertGreater(r["gridWidth"] / r["width"], 0.8)
+        self.assertGreater(result[-1]["side"], 32)
+
+    def test_usage_grid_survives_a_card_without_room(self):
+        result = run_js("console.log(JSON.stringify(gridLayout(10, 0, 4, 16, 96, 46)));", USAGE)
+        self.assertEqual((result["side"], result["figures"]), (0, ""))
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class ChartViewLimitsTest(unittest.TestCase):

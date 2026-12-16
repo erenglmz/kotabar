@@ -723,16 +723,9 @@ PluginComponent {
     }
 
     // ---------- Claude Code usage grid ----------
-    // One page = one billing period, 5×7, no labels: the first row starts on the first day of the
-    // period; the extra squares at the end are the first days of the next period (dimmed). Arrows on
-    // both sides of the card (the same DActionButton as the Dux calendar's month switch) move to the
-    // previous / next period; it opens on the current one. Color = that day's Claude Code activity,
-    // in quartiles of your own days as on GitHub. Source: Claude Code session logs (activity.py);
-    // the math lives in the helper (grid.py).
-    //
-    // State arrives every few seconds (agent durations). The grid only updates when its content
-    // changes; pages and squares are built from counts: new data does not recreate squares, an open
-    // tooltip stays open, color changes are animated.
+    // Drawn by cards/KotaUsageCard.qml. Source: Claude Code session logs (activity.py); the math lives
+    // in the helper (grid.py). State arrives every few seconds (agent durations): the grid only
+    // updates when its content changes.
     property var claudeGrid: null
     property string claudeGridKey: ""
 
@@ -748,27 +741,6 @@ PluginComponent {
     Component.onCompleted: {
         syncGrid();
         syncFresh();
-    }
-
-    // A used day's brightness is proportional to its share of the period's busiest day (`share` 0–1):
-    // the opacity of the primary color runs from gridAlphaMin (the least used day stays visible next
-    // to an empty one) to gridAlphaMax (the busiest; not the full primary color, as GitHub's top level
-    // is not neon either). Empty days use Dux's state layer opacity.
-    readonly property real gridAlphaMin: 0.2
-    readonly property real gridAlphaMax: 0.9
-
-    // Not used (including days without a subscription) = empty square; no record and future are dimmer.
-    function gridFill(c) {
-        if (!c)
-            return "transparent";
-        switch (c.state) {
-        case "used":
-            return Theme.withAlpha(Theme.primary, gridAlphaMin + (gridAlphaMax - gridAlphaMin) * Math.max(0, Math.min(1, c.share || 0)));
-        case "idle":
-            return Theme.withAlpha(Theme.surfaceText, Theme.stateLayerHover);
-        default:            // norecord, future
-            return Theme.withAlpha(Theme.surfaceText, Theme.stateLayerHover / 2);
-        }
     }
 
     function gridTip(c) {
@@ -788,154 +760,6 @@ PluginComponent {
             return head + " · " + I18n.trFor("kotaBar", "no record");
         default:
             return head;
-        }
-    }
-
-    component UsageCard: StyledRect {
-        id: uc
-        readonly property real gap: Theme.spacingXS
-        readonly property real pad: Theme.spacingXS
-        readonly property real navSize: Theme.buttonHeightXS
-        // A billing period is 35 days: always 7 columns × 5 rows, as the panel showed them before the
-        // dash grid. The squares keep their usual size (they shrink only when the card is too small) and
-        // the grid is centered in the card, so a larger card gets margins, not giant squares.
-        readonly property int dayCount: 35
-        readonly property var geometry: {
-            const availableW = Math.max(0, pager.width - pad * 2);
-            const availableH = Math.max(0, pager.height - pad * 2);
-            const side = Math.max(0, Math.min(Theme.iconSizeLarge, (availableW - gap * 6) / 7, (availableH - gap * 4) / 5));
-            return {cols: 7, rows: 5, side: side};
-        }
-        readonly property int pageCount: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages.length : 0
-        readonly property int currentPage: root.claudeGrid ? root.claudeGrid.current_page : 0
-        property bool ready: false
-
-        width: parent ? parent.width : 0
-        height: parent ? parent.height : 0
-        radius: Theme.cornerRadius
-        color: Theme.chipSurface
-
-        StyledText {
-            x: uc.pad
-            y: uc.pad + (uc.navSize - height) / 2
-            width: Math.max(0, uc.width - uc.pad * 2 - uc.navSize * 2 - Theme.spacingS)
-            elide: Text.ElideRight
-            readonly property var st: root.periodDates(pager.currentIndex)
-            text: st ? root.longDate(st.start, "d MMM") + " – " + root.longDate(st.end, "d MMM") : ""
-            font.pixelSize: Theme.fontSizeMedium
-            font.weight: Font.Medium
-            color: Theme.surfaceText
-        }
-
-        // On open (and when a new period starts) show the current period; the first move is not animated.
-        function showCurrent() {
-            pager.currentIndex = Math.max(0, Math.min(uc.pageCount - 1, uc.currentPage));
-            pager.positionViewAtIndex(pager.currentIndex, ListView.Beginning);
-        }
-        Component.onCompleted: {
-            showCurrent();
-            Qt.callLater(() => uc.ready = true);
-        }
-        // Deferred: the page count can change while the arrows' `enabled` binding is evaluated; changing
-        // currentIndex at the same time created a binding loop (seen in the shell log).
-        onCurrentPageChanged: Qt.callLater(uc.showCurrent)
-        onPageCountChanged: Qt.callLater(uc.showCurrent)
-
-        DActionButton {
-            x: uc.width - uc.pad - uc.navSize * 2 - Theme.spacingXS
-            y: uc.pad
-            buttonSize: uc.navSize
-            iconSize: Theme.iconSizeSmall
-            iconName: "chevron_left"
-            iconColor: Theme.onSurfaceVariant
-            enabled: pager.currentIndex > 0
-            onClicked: pager.decrementCurrentIndex()
-        }
-
-        DListView {
-            id: pager
-            y: uc.navSize + uc.pad * 2
-            width: uc.width
-            height: Math.max(0, uc.height - y)
-            orientation: ListView.Horizontal
-            snapMode: ListView.SnapOneItem
-            highlightRangeMode: ListView.StrictlyEnforceRange
-            preferredHighlightBegin: 0
-            preferredHighlightEnd: width
-            highlightMoveVelocity: -1
-            highlightMoveDuration: uc.ready ? Theme.expressiveDurations["expressiveDefaultSpatial"] : 0
-            interactive: false       // only the arrows switch pages: no half-scrolled page
-            wheelEnabled: false      // the wheel scrolls the panel, not the pages
-            showScrollBar: false
-            fadeEdges: false
-            clip: true
-            model: uc.pageCount
-
-            delegate: Item {
-                id: pageItem
-                required property int index
-                readonly property var page: root.claudeGrid && root.claudeGrid.pages ? root.claudeGrid.pages[index] : null
-                width: pager.width
-                height: pager.height
-
-                Grid {
-                    x: Math.round((pager.width - width) / 2)
-                    y: Math.round((pager.height - height) / 2)
-                    columns: uc.geometry.cols
-                    columnSpacing: uc.gap
-                    rowSpacing: uc.gap
-
-                    Repeater {
-                        model: uc.dayCount
-
-                        StyledRect {
-                            id: sq
-                            required property int index
-                            readonly property var c: pageItem.page && pageItem.page.cells ? pageItem.page.cells[index] || null : null
-
-                            width: uc.geometry.side
-                            height: width
-                            radius: Math.min(Theme.cornerRadiusS, width / 2)
-                            color: root.gridFill(c)
-                            opacity: c && !c.in_period ? 0.5 : 1     // days of the next period
-                            scale: hover.containsMouse ? 1.12 : 1
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: Theme.expressiveDurations["expressiveEffects"]
-                                    easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: Theme.expressiveCurves.expressiveEffects
-                                }
-                            }
-                            Behavior on scale {
-                                NumberAnimation {
-                                    duration: Theme.expressiveDurations["expressiveFastSpatial"]
-                                    easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: Theme.expressiveCurves.expressiveFastSpatial
-                                }
-                            }
-
-                            StateLayer {
-                                id: hover
-                                stateColor: Theme.surfaceText
-                                tooltipText: root.gridTip(sq.c)
-                                tooltipSide: "top"
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        DActionButton {
-            x: uc.width - uc.pad - uc.navSize
-            y: uc.pad
-            buttonSize: uc.navSize
-            iconSize: Theme.iconSizeSmall
-            iconName: "chevron_right"
-            iconColor: Theme.onSurfaceVariant
-            enabled: pager.currentIndex < uc.pageCount - 1
-            onClicked: pager.incrementCurrentIndex()
         }
     }
 
@@ -1251,9 +1075,6 @@ PluginComponent {
     }
     readonly property Component logoComponent: Component {
         Logo {}
-    }
-    readonly property Component usageCardComponent: Component {
-        UsageCard {}
     }
 
     // How long ago a reading was taken, to the minute ("just now" under a minute); "" without a time

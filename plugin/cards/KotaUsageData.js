@@ -34,6 +34,27 @@ function periodWindow(cells, page, today) {
     return windowCells(cells, dayNumber(page?.start), Math.min(dayNumber(page?.end), today + 1));
 }
 
+// Where the usage card's 7×5 grid and its period figures go inside a width × height area. The squares
+// are as large as the area allows. A wide area leaves room beside the grid and a tall one below it:
+// the figures go there ("right" / "bottom"), or nowhere ("") when the room is smaller than
+// figuresWidth / figuresHeight, and the grid is then centered.
+function gridLayout(width, height, gap, figuresGap, figuresWidth, figuresHeight) {
+    const side = Math.max(0, Math.floor(Math.min((width - gap * 6) / 7, (height - gap * 4) / 5)));
+    const gridWidth = side * 7 + gap * 6;
+    const gridHeight = side * 5 + gap * 4;
+    const figures = side === 0 ? ""
+        : width - gridWidth - figuresGap >= figuresWidth ? "right"
+        : height - gridHeight - figuresGap >= figuresHeight ? "bottom" : "";
+    return {
+        side: side,
+        gridWidth: gridWidth,
+        gridHeight: gridHeight,
+        figures: figures,
+        x: figures === "right" ? 0 : Math.max(0, Math.round((width - gridWidth) / 2)),
+        y: figures === "bottom" ? 0 : Math.max(0, Math.round((height - gridHeight) / 2))
+    };
+}
+
 function isIdle(cell) {
     return cell?.state === "idle" || cell?.state === "empty";
 }
