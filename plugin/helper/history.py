@@ -21,8 +21,9 @@ from common import num, parse_iso, read_json, state_dir, write_json
 VERSION = 1
 RETAIN_DAYS = 35            # the longest view is one month
 MAX_POINTS = 12000          # per window; a busy day changes the 5-hour value a few hundred times
+# A run that only gets longer is written at most this often (s).
 WRITE_EVERY = 60.0
-SAME_RESET = 300            # reset times this close (s) belong to the same window          # a run that only gets longer is written at most this often (s)
+SAME_RESET = 300            # reset times this close (s) belong to the same window
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 

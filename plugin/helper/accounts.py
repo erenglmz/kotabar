@@ -163,17 +163,6 @@ def folders(provider, items=None):
     return [(a["id"], resolve_dir(a)) for a in mine if a["enabled"]]
 
 
-def owner(path, provider, items=None):
-    """The account whose folder holds `path` (e.g. a Codex session log), or None."""
-    if not path:
-        return None
-    real = os.path.realpath(path)
-    for aid, folder in folders(provider, items):
-        if real.startswith(os.path.realpath(folder) + os.sep):
-            return aid
-    return None
-
-
 # ---------------------------------------------------------------- identity (read-only)
 
 def _jwt_claims(token):

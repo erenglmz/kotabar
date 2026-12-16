@@ -264,13 +264,17 @@ class TwoAccountsTest(Home):
         self.assertEqual(json.loads(self.run_cmd("json").stdout)["agents"]["running_count"], 0)
 
     def test_codex_log_belongs_to_its_folder(self):
+        from agents import _most_specific_owner
+
         items = accounts.from_config({"accounts": [
             {"id": "codex", "provider": "codex", "dir": ""},
             {"id": "codex-work", "provider": "codex", "dir": "/h/.codex-work"}]})
         with mock.patch.dict(os.environ, {"CODEX_HOME": "/h/.codex"}):
-            self.assertEqual(accounts.owner("/h/.codex-work/sessions/2026/r.jsonl", "codex", items), "codex-work")
-            self.assertEqual(accounts.owner("/h/.codex/sessions/r.jsonl", "codex", items), "codex")
-            self.assertIsNone(accounts.owner("/elsewhere/r.jsonl", "codex", items))
+            folders = accounts.folders("codex", items)
+        self.assertEqual(_most_specific_owner("/h/.codex-work/sessions/2026/r.jsonl", folders, exact=False),
+                         "codex-work")
+        self.assertEqual(_most_specific_owner("/h/.codex/sessions/r.jsonl", folders, exact=False), "codex")
+        self.assertIsNone(_most_specific_owner("/elsewhere/r.jsonl", folders, exact=False))
 
     def test_watcher_restarts_when_accounts_change(self):
         claude_login(self.alt, uid="u-alt")
