@@ -418,6 +418,107 @@ class WidgetTextTest(unittest.TestCase):
         """)
         self.assertEqual(result, ["1 min", "1 min", "2 min", "2 h 11 min", "0 min", "1 d 0 h", ""])
 
+    def test_limit_default_pairs_each_account_with_its_own_chart(self):
+        # One row per account: the limit card at the left, a chart of only that account at the right;
+        # one account stacks them; the layout fits the panel it comes with, and no card overlaps.
+        result = run_js("""
+            const defs = %s;
+            const out = {};
+            for (const n of [0, 1, 2, 3, 4, 5, 10]) {
+                const accounts = Array.from({length: n}, (_, i) => "acc" + i);
+                const items = limitDefaultLayout(accounts);
+                const size = defaultPanelSize("limit", accounts);
+                const cards = resolve(defs, items);
+                const cells = packCells(cards, cards.map((c, i) => i), size.columns).cells;
+                const rowsOf = items.map(i => i.row);
+                const problems = [];
+                cells.forEach((a, i) => {
+                    if (a.col !== items[i].col || a.row !== items[i].row || a.cols !== items[i].w || a.rows !== items[i].h)
+                        problems.push(["moved", items[i].id]);
+                    if (a.col + a.cols > size.columns || a.row + a.rows > size.rows)
+                        problems.push(["outside", items[i].id]);
+                    cells.forEach((b, j) => {
+                        if (j > i && a.col < b.col + b.cols && b.col < a.col + a.cols && a.row < b.row + b.rows && b.row < a.row + a.rows)
+                            problems.push(["overlap", items[i].id, items[j].id]);
+                    });
+                });
+                // every chart shows the account of the limit card in its row
+                const chartMismatch = items.filter(c => c.id.startsWith("limit-chart#")).filter(chart =>
+                    items.find(l => l.id === "limit#" + chart.id.split("#")[1]).account !== chart.account);
+                out[n] = {
+                    problems: problems,
+                    chartMismatch: chartMismatch.length,
+                    chartAccounts: items.filter(c => c.id.startsWith("limit-chart#")).map(c => c.account),
+                    limitAccounts: items.filter(c => c.id.startsWith("limit#")).map(c => c.account),
+                    size: size,
+                    rows: Math.max(...items.map(i => i.row + i.h))
+                };
+            }
+            console.log(JSON.stringify(out));
+        """ % json.dumps(card_types()))
+        for n, entry in result.items():
+            self.assertEqual(entry["problems"], [], n)
+            self.assertEqual(entry["chartMismatch"], 0, n)
+            self.assertNotIn("all", entry["chartAccounts"], n)
+            self.assertLessEqual(entry["size"]["rows"], 8, n)
+            self.assertEqual(entry["size"]["rows"], entry["rows"], n)
+        # no account yet: one stacked pair on the default account
+        self.assertEqual(result["0"]["limitAccounts"], [""])
+        self.assertEqual(result["0"]["size"], {"columns": 3, "rows": 4})
+        self.assertEqual(result["1"]["chartAccounts"], ["acc0"])
+        self.assertEqual(result["1"]["size"], {"columns": 3, "rows": 4})
+        # several accounts: side by side, two rows each, at most four accounts (eight rows)
+        self.assertEqual(result["2"]["size"], {"columns": 6, "rows": 4})
+        self.assertEqual(result["3"]["size"], {"columns": 6, "rows": 6})
+        self.assertEqual(result["4"]["chartAccounts"], ["acc0", "acc1", "acc2", "acc3"])
+        self.assertEqual(result["10"]["limitAccounts"], ["acc0", "acc1", "acc2", "acc3"])
+        self.assertEqual(result["10"]["size"], {"columns": 6, "rows": 8})
+
+    def test_limit_default_follows_the_account_count(self):
+        # The default is a function of the accounts alone, so a Limit tab with no saved layout takes
+        # the new layout when an account is added or removed.
+        result = run_js("""
+            const ids = n => limitDefaultLayout(Array.from({length: n}, (_, i) => "a" + i)).map(i => i.id);
+            console.log(JSON.stringify([ids(1), ids(2), ids(1)]));
+        """)
+        self.assertEqual(result[0], ["limit#1", "limit-chart#1"])
+        self.assertEqual(result[1], ["limit#1", "limit-chart#1", "limit#2", "limit-chart#2"])
+        self.assertEqual(result[2], result[0])
+
+    def test_pano_usage_agent_defaults(self):
+        result = run_js("""
+            const defs = %s;
+            // the test's definitions carry no options, so the account is read from the layout itself
+            const place = items => resolve(defs, items).map((c, i) => [c.id, c.w, c.h, c.col, c.row, items[i].account ?? null]);
+            console.log(JSON.stringify({
+                pano: place(defaultLayout("pano", ["first", "second", "third"])),
+                panoSize: defaultPanelSize("pano", ["first", "second"]),
+                panoNone: defaultLayout("pano", [])[0].account,
+                usage: place(defaultLayout("usage", ["first"])),
+                usageSize: defaultPanelSize("usage", []),
+                agent: defaultLayout("agent", []),
+                agentSize: defaultPanelSize("agent", []),
+                support: [defaultLayout("support", []), defaultPanelSize("support", [])]
+            }));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result["pano"], [["limit#1", 3, 2, 0, 0, "first"], ["limit-chart#1", 3, 2, 0, 2, "first"],
+                                          ["agents#1", 2, 4, 3, 0, None]])
+        self.assertEqual(result["panoSize"], {"columns": 5, "rows": 4})
+        self.assertEqual(result["panoNone"], "")
+        self.assertEqual(result["usage"], [["usage#1", 3, 3, 0, 0, None], ["usage-streak#1", 2, 1, 3, 0, None],
+                                           ["usage-total#1", 2, 2, 3, 1, None]])
+        self.assertEqual(result["usageSize"], {"columns": 5, "rows": 3})
+        self.assertEqual(result["agent"], [{"id": "agents-canvas#1"}])
+        self.assertIsNone(result["agentSize"])
+        self.assertEqual(result["support"], [None, None])
+
+    def test_card_types_build_their_defaults_from_the_accounts(self):
+        with open(TYPES, encoding="utf-8") as f:
+            source = f.read()
+        self.assertIn("KotaCards.defaultLayout(tabId, accountIds)", source)
+        self.assertIn("KotaCards.defaultPanelSize(tabId, accountIds)", source)
+        self.assertIn("accountIds = accounts.map(a => a.value)", source)
+
     def test_window_lengths_read_as_modifiers(self):
         # "the 5-hour window", never "the 5 hours window"
         result = run_widget(["spanName"], """

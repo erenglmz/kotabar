@@ -115,9 +115,25 @@ FocusScope {
         return mine && typeof mine === "object" ? mine : {};
     }
 
+    // A tab with no saved layout shows its own default layout (KotaCardTypes.defaultsFor) and, with
+    // it, its own default panel size; once the layout is saved the size is Dux's default again (the
+    // size is then written down first, see freezeDefaultPanels).
+    function tabDefaultPanel(id) {
+        const saved = kota && kota.tabLayouts ? kota.tabLayouts[id] : null;
+        return Array.isArray(saved) ? null : cardTypes.defaultPanelFor(id);
+    }
+
+    function defaultColumnsFor(id) {
+        return Math.min(columnCap, tabDefaultPanel(id)?.columns ?? DashMetrics.defaultGridColumns);
+    }
+
+    function defaultRowsFor(id) {
+        return tabDefaultPanel(id)?.rows ?? DashMetrics.defaultTabRows;
+    }
+
     function storedColumnsFor(id) {
         const value = Number(storedPanel(id).columns);
-        return Math.min(columnCap, Number.isFinite(value) && value > 0 ? DashMetrics.clampColumns(value) : DashMetrics.defaultGridColumns);
+        return Math.min(columnCap, Number.isFinite(value) && value > 0 ? DashMetrics.clampColumns(value) : defaultColumnsFor(id));
     }
 
     function panelColumnsFor(id) {
@@ -128,32 +144,67 @@ FocusScope {
         if (panelPreview && panelPreview.id === id)
             return panelPreview.rows;
         const value = Number(storedPanel(id).rows);
-        return Number.isFinite(value) && value > 0 ? DashMetrics.clampRows(value) : DashMetrics.defaultTabRows;
+        return Number.isFinite(value) && value > 0 ? DashMetrics.clampRows(value) : defaultRowsFor(id);
     }
 
     // As DashMetrics.panelRowsToStore: a height the content itself sets is not stored
     function panelRowsToStore(rows, contentRows) {
-        if (rows < DashMetrics.defaultTabRows || rows > Math.max(DashMetrics.defaultTabRows, contentRows))
+        const base = defaultRowsFor(activeTabId);
+        if (rows < base || rows > Math.max(base, contentRows))
             return rows;
-        return DashMetrics.defaultTabRows;
+        return base;
     }
 
-    // As DashRegistry.setOptions for panelColumns/panelRows: a default value is dropped from the data
+    // As DashRegistry.setOptions for panelColumns/panelRows: the tab's default value is dropped from
+    // the data
     function setPanelSize(id, values) {
         const mine = Object.assign({}, storedPanel(id));
         if ("columns" in values) {
-            if (values.columns === DashMetrics.defaultGridColumns)
+            if (values.columns === defaultColumnsFor(id))
                 delete mine.columns;
             else
                 mine.columns = values.columns;
         }
         if ("rows" in values) {
-            if (values.rows === DashMetrics.defaultTabRows)
+            if (values.rows === defaultRowsFor(id))
                 delete mine.rows;
             else
                 mine.rows = values.rows;
         }
         kota?.setPanelSize(id, Object.keys(mine).length > 0 ? mine : null);
+    }
+
+    // The tabs that had no saved layout when the layouts last changed
+    property var layoutWasDefault: ({})
+
+    // A tab whose default layout the user has just edited keeps the panel size it had, so the panel
+    // does not jump to Dux's default size under the cards.
+    function freezeDefaultPanels() {
+        const was = layoutWasDefault;
+        const now = {};
+        for (const id of KotaCards.TAB_IDS) {
+            const saved = kota && kota.tabLayouts ? kota.tabLayouts[id] : null;
+            now[id] = !Array.isArray(saved);
+            const size = was[id] && !now[id] ? cardTypes.defaultPanelFor(id) : null;
+            if (!size)
+                continue;
+            const stored = storedPanel(id);
+            const values = {};
+            if (!("columns" in stored))
+                values.columns = size.columns;
+            if (!("rows" in stored))
+                values.rows = size.rows;
+            if (Object.keys(values).length > 0)
+                setPanelSize(id, values);
+        }
+        layoutWasDefault = now;
+    }
+
+    Connections {
+        target: root.kota
+        function onTabLayoutsChanged() {
+            root.freezeDefaultPanels();
+        }
     }
 
     function resetPanelSize(id) {
@@ -182,7 +233,7 @@ FocusScope {
     readonly property int panelColumns: panelColumnsFor(activeTabId)
     readonly property int contentRows: Math.min(pages.rowBudget, DashMetrics.rowsForHeight(pages.currentHostImplicitHeight))
     readonly property int panelRows: Math.min(pages.rowBudget, Math.max(panelFloorRowsFor(activeTabId), contentRows))
-    readonly property bool panelAtDefault: panelColumns === DashMetrics.defaultGridColumns && panelRows === Math.max(DashMetrics.defaultTabRows, contentRows)
+    readonly property bool panelAtDefault: panelColumns === defaultColumnsFor(activeTabId) && panelRows === Math.max(defaultRowsFor(activeTabId), contentRows)
     readonly property DPanelResizer panelResizer: DPanelResizer {
         popout: root.popout
         stepWidth: DashMetrics.preferredColumnWidth + DashMetrics.gridGap
@@ -390,6 +441,7 @@ FocusScope {
     }
 
     Component.onCompleted: {
+        freezeDefaultPanels();
         if (kota)
             kota.settleLayout(root);
         focusTimer.restart();

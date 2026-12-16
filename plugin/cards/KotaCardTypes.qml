@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Common
 import qs.Modules.DDash
+import "../KotaCards.js" as KotaCards
 
 // The card types, the one place a card is registered. A type:
 //   type      id; a placed card's id is "<type>#<n>" (many cards of one type, each with its own options)
@@ -52,9 +53,8 @@ QtObject {
     property var accountChoices: []
     // The chart's account choice: every account (each its own line), or one
     property var chartAccountChoices: []
-    // The Limit tab's default layout: a limit card (2×1) for every account, then one chart of every
-    // account at 4×2
-    property var limitDefaults: []
+    // The accounts' ids in the Accounts settings' order; the default layouts are built from them
+    property var accountIds: []
     function accountOptions(first, accounts) {
         // DashOptionRow looks up a selected choice by its text, so every label must be unique.
         const names = new Set(accounts.map(a => a.text));
@@ -86,17 +86,7 @@ QtObject {
                 "value": "all",
                 "text": I18n.trFor("kotaBar", "All accounts")
             }, accounts);
-        limitDefaults = accounts.map((a, i) => ({
-                    "id": "limit#" + (i + 1),
-                    "w": 2,
-                    "h": 1,
-                    "account": a.value
-                })).concat([{
-                    "id": "limit-chart#1",
-                    "w": 4,
-                    "h": 2,
-                    "account": "all"
-                }]);
+        accountIds = accounts.map(a => a.value);
     }
     onAccountKeyChanged: buildAccountChoices()
     Component.onCompleted: buildAccountChoices()
@@ -279,20 +269,14 @@ QtObject {
         return tabId === "pano" ? types : types.filter(t => (t.tabs || []).indexOf(tabId) >= 0);
     }
 
+    // The tab's layout while nothing is saved (KotaCards.defaultLayout); null: one card of each type.
+    // Reads accountIds, so a Limit tab without a saved layout follows the accounts as they come and go.
     function defaultsFor(tabId) {
-        if (tabId === "limit")
-            return limitDefaults;
-        if (tabId === "pano")
-            return [{"id": "limit#1", "account": accountChoices[1]?.value ?? ""}];
-        if (tabId === "agent")
-            return [{"id": "agents-canvas#1"}];
-        if (tabId === "usage")
-            return [
-                {"id": "usage#1", "w": 4, "h": 3},
-                {"id": "usage-total#1"},
-                {"id": "usage-streak#1"},
-                {"id": "usage-models#1"}
-            ];
-        return null;
+        return KotaCards.defaultLayout(tabId, accountIds);
+    }
+
+    // The panel size { columns, rows } that goes with the default layout; null: Dux's default size
+    function defaultPanelFor(tabId) {
+        return KotaCards.defaultPanelSize(tabId, accountIds);
     }
 }

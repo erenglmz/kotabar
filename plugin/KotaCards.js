@@ -113,6 +113,82 @@ function resolve(definitions, saved) {
     });
 }
 
+// ---------- default layouts (kotaBar's own) ----------
+// What a tab shows while it has no saved layout, and the panel size that goes with it. Pure data, so
+// it can be tested without QML. Accounts are account ids in the Accounts settings' order.
+
+// The most rows a panel has (Dux's DashMetrics.maximumGridRows)
+var MAX_PANEL_ROWS = 8;
+// The most accounts the Limit tab's default shows: a row of 2 cells each, and a chart needs 2 rows
+var MAX_LIMIT_ROWS = MAX_PANEL_ROWS / 2;
+
+// Pano: the first account's limit card with its chart below, the agents at the right
+function panoDefaultLayout(accounts) {
+    const first = accounts && accounts.length ? accounts[0] : "";
+    return [
+        {"id": "limit#1", "w": 3, "h": 2, "col": 0, "row": 0, "account": first},
+        {"id": "limit-chart#1", "w": 3, "h": 2, "col": 0, "row": 2, "account": first},
+        {"id": "agents#1", "w": 2, "h": 4, "col": 3, "row": 0}
+    ];
+}
+
+// Limit: one row per account, the account's limit card at the left and only its chart at the right.
+// One account: the chart goes under the card. Beyond four accounts the panel would pass its eight
+// rows, so only the first four get a row (the others can be added by hand).
+function limitDefaultLayout(accounts) {
+    const ids = accounts && accounts.length ? accounts.slice(0, MAX_LIMIT_ROWS) : [""];
+    if (ids.length === 1)
+        return [
+            {"id": "limit#1", "w": 3, "h": 2, "col": 0, "row": 0, "account": ids[0]},
+            {"id": "limit-chart#1", "w": 3, "h": 2, "col": 0, "row": 2, "account": ids[0]}
+        ];
+    const items = [];
+    ids.forEach((account, i) => {
+        items.push({"id": "limit#" + (i + 1), "w": 3, "h": 2, "col": 0, "row": i * 2, "account": account});
+        items.push({"id": "limit-chart#" + (i + 1), "w": 3, "h": 2, "col": 3, "row": i * 2, "account": account});
+    });
+    return items;
+}
+
+// Usage: the grid at the left; the streak and the token total at the right. No model card.
+function usageDefaultLayout() {
+    return [
+        {"id": "usage#1", "w": 3, "h": 3, "col": 0, "row": 0},
+        {"id": "usage-streak#1", "w": 2, "h": 1, "col": 3, "row": 0},
+        {"id": "usage-total#1", "w": 2, "h": 2, "col": 3, "row": 1}
+    ];
+}
+
+// The tab's default layout, or null (the definitions' one card of each type)
+function defaultLayout(tabId, accounts) {
+    switch (tabId) {
+    case "pano":
+        return panoDefaultLayout(accounts);
+    case "limit":
+        return limitDefaultLayout(accounts);
+    case "agent":
+        return [{"id": "agents-canvas#1"}];
+    case "usage":
+        return usageDefaultLayout();
+    }
+    return null;
+}
+
+// The panel size { columns, rows } that goes with the default layout, or null (Dux's own default)
+function defaultPanelSize(tabId, accounts) {
+    switch (tabId) {
+    case "pano":
+        return {"columns": 5, "rows": 4};
+    case "limit": {
+        const shown = Math.min(MAX_LIMIT_ROWS, Math.max(1, accounts ? accounts.length : 0));
+        return shown === 1 ? {"columns": 3, "rows": 4} : {"columns": 6, "rows": shown * 2};
+    }
+    case "usage":
+        return {"columns": 5, "rows": 3};
+    }
+    return null;
+}
+
 // ---------- grid layout (Common/GridLayout.js) ----------
 
 function packCells(cards, order, columns, isAvailable, step = 1, gravity = false) {
