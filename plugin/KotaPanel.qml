@@ -641,6 +641,12 @@ FocusScope {
                         onClearRequested: pages.currentItem?.clearWidgets()
                         onFinished: root.editMode = false
                     }
+                    // Dux has no Turkish for "Add widget"; the button takes our own translation
+                    Binding {
+                        target: editControls.actionButtons[0]
+                        property: "label"
+                        value: I18n.trFor("kotaBar", "Add widget")
+                    }
                 }
 
                 DFlickable {

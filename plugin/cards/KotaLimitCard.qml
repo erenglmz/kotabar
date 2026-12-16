@@ -152,8 +152,10 @@ Card {
             discColor: card.chipColor
 
             StyledText {
-                anchors.fill: parent
-                anchors.margins: Theme.spacingXXS
+                // The text box is the inner disc (inside the ring stroke), so "100%" shrinks to fit it
+                anchors.centerIn: parent
+                width: gauge.discSize
+                height: gauge.discSize
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.NoWrap
@@ -403,6 +405,31 @@ Card {
         readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
         readonly property real rowHeight: twoLines ? twoLineHeight : (room - Theme.spacingXS * (shown - 1)) / shown
         readonly property real labelWidth: width / 3
+        // One-line rows: every row's reset column is as wide as the widest a reset reads ("Tue 12:00"), so
+        // the bars end at the same place whatever each row's text
+        readonly property real resetWidth: Math.min(resetProbe.implicitWidth, labelWidth)
+        // Two-line rows share the room left over: the gap grows (up to a step of the spacing scale) so
+        // the rows do not leave the bottom of a tall card empty
+        readonly property real twoLineGap: count > 1 && twoLines
+            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - count * twoLineHeight - (footerShown ? footerHeight + Theme.spacingS : 0)) / (count - 1)))
+            : Theme.spacingS
+
+        // The percentage column likewise: "9%" and "67%" must not move the bar's end
+        readonly property real pctWidth: pctProbe.implicitWidth
+        StyledText {
+            id: pctProbe
+            visible: false
+            text: "%100"
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Theme.fontWeightMedium
+        }
+        StyledText {
+            id: resetProbe
+            visible: false
+            // A three-letter day and a time are about as wide as four digits and a time
+            text: "0000 00:00"
+            font.pixelSize: Theme.fontSizeSmall
+        }
 
         Item {
             id: barsHead
@@ -445,7 +472,7 @@ Card {
             anchors.left: parent.left
             anchors.right: parent.right
             y: bars.rowsTop
-            spacing: bars.twoLines ? Theme.spacingS : Theme.spacingXS
+            spacing: bars.twoLines ? bars.twoLineGap : Theme.spacingXS
 
             // Count model: rows and their bars update in place on new data
             Repeater {
@@ -468,12 +495,17 @@ Card {
                         text: row.win?.id.startsWith("weekly:") ? row.win.label : (card.kota ? card.kota.windowLabel(row.win) : "")
                         font.pixelSize: Theme.fontSizeMedium
                         color: card.contentColor
+                        // No wrapping: a wrapping text's implicitWidth follows its width (binding loop)
+                        wrapMode: Text.NoWrap
                         elide: Text.ElideRight
                     }
                     StyledText {
                         id: rowPct
                         anchors.right: parent.right
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
+                        width: bars.twoLines ? implicitWidth : bars.pctWidth
+                        horizontalAlignment: Text.AlignRight
+                        wrapMode: Text.NoWrap
                         text: row.known ? card.kota.pctText(row.win.percent) : "—"
                         font.pixelSize: Theme.fontSizeMedium
                         font.weight: Theme.fontWeightMedium
@@ -510,10 +542,11 @@ Card {
                         visible: text !== ""
                         anchors.left: bars.twoLines ? parent.left : undefined
                         anchors.right: bars.twoLines ? parent.right : rowPct.left
-                        anchors.rightMargin: !bars.twoLines && visible ? Theme.spacingS : 0
+                        anchors.rightMargin: bars.twoLines ? 0 : Theme.spacingS
                         anchors.bottom: bars.twoLines ? parent.bottom : undefined
                         anchors.verticalCenter: bars.twoLines ? undefined : parent.verticalCenter
-                        width: bars.twoLines ? implicitWidth : Math.min(implicitWidth, bars.labelWidth)
+                        width: bars.twoLines ? implicitWidth : bars.resetWidth
+                        horizontalAlignment: bars.twoLines ? Text.AlignLeft : Text.AlignRight
                         text: {
                             if (!card.kota || !row.win)
                                 return "";
@@ -527,6 +560,7 @@ Card {
                         }
                         font.pixelSize: Theme.fontSizeSmall
                         color: card.mutedColor
+                        wrapMode: Text.NoWrap
                         elide: Text.ElideRight
                     }
                 }

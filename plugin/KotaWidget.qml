@@ -815,6 +815,8 @@ PluginComponent {
                             // The model elides before it reaches the time and tokens on the right
                             width: Math.min(implicitWidth, Math.max(0, arHeadLine.width - meta.implicitWidth - Theme.spacingS
                                 - Theme.iconSizeSmall - head.spacing - (ar.waiting ? Theme.iconSizeSmall + head.spacing : 0)))
+                            // One line: wrapping would break "Opus 5.5 · medium" in two on a narrow card
+                            wrapMode: Text.NoWrap
                             elide: Text.ElideRight
                             text: (ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude"))
                                 + (ar.node.effort ? " · " + ar.node.effort : "")
@@ -833,6 +835,7 @@ PluginComponent {
                     }
                     StyledText {
                         id: meta
+                        wrapMode: Text.NoWrap
                         text: [root.agentDur(ar.node), root.fmtTokens(ar.node.tokens)].filter(x => x).join(" · ")
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceVariantText
@@ -848,6 +851,7 @@ PluginComponent {
                     StyledText {
                         id: arName
                         width: Math.max(0, parent.width - (arAccount.text !== "" ? arAccount.width + Theme.spacingS : 0))
+                        wrapMode: Text.NoWrap
                         elide: Text.ElideRight
                         text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
                         font.pixelSize: Theme.fontSizeSmall
@@ -857,6 +861,7 @@ PluginComponent {
                         id: arAccount
                         anchors.right: parent.right
                         width: Math.min(implicitWidth, parent.width / 2)
+                        wrapMode: Text.NoWrap
                         elide: Text.ElideRight
                         text: root.nodeAccountName(ar.node)
                         font.pixelSize: Theme.fontSizeSmall
@@ -1196,6 +1201,7 @@ PluginComponent {
             anchors.right: parent.right
             // A long value (an account name) elides instead of running over its label
             width: Math.min(implicitWidth, Math.max(0, parent.width - statLabel.implicitWidth - Theme.spacingS))
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
             text: parent.value
             font.pixelSize: Theme.fontSizeSmall

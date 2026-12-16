@@ -64,7 +64,8 @@ Card {
         if (provider && !win)
             return provider.error ? kota.shortErrorText(provider)
                 : windowId === "weekly" ? I18n.trFor("kotaBar", "No weekly window") : I18n.trFor("kotaBar", "No 5-hour window");
-        return windowName;
+        // One row tall there is no account line: with several accounts the window's name carries the account's
+        return !tall && accountName !== "" && (kota?.providers?.length ?? 0) > 1 ? accountName + " · " + windowName : windowName;
     }
     readonly property string tipText: {
         if (!kota || !provider)
@@ -112,6 +113,7 @@ Card {
             font.pixelSize: Theme.fontSizeMedium
             font.weight: Theme.fontWeightMedium
             color: card.contentColor
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
     }
@@ -141,6 +143,7 @@ Card {
             text: card.subText
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
         StyledText {

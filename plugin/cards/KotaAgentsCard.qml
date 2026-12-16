@@ -96,6 +96,7 @@ Card {
             font.pixelSize: Theme.fontSizeMedium
             font.weight: Theme.fontWeightMedium
             color: card.running.length ? card.contentColor : card.mutedColor
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
     }

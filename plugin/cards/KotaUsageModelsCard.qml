@@ -31,7 +31,10 @@ Card {
         const other = models.slice(maxRows - 1).reduce((sum, row) => sum + row.tokens, 0);
         return named.concat([{id: "", tokens: other}]);
     }
-    readonly property var palette: [Theme.primary, Theme.secondary, Theme.tertiary,
+    // The two models used most are the farthest apart (primary, tertiary): secondary is close to primary
+    // in many themes, so it comes third. The tonal tints are too faint to read on the card, so they
+    // are last (a fourth and fifth model are rare).
+    readonly property var palette: [Theme.primary, Theme.tertiary, Theme.secondary,
         Theme.withAlpha(Theme.primary, Theme.tonalTintAlpha),
         Theme.withAlpha(Theme.tertiary, Theme.tonalTintAlpha)]
 
@@ -50,6 +53,26 @@ Card {
         width: parent.width
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.spacingS
+
+        // The detailed step has no leading model line, so a title says what the bar is
+        Row {
+            visible: card.detailed && card.models.length > 0
+            spacing: Theme.spacingS
+
+            DIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "stacked_bar_chart"
+                size: Theme.iconSizeSmall
+                color: card.accentColor
+            }
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.trFor("kotaBar", "Model usage")
+                font.pixelSize: Theme.fontSizeMedium
+                font.weight: Theme.fontWeightMedium
+                color: card.contentColor
+            }
+        }
 
         StyledText {
             width: parent.width

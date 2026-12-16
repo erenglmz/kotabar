@@ -114,6 +114,28 @@ class CardsLayoutTest(unittest.TestCase):
         """ % json.dumps(card_types()))
         self.assertEqual(result, [])
 
+    def test_sizes_that_only_leave_a_card_empty_or_unreadable_are_not_allowed(self):
+        # Each bound below removed sizes that looked broken on screen: wider Limit cards show the same
+        # rows with longer bars, a chart under three columns has no title or legend, a list of agents
+        # or the model bar floats in an empty card, and a streak in three columns fills half of it.
+        bounds = {t["type"]: (t["minW"], t["minH"], t["maxW"], t["maxH"]) for t in card_types()}
+        self.assertEqual(bounds["limit"], (1, 1, 3, 2))
+        self.assertEqual(bounds["limit-chart"], (3, 2, 4, 3))
+        self.assertEqual(bounds["agents"], (1, 1, 4, 4))
+        self.assertEqual(bounds["usage-streak"], (1, 1, 2, 2))
+        self.assertEqual(bounds["usage-models"], (2, 1, 4, 2))
+
+    def test_a_saved_card_larger_than_its_bounds_is_drawn_at_the_largest_allowed_size(self):
+        result = run_js("""
+            const defs = %s;
+            const saved = [{id: "limit#1", w: 4, h: 2}, {id: "limit-chart#1", w: 2, h: 4},
+                           {id: "agents#1", w: 8, h: 8}, {id: "usage-streak#1", w: 3, h: 2},
+                           {id: "usage-models#1", w: 4, h: 3}];
+            console.log(JSON.stringify(resolve(defs, saved).map(c => [c.id, c.w, c.h])));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result, [["limit#1", 3, 2], ["limit-chart#1", 3, 3], ["agents#1", 4, 4],
+                                  ["usage-streak#1", 2, 2], ["usage-models#1", 4, 2]])
+
     def test_mixed_cards_never_overlap(self):
         result = run_js("""
             const defs = %s;

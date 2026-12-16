@@ -117,7 +117,12 @@ Item {
                 continue;
             if (prev && prev[0] > t1 && !open)
                 break;
+            // A point that is not a number would put "NaN" in the path, which Qt rejects ("Invalid path data")
+            if (!isFinite(pt[0]) || !isFinite(pt[1]))
+                continue;
             const x = xOf(pt[0]), y = yOf(pt[1]);
+            if (!isFinite(x) || !isFinite(y))
+                continue;
             const starts = !prev || !joined(prev, pt) || !open;
             if (starts) {
                 d += " M " + x.toFixed(1) + " " + y.toFixed(1);
@@ -219,7 +224,8 @@ Item {
             required property var modelData
             x: chart.axisWidth + chart.xOf(modelData.t) - width / 2
             y: plot.height + Theme.spacingXS
-            visible: x >= chart.axisWidth - width / 2 && x + width <= chart.width + width / 2
+            // A label is drawn whole: one that would pass the card's right edge is left out
+            visible: x >= chart.axisWidth - width / 2 && x + width <= chart.width
             text: modelData.label
             font: tickLabelFont.font
             color: Theme.onSurfaceVariant

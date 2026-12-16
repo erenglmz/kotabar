@@ -101,7 +101,8 @@ QtObject {
             "h": 2,
             "minW": 1,
             "minH": 1,
-            "maxW": 4,
+            // Four columns show the same rows as three, only with longer bars
+            "maxW": 3,
             "maxH": 2,
             "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
                     "dynamic": true
@@ -127,10 +128,12 @@ QtObject {
             "component": limitChartBody,
             "w": 4,
             "h": 2,
-            "minW": 2,
+            // Narrower than three columns the chart has no title, labels or legend, so a line cannot be
+            // told from another; taller than three rows it only gets more empty space
+            "minW": 3,
             "minH": 2,
             "maxW": 4,
-            "maxH": 4,
+            "maxH": 3,
             "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "all", chartAccountChoices), {
                     "dynamic": true
                 }), DashRegistry.choice("range", I18n.trFor("kotaBar", "Range"), "5h", [
@@ -183,8 +186,9 @@ QtObject {
             "h": 3,
             "minW": 1,
             "minH": 1,
-            "maxW": DashMetrics.maximumGridColumns,
-            "maxH": DashMetrics.maximumGridRows,
+            // The list is a few short rows: a larger card is mostly empty
+            "maxW": 4,
+            "maxH": 4,
             "options": [DashRegistry.toneOption()],
             "tabs": ["agent"]
         },
@@ -244,7 +248,8 @@ QtObject {
             "h": 1,
             "minW": 1,
             "minH": 1,
-            "maxW": 3,
+            // Three columns show the two columns' content with an empty right half
+            "maxW": 2,
             "maxH": 2,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]
@@ -258,8 +263,9 @@ QtObject {
             "h": 2,
             "minW": 2,
             "minH": 1,
+            // Taller than two rows the content floats in the middle of an empty card
             "maxW": 4,
-            "maxH": 3,
+            "maxH": 2,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]
         }

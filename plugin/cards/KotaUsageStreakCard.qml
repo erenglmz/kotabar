@@ -76,6 +76,12 @@ Card {
             elide: Text.ElideRight
             color: card.mutedColor
         }
+        // Air between the figures and the dots
+        Item {
+            width: parent.width
+            height: Theme.spacingXS
+            visible: dots.visible
+        }
         Row {
             id: dots
             width: parent.width

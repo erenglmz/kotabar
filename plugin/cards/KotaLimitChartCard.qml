@@ -96,10 +96,17 @@ Card {
             return isFinite(a) ? [a, b] : [t - 5 * 3600, t];
         }
         if (rangeIndex === 1) {
-            // the current weekly window of the account (with every account, of the default account)
-            const p = allAccounts ? (kota ? kota.defaultProvider : null) : accounts[0];
-            const sp = kota && p ? kota.windowSpan(kota.windowOf(p, "weekly")) : null;
-            return sp ? [sp.start, sp.end] : [t - 7 * 86400, t];
+            // every shown account's current weekly window (the accounts' weeks start on different days,
+            // so the default account's week alone would cut the others' lines)
+            let a = Infinity, b = -Infinity;
+            for (const p of accounts) {
+                const sp = kota ? kota.windowSpan(kota.windowOf(p, "weekly")) : null;
+                if (sp) {
+                    a = Math.min(a, sp.start);
+                    b = Math.max(b, sp.end);
+                }
+            }
+            return isFinite(a) ? [a, b] : [t - 7 * 86400, t];
         }
         // 1 month: from the first measurement in the last 30 days to now
         let first = Infinity;
@@ -155,7 +162,8 @@ Card {
             anchors.right: ranges.left
             anchors.rightMargin: Theme.spacingS
             anchors.verticalCenter: parent.verticalCenter
-            text: card.rangeNames[card.rangeIndex]
+            // One account: its name says whose lines these are (every account's lines are named in the legend)
+            text: card.rangeNames[card.rangeIndex] + (!card.allAccounts && card.accounts.length === 1 ? " · " + card.lines[0].name : "")
             font.pixelSize: Theme.fontSizeLarge
             font.weight: Theme.fontWeightMedium
             color: card.contentColor
@@ -185,6 +193,8 @@ Card {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: header.bottom
+        // The title's room: the 100% line must not touch it
+        anchors.topMargin: header.visible ? Theme.spacingS : 0
         anchors.bottom: legend.visible ? legend.top : parent.bottom
         anchors.bottomMargin: legend.visible ? Theme.spacingXS : 0
         visible: card.hasPoints && !card.kota?.limitHistoryFailed
@@ -264,6 +274,12 @@ Card {
                         elide: Text.ElideRight
                     }
                 }
+            }
+            // Takes the leftover width, so the entries sit next to each other at the left, evenly spaced
+            Item {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
             }
         }
     }
