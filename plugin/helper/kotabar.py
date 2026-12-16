@@ -53,13 +53,13 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import accounts as accts  # noqa: E402
 import agents  # noqa: E402
 import claude  # noqa: E402
-import codex  # noqa: E402
 import grid  # noqa: E402
 import history  # noqa: E402
 import activity  # noqa: E402
 from common import default_route, epoch, iso, num, read_json, state_dir, tighten_state_dir, write_json  # noqa: E402
+from providers import REGISTRY  # noqa: E402
 
-PROVIDERS = {"claude": claude, "codex": codex}
+PROVIDERS = {name: spec.collector for name, spec in REGISTRY.items()}
 LOCAL = {"agents": agents, "activity": activity}   # local collectors that never touch the network
 COLLECTORS = {**PROVIDERS, **LOCAL}   # everything the watcher collects
 STATE_VERSION = 1
@@ -124,18 +124,17 @@ class Source:
 
     def __init__(self, acc):
         self.acc = acc
-        self.mod = PROVIDERS[acc["provider"]]
+        self.spec = REGISTRY[acc["provider"]]
+        self.mod = self.spec.collector
         self.folder = None if accts.is_default(acc) else accts.resolve_dir(acc)
         self.obs_id = None if accts.is_default(acc) else acc["id"]
         self.phase = 0.0         # delay of this account's forced rounds (see _start_network)
 
     def deps(self):
-        if self.mod is claude:
-            return claude.Deps.for_account(self.folder, self.obs_id)
-        return codex.Deps.for_account(self.folder)
+        return self.spec.deps(self.folder, self.obs_id)
 
     def signature(self):
-        return claude.signature(self.folder, self.obs_id) if self.mod is claude else codex.signature(self.folder)
+        return self.spec.signature(self.folder, self.obs_id)
 
     def due(self, store, now):
         return self.mod.due(store, now)
@@ -256,7 +255,7 @@ def build_state(now=None):
             v = None
         if v is not None:
             providers.append(v)
-    order = list(PROVIDERS)
+    order = list(REGISTRY)
     providers.sort(key=lambda v: order.index(v["id"]))   # a provider's accounts side by side, in list order
     try:
         ag = agents.view(load_store("agents"), now)

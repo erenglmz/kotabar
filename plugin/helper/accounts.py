@@ -14,7 +14,6 @@ The list lives in `config.json` (state folder) under "accounts":
 - `color` is one of Dux's accent slots (ACCENTS); the interface turns it into a theme color.
 - Without an "accounts" key every provider's default account is followed, as before accounts existed.
 """
-import base64
 import glob
 import json
 import os
@@ -22,19 +21,18 @@ import re
 import uuid
 
 from common import read_json, state_dir
+from providers import REGISTRY
 
-PROVIDERS = ("claude", "codex")
+PROVIDERS = tuple(REGISTRY)
 ACCENTS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink")
-DEFAULT_COLOR = {"claude": "orange", "codex": "teal"}
-DEFAULT_NAME = {"claude": "Claude", "codex": "Codex"}
-LOGIN_FILE = {"claude": ".credentials.json", "codex": "auth.json"}
+DEFAULT_COLOR = {p: spec.color for p, spec in REGISTRY.items()}
+DEFAULT_NAME = {p: spec.name for p, spec in REGISTRY.items()}
 NAME_MAX = 24
 
 
 def default_dir(provider):
-    if provider == "claude":
-        return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    spec = REGISTRY[provider]
+    return os.environ.get(spec.env_dir) or os.path.expanduser(spec.default_dir)
 
 
 def resolve_dir(acc):
@@ -185,49 +183,13 @@ def folders(provider, items=None):
 
 # ---------------------------------------------------------------- identity (read-only)
 
-def _jwt_claims(token):
-    """Payload of a JWT, without verifying it (only to show which account a folder holds)."""
-    try:
-        part = token.split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-        return claims if isinstance(claims, dict) else {}
-    except (AttributeError, IndexError, ValueError):
-        return {}
-
-
 def identity(provider, folder, default=False):
     """Who is logged in a folder → {"logged_in", "email", "plan", "uid"}. Tokens are never returned."""
     out = {"logged_in": False, "email": None, "plan": None, "uid": None}
-    login = read_json(os.path.join(folder, LOGIN_FILE[provider]))
-    if not isinstance(login, dict):
-        return out
-    if provider == "claude":
-        oauth = login.get("claudeAiOauth")
-        if not isinstance(oauth, dict):
-            return out
-        out["logged_in"] = True
-        out["plan"] = oauth.get("subscriptionType") if isinstance(oauth.get("subscriptionType"), str) else None
-        # Claude Code keeps the profile next to the folder for the default (~/.claude.json), inside it otherwise
-        prof_path = (os.path.expanduser("~/.claude.json") if default and not os.environ.get("CLAUDE_CONFIG_DIR")
-                     else os.path.join(folder, ".claude.json"))
-        prof = read_json(prof_path)
-        prof = prof.get("oauthAccount") if isinstance(prof, dict) else None
-        if isinstance(prof, dict):
-            out["email"] = prof.get("emailAddress") if isinstance(prof.get("emailAddress"), str) else None
-            out["uid"] = prof.get("accountUuid") if isinstance(prof.get("accountUuid"), str) else None
-        return out
-    tokens = login.get("tokens")
-    if not isinstance(tokens, dict):
-        return out
-    out["logged_in"] = True
-    claims = _jwt_claims(tokens.get("id_token"))
-    auth = claims.get("https://api.openai.com/auth")
-    out["email"] = claims.get("email") if isinstance(claims.get("email"), str) else None
-    if isinstance(auth, dict):
-        plan = auth.get("chatgpt_plan_type")
-        out["plan"] = plan if isinstance(plan, str) else None
-    uid = tokens.get("account_id")
-    out["uid"] = uid if isinstance(uid, str) else None
+    spec = REGISTRY[provider]
+    login = read_json(os.path.join(folder, spec.login_file))
+    if isinstance(login, dict):
+        out.update(spec.identity(login, folder, default))
     return out
 
 
@@ -235,10 +197,11 @@ def identity(provider, folder, default=False):
 
 def candidate_dirs(provider):
     """Folders that may hold a login of the provider: the default and `~/.claude*` / `~/.codex*`."""
+    spec = REGISTRY[provider]
     dirs = [default_dir(provider)]
-    pattern = os.path.join(os.path.expanduser("~"), ".claude*" if provider == "claude" else ".codex*")
+    pattern = os.path.join(os.path.expanduser("~"), spec.dir_glob)
     for d in sorted(glob.glob(pattern)):
-        if os.path.isdir(d) and os.path.isfile(os.path.join(d, LOGIN_FILE[provider])):
+        if os.path.isdir(d) and os.path.isfile(os.path.join(d, spec.login_file)):
             dirs.append(d)
     out, seen = [], set()
     for d in dirs:
