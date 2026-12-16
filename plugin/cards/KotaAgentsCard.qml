@@ -142,7 +142,6 @@ Card {
         face: "(-_-) zzz"
         iconName: "smart_toy"
         title: I18n.trFor("kotaBar", "No agents running")
-        subtitle: I18n.trFor("kotaBar", "Running Claude and Codex agents show up here.")
         inkColor: card.mutedColor
         titleColor: card.contentColor
     }

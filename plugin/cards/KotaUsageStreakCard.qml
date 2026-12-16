@@ -28,6 +28,10 @@ Card {
     readonly property string streakLabel: I18n.trFor("kotaBar", "Day streak")
     // While the first scan of the logs runs, older days may still add to these: shown as at least.
     readonly property string atLeast: kota?.claudeGrid?.complete === false ? "≥" : ""
+    // Days of the period with no log are unknown, so the active day count is a lower bound too
+    readonly property var periodCells: kota ? UsageData.periodWindow(kota.usageDays, kota.currentUsagePage, kota.usageToday) : []
+    readonly property bool daysUnrecorded: periodCells.some(cell => !cell || cell.state === "norecord")
+    readonly property string daysAtLeast: atLeast || (daysUnrecorded ? "≥" : "")
 
     tone: widgetOptions.tone ?? ""
     clipContent: true
@@ -83,7 +87,7 @@ Card {
             width: parent.width
             visible: card.detailed
             text: UsageData.isCount(card.activeDays) && card.periodDays !== null
-                ? I18n.trFor("kotaBar", "%1 / %2 active days").arg(card.atLeast + card.activeDays).arg(card.periodDays)
+                ? I18n.trFor("kotaBar", "%1 / %2 active days").arg(card.daysAtLeast + card.activeDays).arg(card.periodDays)
                 : I18n.trFor("kotaBar", "Active days: %1").arg(card.noData)
             font.pixelSize: Theme.fontSizeSmall
             elide: Text.ElideRight

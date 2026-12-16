@@ -695,5 +695,235 @@ class WidgetTextTest(unittest.TestCase):
         self.assertEqual(result, ["API", "status line", "session log", "app server", "other", "", ""])
 
 
+def qml_source(*parts):
+    with open(os.path.join(ROOT, "plugin", *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def qml_function(source, name):
+    """A top-level JS function of a QML component."""
+    start = source.index(f"    function {name}(")
+    return source[start:source.index("\n    }\n", start) + len("\n    }\n")]
+
+
+def qml_binding(source, name):
+    """A top-level `property <type> <name>: {...}` block, as a JS function `name()`."""
+    head = re.search(rf"^    (?:readonly )?property \w+ {name}: \{{\n", source, re.M)
+    return f"function {name}() {{\n" + source[head.end():source.index("\n    }\n", head.end())] + "\n}\n"
+
+
+def qml_expression(source, name):
+    """The one-line expression of `property <type> <name>: <expression>`."""
+    return re.search(rf"^    (?:readonly )?property \w+ {name}: (.+)$", source, re.M).group(1)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BarAgentLogoTest(unittest.TestCase):
+    """A running agent's account without a logo of its own on the bar gets one."""
+
+    def off_bar(self, providers, nodes, hidden=(), hide_unused=False):
+        names = ("accountId", "nodeAccount", "flatten", "runningNodes", "accountBusy", "barWindows",
+                 "barHidden", "shownProviders", "offBarProviders")
+        widget = qml_source("KotaWidget.qml")
+        nodes = [dict({"status": "running"}, **n) for n in nodes]
+        return run_js("""
+            const KotaBar = {hiddenFromBar: hiddenFromBar};
+            const critAt = 90, providers = %s, agTree = %s, barHiddenIds = %s, barHideUnused = %s;
+            const agRunning = agTree.length;
+            %s
+            console.log(JSON.stringify(offBarProviders()));
+        """ % (json.dumps(providers), json.dumps(nodes), json.dumps(list(hidden)), json.dumps(hide_unused),
+               "\n".join(qml_function(widget, name) for name in names)), BAR)
+
+    @staticmethod
+    def account(aid, percent=None, provider="claude"):
+        windows = [] if percent is None else [{"id": "session", "percent": percent}]
+        return {"id": provider, "account": {"id": aid}, "windows": windows}
+
+    def test_a_hidden_account_does_not_hide_another_accounts_agent(self):
+        providers = [self.account("claude", 40), self.account("alt")]
+        agent = {"kind": "claude", "account": "alt"}
+        self.assertEqual(self.off_bar(providers, [agent], hidden=["claude"]), ["claude"])
+        # also beside the other account's logo, which does not pulse for this agent
+        self.assertEqual(self.off_bar(providers, [agent]), ["claude"])
+        # an unused account is not hidden while its agent runs
+        self.assertEqual(self.off_bar(providers, [agent], hidden=["claude"], hide_unused=True), ["claude"])
+
+    def test_no_extra_logo_for_a_switched_off_or_shown_account(self):
+        providers = [self.account("claude", 40), self.account("alt")]
+        self.assertEqual(self.off_bar(providers, [{"kind": "claude", "account": "alt"}], hidden=["alt"]), [])
+        self.assertEqual(self.off_bar(providers, [{"kind": "claude"}], hidden=["claude"]), [])
+        self.assertEqual(self.off_bar(providers, [{"kind": "claude"}]), [])
+
+    def test_an_agent_of_no_followed_account_is_decided_by_the_provider(self):
+        worker = {"kind": "codex"}
+        claude = self.account("claude", 40)
+        self.assertEqual(self.off_bar([claude], [worker]), ["codex"])
+        codex = self.account("codex", 40, "codex")
+        self.assertEqual(self.off_bar([claude, codex], [worker]), [])
+        self.assertEqual(self.off_bar([claude, codex], [worker], hidden=["codex"]), [])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class AccountOrderTest(unittest.TestCase):
+    """The default layouts follow Settings → Accounts, not the state's provider-by-provider order."""
+
+    def test_default_layouts_follow_the_settings_order(self):
+        result = run_js("""
+            const ids = inAccountOrder(["claude", "c2", "c3", "c4", "codex"], ["codex", "claude", "c2", "c3", "c4"]);
+            console.log(JSON.stringify({
+                pano: defaultLayout("pano", ids)[0].account,
+                limit: limitDefaultLayout(ids).filter(i => i.id.startsWith("limit#")).map(i => i.account),
+                unlisted: inAccountOrder(["a", "new", "b"], ["b", "gone", "a"]),
+                unread: inAccountOrder(["claude", "codex"], [])
+            }));
+        """)
+        self.assertEqual(result["pano"], "codex")
+        self.assertEqual(result["limit"], ["codex", "claude", "c2", "c3"])
+        self.assertEqual(result["unlisted"], ["b", "a", "new"])
+        self.assertEqual(result["unread"], ["claude", "codex"])
+
+    def test_card_types_order_the_account_ids(self):
+        build = qml_function(qml_source("cards", "KotaCardTypes.qml"), "buildAccountIds")
+        result = run_js("""
+            const KotaCards = {inAccountOrder: inAccountOrder};
+            const accountKey = JSON.stringify([["claude", "main"], ["codex", "Codex"]]);
+            const orderKey = JSON.stringify(["codex", "claude"]);
+            let accountIds = [];
+            %s
+            buildAccountIds();
+            console.log(JSON.stringify(accountIds));
+        """ % build)
+        self.assertEqual(result, ["codex", "claude"])
+
+    def test_the_widget_reads_the_order_and_leaves_the_bars_alone(self):
+        widget = qml_source("KotaWidget.qml")
+        self.assertIn('"accounts", "--json"]', qml_function(widget, "loadAccountOrder"))
+        self.assertIn("onAccountSetChanged: loadAccountOrder()", widget)
+        self.assertNotIn("accountOrder", qml_function(widget, "shownProviders"))
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ChartCurrentWindowTest(unittest.TestCase):
+    NOW = 1_800_000_000
+    D = 86400
+
+    def kept(self, points, reset):
+        return run_js(f"""
+            console.log(JSON.stringify(currentWindowPoints({json.dumps(points)}, {reset}, {self.NOW},
+                7 * 86400).map(pt => pt[1])));
+        """)
+
+    def test_an_accounts_previous_week_is_not_drawn_with_its_current_one(self):
+        reset = self.NOW + 4 * self.D
+        old = [self.NOW - 4 * self.D, 90, reset - 7 * self.D, "api"]
+        new = [self.NOW - 2 * self.D, 10, reset + 60, "api"]
+        unnamed = [self.NOW - self.D, 20, None, "api"]
+        self.assertEqual(self.kept([old, new, unnamed], reset), [10])
+        # no reset in the latest reading: a logged reset still ahead identifies the week
+        self.assertEqual(self.kept([old, new], "NaN"), [10])
+        # the week has ended and nothing of the next one is known
+        self.assertEqual(self.kept([old], self.NOW - 3 * self.D), [])
+
+    def test_both_window_ranges_filter_per_account(self):
+        self.assertIn("if (rangeIndex < 2)\n            points = KotaCards.currentWindowPoints(h, resetOf(p),",
+                      qml_source("cards", "KotaLimitChartCard.qml"))
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class CardTextTest(unittest.TestCase):
+    def test_active_days_are_a_minimum_when_days_have_no_record(self):
+        expression = qml_expression(qml_source("cards", "KotaUsageCard.qml"), "daysUnrecorded")
+        result = run_js("""
+            const unrecorded = shownDays => %s;
+            console.log(JSON.stringify([
+                unrecorded([{state: "norecord"}, {state: "used"}]), unrecorded([null, {state: "idle"}]),
+                unrecorded([{state: "used"}, {state: "idle"}, {state: "empty"}]), unrecorded([])
+            ]));
+        """ % expression)
+        self.assertEqual(result, [True, True, False, False])
+        self.assertIn('card.grid?.complete === false || card.daysUnrecorded ? "≥" : ""',
+                      qml_source("cards", "KotaUsageCard.qml"))
+
+    def test_the_streak_cards_active_days_are_a_minimum_when_days_have_no_record(self):
+        source = qml_source("cards", "KotaUsageStreakCard.qml")
+        self.assertIn('daysAtLeast: atLeast || (daysUnrecorded ? "≥" : "")', source)
+        self.assertIn(".arg(card.daysAtLeast + card.activeDays)", source)
+        self.assertIn('cell.state === "norecord"', qml_expression(source, "daysUnrecorded"))
+
+    def test_a_countdown_past_a_day_reads_in_days(self):
+        left = qml_binding(qml_source("cards", "KotaResetCard.qml"), "leftText")
+        result = run_js(TR_STUB + left + """
+            const kota = {state: {}}, provider = {}, win = {}, passed = false, accountMissing = false, nowMs = 0;
+            let resetAt = 0;
+            console.log(JSON.stringify([3600, 86400, 86401, 143 * 3600 + 20 * 60 + 11].map(s => {
+                resetAt = s * 1000;
+                return leftText();
+            })));
+        """)
+        self.assertEqual(result, ["01:00:00", "24:00:00", "1 d 00:00:01", "5 d 23:20:11"])
+
+    def test_the_elapsed_bar_needs_a_running_window(self):
+        elapsed = qml_binding(qml_source("cards", "KotaResetCard.qml"), "elapsed")
+        result = run_js(elapsed + """
+            let win, passed;
+            const resetAt = 100000, nowMs = 50000;
+            const share = (w, p) => { win = w; passed = p; return elapsed(); };
+            console.log(JSON.stringify([
+                share({window_seconds: 100}, false), share({window_seconds: 100}, true),
+                share({window_seconds: 100, not_started: true}, false)
+            ]));
+        """)
+        self.assertEqual(result, [0.5, -1, -1])
+
+    def side(self, windows, rings_shown):
+        card = qml_source("cards", "KotaLimitCard.qml")
+        functions = "".join(qml_function(card, name) for name in ("shortLabel", "known", "sideText"))
+        return run_js(TR_STUB + functions + """
+            const kota = {pctText: n => n + "%%", untilText: () => "2 h", windowLabel: w => w.id};
+            console.log(JSON.stringify(%s.map(w => sideText(w, %s))));
+        """ % (json.dumps(windows), json.dumps(rings_shown)))
+
+    def test_the_side_line_of_an_offline_window_says_offline(self):
+        windows = [{"id": "session", "percent": None, "offline": True, "resets_at": "x"},
+                   {"id": "weekly", "percent": None, "offline": True},
+                   {"id": "session", "percent": 5, "resets_at": "x"},
+                   {"id": "session", "percent": 5, "resets_at": "x", "reset_passed": True},
+                   {"id": "session", "percent": 5}]
+        self.assertEqual(self.side(windows, True),
+                         ["5h · Offline", "Weekly · Offline", "5h · 2 h", "5h · Reset", ""])
+
+    def test_without_rings_the_side_line_carries_the_percentage(self):
+        windows = [{"id": "session", "percent": 67, "resets_at": "x"},
+                   {"id": "weekly", "percent": 12, "not_started": True},
+                   {"id": "weekly", "percent": None},
+                   {"id": "session", "percent": None, "offline": True}]
+        self.assertEqual(self.side(windows, False),
+                         ["5h · 67% · 2 h", "Weekly · 12%", "Weekly · —", "5h · Offline"])
+
+    def test_the_full_reason_for_an_empty_limit_card(self):
+        reason = qml_binding(qml_source("cards", "KotaLimitCard.qml"), "emptyReason")
+        result = run_js(TR_STUB + reason + """
+            let kota = {state: {}, errorText: () => "the whole error"}, provider = null, widgetOptions = {};
+            const out = [emptyReason()];
+            widgetOptions = {account: "gone"};
+            out.push(emptyReason());
+            provider = {};
+            out.push(emptyReason());
+            console.log(JSON.stringify(out));
+        """)
+        self.assertEqual(result, ["No Claude or Codex login found", "Account not found", "the whole error"])
+
+    def test_the_helper_path_is_decoded(self):
+        # A folder with a space or a non-ASCII letter comes percent-encoded in the plugin's URL
+        for name in ("KotaDaemon.qml", "KotaWidget.qml", "KotaSettings.qml"):
+            expression = qml_expression(qml_source(name), "helperPath")
+            result = run_js("""
+                const Qt = {resolvedUrl: () => ({toString: () => "file:///opt/a%%20b/%%C3%%B6/kotabar.py"})};
+                console.log(JSON.stringify(%s));
+            """ % expression)
+            self.assertEqual(result, "/opt/a b/ö/kotabar.py", name)
+
+
 if __name__ == "__main__":
     unittest.main()

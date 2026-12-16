@@ -31,9 +31,10 @@ Card {
         repeat: true
         onTriggered: card.nowMs = Date.now()
     }
-    // The share of the window already gone, or -1 when its length or reset time is unknown
+    // The share of the window already gone, or -1 (no bar) when its length or reset time is unknown,
+    // and when no window is running: the reset has passed or the window has not started
     readonly property real elapsed: {
-        if (!win || !win.window_seconds || isNaN(resetAt))
+        if (!win || !win.window_seconds || isNaN(resetAt) || passed || win.not_started)
             return -1;
         const start = resetAt - win.window_seconds * 1000;
         return Math.max(0, Math.min(1, (nowMs - start) / (win.window_seconds * 1000)));
@@ -58,7 +59,11 @@ Card {
             return "—";
         const seconds = Math.max(0, Math.ceil((resetAt - nowMs) / 1000));
         const two = value => String(value).padStart(2, "0");
-        return two(Math.floor(seconds / 3600)) + ":" + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60);
+        const clock = s => two(Math.floor(s / 3600)) + ":" + two(Math.floor(s / 60) % 60) + ":" + two(s % 60);
+        // Past a day the hours read as days and hours
+        if (seconds <= 86400)
+            return clock(seconds);
+        return I18n.trFor("kotaBar", "%1 d %2").arg(Math.floor(seconds / 86400)).arg(clock(seconds % 86400));
     }
     readonly property string subText: {
         if (provider && !win)

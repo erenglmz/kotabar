@@ -114,6 +114,38 @@ class QmlTextTests(unittest.TestCase):
             source = fh.read()
         self.assertRegex(source, r"readonly property bool idle: .*running\.length === 0 && .*agFresh")
 
+    def lines_of(self, name):
+        with open(os.path.join(PLUGIN, "cards", name + ".qml"), encoding="utf-8") as fh:
+            return fh.read().splitlines()
+
+    def test_the_agents_cards_empty_state_is_the_title_alone(self):
+        lines = self.lines_of("KotaAgentsCard")
+        block = next(block for _, block in object_blocks(lines, "KotaEmptyState"))
+        self.assertIn("title:", block)
+        self.assertNotIn("subtitle:", block)
+
+    def test_a_cut_reason_on_the_limit_card_is_in_its_tooltip(self):
+        card = "\n".join(self.lines_of("KotaLimitCard"))
+        self.assertIn("wrapTitle: true", card)
+        self.assertIn('text: card.tipText || (!card.hasWindows && empty.cut ? card.emptyReason : "")', card)
+        empty = "\n".join(self.lines_of("KotaEmptyState"))
+        self.assertIn("readonly property bool cut: tiny || titleText.truncated", empty)
+        self.assertIn("maximumLineCount: root.twoLineTitle ? 2 : 1", empty)
+
+    def test_the_one_line_bars_count_the_windows_they_leave_out(self):
+        lines = self.lines_of("KotaLimitCard")
+        more = next(block for _, block in object_blocks(lines, "StyledText") if "id: moreText" in block)
+        self.assertIn('text: I18n.trFor("kotaBar", "+%1").arg(bars.hiddenCount)', more)
+        self.assertIn("visible: bars.hiddenCount > 0", more)
+        self.assertIn("anchors.rightMargin: bars.moreWidth", "\n".join(lines))
+
+    def test_the_bar_rows_label_never_sizes_itself_by_its_text(self):
+        # Its width bound to its own implicitWidth looped in the shell although it never wraps
+        lines = self.lines_of("KotaLimitCard")
+        label = next(block for _, block in object_blocks(lines, "StyledText") if "id: rowLabel" in block)
+        width = next(line for line in label.splitlines() if line.strip().startswith("width:"))
+        self.assertNotIn("implicitWidth", width)
+
 
 if __name__ == "__main__":
     unittest.main()

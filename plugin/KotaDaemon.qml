@@ -11,7 +11,8 @@ Item {
     property var pluginService: null
     property string pluginId: "kotaBar"
 
-    readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
+    // A URL percent-encodes spaces and non-ASCII letters; the process needs the path itself
+    readonly property string helperPath: decodeURIComponent(Qt.resolvedUrl("helper/kotabar.py").toString().replace(/^file:\/\//, ""))
     property int restarts: 0
 
     // Which accounts are followed or turned off is the helper's account list (Settings → Accounts).

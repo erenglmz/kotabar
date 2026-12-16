@@ -61,6 +61,16 @@ Card {
         const err = kota.errorText(provider);
         return [accountName].concat(lines).concat(err ? [err] : []).join("\n");
     }
+    // Why there are no values, in full: the empty state's title may be shortened or cut
+    readonly property string emptyReason: {
+        if (!kota || !kota.state)
+            return I18n.trFor("kotaBar", "Loading…");
+        if (!provider && (widgetOptions.account ?? "") !== "")
+            return I18n.trFor("kotaBar", "Account not found");
+        if (!provider)
+            return I18n.trFor("kotaBar", "No Claude or Codex login found");
+        return kota.errorText(provider) || "—";
+    }
     // The footer of the bars step: each source once with its age
     readonly property string sourceText: {
         if (!kota || !provider)
@@ -92,6 +102,20 @@ Card {
 
     function levelOf(w, normal) {
         return kota ? kota.levelColor(provider, w, normal) : mutedColor;
+    }
+
+    // A window's line beside the 2×1 rings: the time left, "Offline" or "Reset". Without rings (no
+    // room for them) the line carries the percentage too.
+    function sideText(win, ringsShown) {
+        let left = "";
+        if (win.offline)
+            left = I18n.trFor("kotaBar", "Offline");
+        else if (win.resets_at && !win.not_started)
+            left = win.reset_passed ? I18n.trFor("kotaBar", "Reset") : kota.untilText(win.resets_at);
+        if (ringsShown)
+            return left ? shortLabel(win) + " · " + left : "";
+        const pct = known(win) ? kota.pctText(win.percent) : win.offline ? "" : "—";
+        return [shortLabel(win), pct, left].filter(x => x).join(" · ");
     }
 
     tone: widgetOptions.tone ?? ""
@@ -262,16 +286,10 @@ Card {
                 StyledText {
                     required property var modelData
                     width: sideHead.width
-                    text: {
-                        const win = modelData;
-                        if (!win.resets_at || win.not_started)
-                            return "";
-                        const left = win.reset_passed ? I18n.trFor("kotaBar", "Reset") : card.kota.untilText(win.resets_at);
-                        return card.shortLabel(win) + " · " + left;
-                    }
+                    text: card.sideText(modelData, pairWide.ringSize > 0)
                     visible: text !== ""
                     font.pixelSize: Theme.fontSizeSmall
-                    color: card.mutedColor
+                    color: pairWide.ringSize > 0 ? card.mutedColor : card.levelOf(modelData, card.mutedColor)
                     wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                 }
@@ -406,6 +424,10 @@ Card {
         readonly property real footerHeight: smallProbe.implicitHeight * 2
         readonly property bool footerShown: twoLines && card.sourceText !== "" && count * twoLineHeight + (count - 1) * Theme.spacingS + Theme.spacingS + footerHeight <= room
         readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
+        // Windows with no row are counted ("+2") after the last one; every row leaves the count's room,
+        // so the bars still end at the same place
+        readonly property int hiddenCount: Math.max(0, count - shown)
+        readonly property real moreWidth: hiddenCount > 0 ? moreText.implicitWidth + Theme.spacingS : 0
         readonly property real rowHeight: twoLines ? twoLineHeight : (room - Theme.spacingXS * (shown - 1)) / shown
         readonly property real labelWidth: width / 3
         // One-line rows: every row's reset column is as wide as the widest a reset reads ("Tue 12:00"), so
@@ -494,7 +516,9 @@ Card {
                         id: rowLabel
                         anchors.left: parent.left
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
-                        width: bars.twoLines ? parent.width - rowPct.width - Theme.spacingS : Math.min(implicitWidth, bars.labelWidth)
+                        // One line: the label column (the bar starts after it). Never the text's own
+                        // implicitWidth: an eliding text then loops on its width.
+                        width: bars.twoLines ? parent.width - rowPct.width - Theme.spacingS : bars.labelWidth
                         text: row.win?.id.startsWith("weekly:") ? row.win.label : (card.kota ? card.kota.windowLabel(row.win) : "")
                         font.pixelSize: Theme.fontSizeMedium
                         color: card.contentColor
@@ -505,6 +529,7 @@ Card {
                     StyledText {
                         id: rowPct
                         anchors.right: parent.right
+                        anchors.rightMargin: bars.moreWidth
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
                         width: bars.twoLines ? implicitWidth : bars.pctWidth
                         horizontalAlignment: Text.AlignRight
@@ -570,6 +595,18 @@ Card {
             }
         }
 
+        StyledText {
+            id: moreText
+            visible: bars.hiddenCount > 0
+            anchors.right: parent.right
+            // Beside the last row
+            y: bars.rowsTop + (bars.shown - 1) * (bars.rowHeight + Theme.spacingXS) + (bars.rowHeight - height) / 2
+            text: I18n.trFor("kotaBar", "+%1").arg(bars.hiddenCount)
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.mutedColor
+            wrapMode: Text.NoWrap
+        }
+
         // Where the values come from and when they were measured; a stale account's error
         StyledText {
             visible: bars.footerShown
@@ -587,8 +624,11 @@ Card {
 
     // ---------- no values: no login, still loading, or the account's error ----------
     // The shared empty look: the reason as the title, the account's name under it where there is room.
-    // A one-column card shows only the icon; the reason is in its tooltip.
+    // A one-column card shows only the icon; whenever the reason is cut or not shown, it is in the
+    // tooltip.
     KotaEmptyState {
+        id: empty
+        wrapTitle: true
         anchors.fill: parent
         visible: !card.hasWindows
         face: card.provider ? "(;_;)" : "(-_-)"
@@ -617,6 +657,6 @@ Card {
         target: card
         hoverArea: hover
         multiline: true
-        text: card.tipText
+        text: card.tipText || (!card.hasWindows && empty.cut ? card.emptyReason : "")
     }
 }

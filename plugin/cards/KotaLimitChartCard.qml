@@ -60,17 +60,10 @@ Card {
         const id = kota.accountId(p);
         const h = kota.limitHistory && kota.limitHistory[id] ? (kota.limitHistory[id][windowId] || []) : [];
         let points = h;
-        if (rangeIndex === 0) {
-            // Only the current 5-hour window: its measurements carry its reset time (within the few
-            // minutes sources round it by). A logged reset can identify an active window
-            // even when the latest provider reading lacks a reset time.
-            const reset = resetOf(p);
-            points = h.filter(pt => {
-                if (pt[2] === null || pt[0] < nowS - 5 * 3600)
-                    return false;
-                return Number.isFinite(reset) ? reset > nowS && Math.abs(pt[2] - reset) <= 300 : pt[2] > nowS;
-            });
-        }
+        // 5 hours and 1 week: only each account's own current window (the accounts' weeks start on
+        // different days, so the view can reach into another account's previous week)
+        if (rangeIndex < 2)
+            points = KotaCards.currentWindowPoints(h, resetOf(p), nowS, rangeIndex === 0 ? 5 * 3600 : 7 * 86400);
         return {
             "id": id,
             "name": kota.cardAccountName(p),

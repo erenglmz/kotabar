@@ -31,7 +31,10 @@ Card {
         DashMetrics.gridRowUnit, tokenFigure.implicitHeight)
 
     // The shown period's figures, up to today
-    readonly property var total: UsageData.totals(kota ? UsageData.periodWindow(kota.usageDays, shownPage, kota.usageToday) : [])
+    readonly property var shownDays: kota ? UsageData.periodWindow(kota.usageDays, shownPage, kota.usageToday) : []
+    readonly property var total: UsageData.totals(shownDays)
+    // A day without a record may have been an active one: the count of active days is then a minimum
+    readonly property bool daysUnrecorded: shownDays.some(cell => !cell || cell.state === "norecord")
     readonly property var periodDays: UsageData.dayCount(shownPage)
     readonly property string unknown: "–"
     property bool ready: false
@@ -262,7 +265,7 @@ Card {
             Figure {
                 width: figures.figureWidth
                 value: UsageData.isCount(card.shownPage?.active_days) && card.periodDays !== null
-                    ? (card.grid?.complete === false ? "≥" : "") + card.shownPage.active_days + " / " + card.periodDays : card.unknown
+                    ? (card.grid?.complete === false || card.daysUnrecorded ? "≥" : "") + card.shownPage.active_days + " / " + card.periodDays : card.unknown
                 label: I18n.trFor("kotaBar", "Active days")
             }
         }

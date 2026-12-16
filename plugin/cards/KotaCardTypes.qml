@@ -86,8 +86,18 @@ QtObject {
                 "value": "all",
                 "text": I18n.trFor("kotaBar", "All accounts")
             }, accounts);
+        buildAccountIds();
+    }
+    // The state lists accounts provider by provider; the default layouts follow Settings → Accounts
+    readonly property string orderKey: JSON.stringify(kota ? kota.accountOrder : [])
+    function buildAccountIds() {
+        const ids = JSON.parse(accountKey).map(a => a[0]);
+        const accounts = KotaCards.inAccountOrder(ids, JSON.parse(orderKey)).map(id => ({
+                    "value": id
+                }));
         accountIds = accounts.map(a => a.value);
     }
+    onOrderKeyChanged: buildAccountIds()
     onAccountKeyChanged: buildAccountChoices()
     Component.onCompleted: buildAccountChoices()
 

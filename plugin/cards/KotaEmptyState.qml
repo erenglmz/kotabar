@@ -9,6 +9,8 @@ import qs.DCommon.Widgets
 //   roomy   face, title and (when there is height) subtitle, centred
 //   short   face and title only
 //   tiny    one small icon (a 1×1 card has no room for words; the card's tooltip or head says more)
+// With `wrapTitle` a short item gives the title a second line where its height holds one. `cut` says
+// the title is not all on screen, so the card's tooltip has to give it.
 Item {
     id: root
 
@@ -22,6 +24,17 @@ Item {
     // A one-column card's inside is 104 px wide: words do not fit there
     readonly property bool tiny: width < Theme.iconSizeLarge * 4 || height < Theme.iconSizeLarge * 1.5
     readonly property bool roomy: !tiny && height >= Theme.iconSizeLarge * 4 && width >= Theme.iconSizeLarge * 5
+    property bool wrapTitle: false
+    readonly property bool twoLineTitle: roomy || (wrapTitle && !tiny
+        && height >= faceText.implicitHeight + Theme.spacingXS + titleProbe.implicitHeight * 2)
+    readonly property bool cut: tiny || titleText.truncated
+
+    StyledText {
+        id: titleProbe
+        visible: false
+        text: "Ag"
+        font: titleText.font
+    }
 
     Column {
         anchors.centerIn: parent
@@ -36,6 +49,7 @@ Item {
             color: root.inkColor
         }
         StyledText {
+            id: faceText
             width: parent.width
             visible: !root.tiny
             text: root.face
@@ -46,6 +60,7 @@ Item {
             elide: Text.ElideRight
         }
         StyledText {
+            id: titleText
             width: parent.width
             visible: !root.tiny && root.title !== ""
             text: root.title
@@ -53,8 +68,8 @@ Item {
             font.weight: Theme.fontWeightMedium
             color: root.titleColor
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: root.roomy ? Text.WordWrap : Text.NoWrap
-            maximumLineCount: root.roomy ? 2 : 1
+            wrapMode: root.twoLineTitle ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: root.twoLineTitle ? 2 : 1
             elide: Text.ElideRight
         }
         StyledText {

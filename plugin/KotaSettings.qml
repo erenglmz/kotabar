@@ -23,7 +23,7 @@ PluginSettings {
     id: root
     pluginId: "kotaBar"
 
-    readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
+    readonly property string helperPath: decodeURIComponent(Qt.resolvedUrl("helper/kotabar.py").toString().replace(/^file:\/\//, ""))
     property var listing: ({ accounts: [], found: [], colors: [] })
     property string editing: ""          // id of the account whose name/color editor is open
     property string failure: ""          // last command's error (from the helper, English)

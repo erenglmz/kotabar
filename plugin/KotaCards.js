@@ -117,6 +117,17 @@ function resolve(definitions, saved) {
 // What a tab shows while it has no saved layout, and the panel size that goes with it. Pure data, so
 // it can be tested without QML. Accounts are account ids in the Accounts settings' order.
 
+// The ids in the order of `order` (the helper's account list, as Settings → Accounts shows it); an id
+// the list does not hold (not read yet) keeps its place after the listed ones
+function inAccountOrder(ids, order) {
+    const list = order || [];
+    const rank = id => {
+        const i = list.indexOf(id);
+        return i < 0 ? list.length : i;
+    };
+    return ids.slice().sort((a, b) => rank(a) - rank(b));
+}
+
 // The most rows a panel has (Dux's DashMetrics.maximumGridRows)
 var MAX_PANEL_ROWS = 8;
 // The most accounts the Limit tab's default shows: a row of 2 cells each, and a chart needs 2 rows
@@ -415,6 +426,18 @@ function dimension(value, minimum, maximum, fallback, step = 1) {
 
 // ---------- Limit chart view (kotaBar's own) ----------
 // Times are epoch seconds. Range indexes follow the chart card: 0 = 5 hours, 1 = 1 week, 2 = 1 month.
+
+// The history points [t, percent, resets_at, source] of the window running now (`length` seconds
+// long): each carries its window's reset time, within the few minutes sources round it by. `reset` is
+// the latest reading's reset time, NaN when it lacks one: a logged reset still ahead then identifies
+// the window.
+function currentWindowPoints(points, reset, now, length) {
+    return points.filter(pt => {
+        if (pt[2] === null || pt[0] < now - length)
+            return false;
+        return Number.isFinite(reset) ? reset > now && Math.abs(pt[2] - reset) <= 300 : pt[2] > now;
+    });
+}
 
 // The tightest and widest zoom of each range: 5 hours zooms in to 30 minutes and out to the 5-hour
 // window; 1 week to a day and out to the weekly window; 1 month to 3 days and out to 30 days.

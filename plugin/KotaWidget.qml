@@ -41,7 +41,11 @@ PluginComponent {
     property var agFresh: []
     property bool panelShown: false
     onAgFreshLiveChanged: syncFresh()
-    onPanelShownChanged: syncFresh()
+    onPanelShownChanged: {
+        syncFresh();
+        if (panelShown)
+            loadAccountOrder();
+    }
     onAgTreeChanged: syncFresh()
 
     // An agent running again is in the live tree: its finished copy is not listed beside it (one node
@@ -58,7 +62,26 @@ PluginComponent {
         agFresh = kept.length ? fresh.concat(kept) : fresh;
     }
     readonly property int agRunning: ag ? (ag.running_count || 0) : 0
-    readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
+    readonly property string helperPath: decodeURIComponent(Qt.resolvedUrl("helper/kotabar.py").toString().replace(/^file:\/\//, ""))
+
+    // The followed accounts' ids in the Settings → Accounts order (the state lists them provider by
+    // provider), for the panel's default layouts. Read when accounts come or go and when the panel
+    // opens. The bar keeps the state's order.
+    property var accountOrder: []
+    readonly property string accountSet: providers.map(p => accountId(p)).join("\n")
+    onAccountSetChanged: loadAccountOrder()
+    function loadAccountOrder() {
+        // No command id: Proc keeps one callback per id, and every monitor's widget needs its own
+        Proc.runCommand("", ["python3", "-I", helperPath, "accounts", "--json"], (out, code) => {
+            if (code !== 0)
+                return;
+            try {
+                root.accountOrder = JSON.parse(out).accounts.map(a => a.id);
+            } catch (e) {
+                console.warn("kotaBar: could not read the account list:", e);
+            }
+        }, 0, 10000, root);
+    }
 
     // Panel: Dux Dash's editable panel (KotaPanel.qml). Until the content is built the popout has the
     // dash's default size (6 columns, 5 rows); then the panel binds its own width and Dux's plugin popout
@@ -230,19 +253,21 @@ PluginComponent {
         return runningNodes().some(n => nodeAccount(n) === id);
     }
 
-    // Does this provider (claude / codex) have a running agent
-    function providerBusy(id) {
-        return runningNodes().some(n => (n.kind === "codex") === (id === "codex"));
-    }
-
-    function providerShown(id) {
-        return shownProviders().some(p => p.id === id);
-    }
-
-    // Kept off the bar on purpose (switched off in the settings, or unused): a running agent of such a
-    // provider does not put a logo of its own on the bar either
-    function providerHiddenOnPurpose(id) {
-        return providers.some(p => p.id === id && barHidden(p));
+    // The providers (claude / codex) that need a logo of their own on the bar for a running agent.
+    // Decided per account: the agent's account is not on the bar (no reading yet) and was not kept off
+    // it on purpose (switched off in the settings, or unused), whatever the provider's other accounts
+    // do. An agent of no followed account is decided by the provider's accounts together.
+    function offBarProviders() {
+        const shown = shownProviders();
+        const running = runningNodes();
+        return ["claude", "codex"].filter(id => running.some(n => {
+            if ((n.kind === "codex") !== (id === "codex"))
+                return false;
+            const own = providers.find(p => accountId(p) === nodeAccount(n));
+            if (own)
+                return !shown.some(p => accountId(p) === accountId(own)) && !barHidden(own);
+            return !shown.some(p => p.id === id) && !providers.some(p => p.id === id && barHidden(p));
+        }));
     }
 
     // Agent counter (agents card): single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
@@ -693,12 +718,12 @@ PluginComponent {
                 }
             }
 
-            // Running agents show only as a pulsing logo, without text. A provider on the bar pulses its
-            // own logo; one that is not on the bar (e.g. its quota is disabled) gets a pulsing logo here.
+            // Running agents show only as a pulsing logo, without text. An account on the bar pulses its
+            // own logo; one that is not on the bar (e.g. no reading yet) gets a pulsing logo here.
             // The chip is hidden when it has nothing to show, so it leaves no spacing behind.
             Row {
                 id: agentChip
-                readonly property var offBar: root.agRunning > 0 ? ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id) && !root.providerHiddenOnPurpose(id)) : []
+                readonly property var offBar: root.agRunning > 0 ? root.offBarProviders() : []
                 visible: offBar.length > 0
                 spacing: Theme.spacingXS
                 anchors.verticalCenter: parent.verticalCenter

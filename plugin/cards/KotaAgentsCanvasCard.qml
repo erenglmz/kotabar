@@ -33,7 +33,6 @@ Card {
         face: "(-_-) zzz"
         iconName: "smart_toy"
         title: !card.kota?.ag ? I18n.trFor("kotaBar", "Loading…") : I18n.trFor("kotaBar", "No agents running")
-        subtitle: I18n.trFor("kotaBar", "Running Claude and Codex agents show up here.")
     }
     Binding {
         target: canvas.item
