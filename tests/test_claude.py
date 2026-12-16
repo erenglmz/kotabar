@@ -301,23 +301,43 @@ class ObservationTests(unittest.TestCase):
         store = claude.collect({}, f.deps())
         f.obs = self.obs(early, five=0, seven=17, five_reset=parse_iso(new_reset))
 
+        # A window cannot roll over before its old reset: the observation is another account's
+        # and is dropped whole, its weekly value included.
+        before = json.loads(json.dumps(store["reading"]))
         claude.merge_observation(store, f.obs, early)
-        old = store["reading"]["windows"][0]
-        self.assertEqual((old["percent"], old["resets_at"], old["source"], old["measured_at"]),
-                         (35, parse_iso(old_reset), "api", f.t))
-        self.assertEqual(store["reading"]["windows"][1]["percent"], 17)
+        self.assertEqual(store["reading"], before)
 
-        after_reset = {"reading": store["reading"]}
+        # Still dropped once the old reset has passed: it was measured before it.
+        after_reset = {"reading": json.loads(json.dumps(before))}
         claude.merge_observation(after_reset, f.obs, late)
+        self.assertEqual(after_reset["reading"], before)
+
+        # A reading measured after the old reset may roll the window over.
+        claude.merge_observation(after_reset, self.obs(late, five=0, seven=17, five_reset=parse_iso(new_reset)), late)
         rolled = after_reset["reading"]["windows"][0]
-        self.assertEqual((rolled["percent"], rolled["resets_at"], rolled["source"], rolled["measured_at"]),
-                         (0, parse_iso(new_reset), "statusline", early))
+        self.assertEqual((rolled["percent"], rolled["resets_at"], rolled["source"]),
+                         (0, parse_iso(new_reset), "statusline"))
 
         f.t = early
         claude.collect(store, f.deps())
         confirmed = store["reading"]["windows"][0]
         self.assertEqual((confirmed["percent"], confirmed["resets_at"], confirmed["source"], confirmed["measured_at"]),
                          (0, parse_iso(new_reset), "api", early))
+
+    def test_another_accounts_weekly_does_not_leak_in_with_its_session(self):
+        # Main at 35 % / 12 %; another account's status line says 1 % with a later session reset and
+        # 82 % weekly with main's weekly reset. The weekly window alone would look like main's.
+        session_reset = parse_iso("2026-12-16T04:00:00+03:00")
+        weekly_reset = parse_iso("2026-12-20T10:00:00+03:00")
+        t = parse_iso("2026-12-16T03:00:00+03:00")
+        store = {"reading": {"measured_at": t, "source": "api", "windows": [
+            {"id": "session", "label": "5h", "percent": 35, "resets_at": session_reset, "source": "api", "measured_at": t},
+            {"id": "weekly", "label": "7d", "percent": 12, "resets_at": weekly_reset, "source": "api", "measured_at": t}]}}
+        before = json.loads(json.dumps(store["reading"]))
+        obs = {"measured_at": t + 600, "session": (1, parse_iso("2026-12-16T08:00:00+03:00")),
+               "weekly": (82, weekly_reset)}
+        claude.merge_observation(store, obs, t + 600)
+        self.assertEqual(store["reading"], before)
 
     def test_kept_statusline_percent_keeps_its_own_source_and_time(self):
         # Status line 70 %, then 33 min later the API says 60 % in the same window: 70 stays

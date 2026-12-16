@@ -385,6 +385,15 @@ def merge_observation(store, obs, now=None):
         w.setdefault("source", reading.get("source"))
         w.setdefault("measured_at", base_t)
         windows[w["id"]] = w
+    # A window cannot roll over before its old reset; an observation that claims one was measured
+    # for another account (its status line ran with this account's settings). Such an observation
+    # is dropped whole: its other window would look like this account's and leak in.
+    for wid in ("session", "weekly"):
+        old = windows.get(wid)
+        o_r = epoch(old.get("resets_at")) if old and old.get("percent") is not None else None
+        reset = obs[wid][1] if wid in obs else None
+        if o_r is not None and reset is not None and reset > o_r + RESET_MATCH and measured_at < o_r:
+            return
     taken = False
     for wid, label, dur in (("session", "5h", FIVE_HOURS), ("weekly", "7d", SEVEN_DAYS)):
         if wid in obs:
@@ -393,7 +402,7 @@ def merge_observation(store, obs, now=None):
             # A replay can fill a previously skipped window after its reset.
             if old and measured_at <= (old.get("measured_at") or 0):
                 continue
-            if _verdict(old, pct, reset, observation_now=now) == "stale":
+            if _verdict(old, pct, reset, observation_now=measured_at) == "stale":
                 continue
             taken = True
             windows[wid] = {"id": wid, "label": label, "percent": pct, "resets_at": reset,
