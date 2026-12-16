@@ -360,11 +360,36 @@ class WidgetTextTest(unittest.TestCase):
         # 999 600 used to read "1000k"; as a lower bound it is still below a million
         result = run_widget(["compactTokens"], """
             console.log(JSON.stringify([
-                compactTokens(999499), compactTokens(999500), compactTokens(999600, 1),
-                compactTokens(999600, 1, true), compactTokens(1000000), compactTokens(0)
+                compactTokens(999499), compactTokens(999500), compactTokens(999501),
+                compactTokens(999600, 1), compactTokens(999600, 1, true),
+                compactTokens(1000000), compactTokens(1000001), compactTokens(0)
             ]));
         """)
-        self.assertEqual(result, ["999k", "1.0M", "1.0M", "999.6k", "1.0M", "0"])
+        self.assertEqual(result, ["999k", "1.0M", "1.0M", "1.0M", "999.6k", "1.0M", "1.0M", "0"])
+
+    def test_default_million_precision_changes_when_tenths_round_to_ten(self):
+        result = run_widget(["compactTokens"], """
+            console.log(JSON.stringify([
+                9949999, 9950000, 9950001, 9960000, 9999999, 10000000, 10000001,
+                99499999, 99500000, 99500001, 99960000
+            ].map(count => compactTokens(count))));
+        """)
+        self.assertEqual(result, [
+            "9.9M", "10M", "10M", "10M", "10M", "10M", "10M",
+            "99M", "100M", "100M", "100M"
+        ])
+
+    def test_million_precision_preserves_explicit_decimals_and_lower_bounds(self):
+        result = run_widget(["compactTokens"], """
+            console.log(JSON.stringify([
+                compactTokens(9960000, 1),
+                compactTokens(9999999, undefined, true),
+                compactTokens(10000000, undefined, true),
+                compactTokens(10000001, undefined, true),
+                compactTokens(99960000, undefined, true)
+            ]));
+        """)
+        self.assertEqual(result, ["10.0M", "9.9M", "10M", "10M", "99M"])
 
     def test_agent_summary_never_counts_zero_workers(self):
         result = run_widget(["shortModel", "agentLeads", "agentSummary"], """

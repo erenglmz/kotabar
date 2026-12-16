@@ -92,7 +92,9 @@ PluginComponent {
             return "";
         // A count that rounds up to a thousand thousands reads as millions ("1.0M", not "1000k")
         if (n >= 1000000 || (!lowerBound && Math.round(n / 1000) >= 1000)) {
-            const decimals = millionDecimals ?? (n >= 10000000 ? 0 : 1);
+            const tenthsOfMillion = n / 100000;
+            const roundedTenths = lowerBound ? Math.floor(tenthsOfMillion) : Math.round(tenthsOfMillion);
+            const decimals = millionDecimals ?? (roundedTenths >= 100 ? 0 : 1);
             const scale = 10 ** decimals;
             const millions = lowerBound ? Math.floor(n / (1000000 / scale)) / scale : n / 1000000;
             return millions.toFixed(decimals) + "M";
