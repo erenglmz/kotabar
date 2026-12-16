@@ -18,8 +18,9 @@ Card {
     readonly property var running: kota ? kota.runningNodes() : []
     readonly property var leads: kota ? kota.agentLeads(running) : []
     readonly property var logoNode: leads[0] ?? running[0] ?? null
-    // Nothing running: the card stays empty rather than saying so (KotaWidget.agentSummary)
     readonly property string summary: !ready ? "—" : kota.agentSummary(running)
+    // Nothing running: from two columns up the card says so (a one-column card keeps its "0 agents" count)
+    readonly property bool idle: ready && running.length === 0
 
     tone: widgetOptions.tone ?? ""
     // The list that fills a large card has its own margins
@@ -30,7 +31,7 @@ Card {
         id: plain
         anchors.fill: parent
         anchors.margins: Theme.spacingM
-        visible: !card.wide || !card.tall
+        visible: (!card.wide || !card.tall) && !(card.wide && card.idle)
 
         KotaCardHead {
             id: head
@@ -90,7 +91,7 @@ Card {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spacingM
         width: Math.min(implicitWidth, Math.max(0, parent.width - Theme.spacingM * 2))
-        visible: card.wide && !card.tall && card.summary !== ""
+        visible: card.wide && !card.tall && !card.idle && card.summary !== ""
         spacing: Theme.spacingS
 
         Loader {
@@ -130,8 +131,19 @@ Card {
     Loader {
         id: body
         anchors.fill: parent
-        active: card.tall && card.wide && card.kota !== null
+        active: card.tall && card.wide && card.kota !== null && !card.idle
         sourceComponent: card.kota ? card.kota.agentCardComponent : null
+    }
+    KotaEmptyState {
+        anchors.fill: parent
+        anchors.margins: Theme.spacingM
+        visible: card.wide && card.idle
+        face: "(-_-) zzz"
+        iconName: "smart_toy"
+        title: I18n.trFor("kotaBar", "No agents running")
+        subtitle: I18n.trFor("kotaBar", "Running Claude and Codex agents show up here.")
+        inkColor: card.mutedColor
+        titleColor: card.contentColor
     }
     Binding {
         target: body.item

@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Common
 import qs.Modules.DDash.Overview
 
 Card {
@@ -24,6 +25,15 @@ Card {
         anchors.fill: parent
         sourceComponent: card.kota?.agentSpaceComponent ?? null
         onLoaded: item.selection = selection
+    }
+    KotaEmptyState {
+        anchors.fill: parent
+        anchors.margins: Theme.spacingM
+        visible: !!card.kota && (card.kota.agentLayout?.nodes?.length ?? 0) === 0
+        face: "(-_-) zzz"
+        iconName: "smart_toy"
+        title: !card.kota?.ag ? I18n.trFor("kotaBar", "Loading…") : I18n.trFor("kotaBar", "No agents running")
+        subtitle: I18n.trFor("kotaBar", "Running Claude and Codex agents show up here.")
     }
     Binding {
         target: canvas.item

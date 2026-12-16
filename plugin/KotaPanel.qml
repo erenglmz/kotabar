@@ -692,7 +692,10 @@ FocusScope {
                         spacing: Theme.spacingM
                         visible: root.activeTabId === ""
 
-                        CcEmptyState {
+                        KotaEmptyState {
+                            width: parent.width
+                            height: Theme.iconSizeLarge * 3
+                            face: "(o_o)"
                             iconName: "dashboard"
                             title: I18n.trFor("kotaBar", "No tabs enabled")
                         }

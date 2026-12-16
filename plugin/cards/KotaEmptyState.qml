@@ -1,0 +1,72 @@
+import QtQuick
+import qs.Common
+import qs.DCommon.Widgets
+
+// One "nothing to show" look for every kotaBar card and canvas: a small ASCII face over a short line,
+// in Dux's muted ink (the mood of Dux's media tab, whose own cat is drawn and not reusable). The face
+// is plain ASCII on purpose: kaomoji glyphs live in fallback fonts that Dux has to draw by hand.
+// The caller passes translated text; this item only lays it out for the room it is given:
+//   roomy   face, title and (when there is height) subtitle, centred
+//   short   face and title only
+//   tiny    one small icon (a 1×1 card has no room for words; the card's tooltip or head says more)
+Item {
+    id: root
+
+    property string face: "(-_-)"
+    property string iconName: "inbox"
+    property string title: ""
+    property string subtitle: ""
+    property color inkColor: Theme.surfaceVariantText
+    property color titleColor: Theme.surfaceText
+
+    // A one-column card's inside is 104 px wide: words do not fit there
+    readonly property bool tiny: width < Theme.iconSizeLarge * 4 || height < Theme.iconSizeLarge * 1.5
+    readonly property bool roomy: !tiny && height >= Theme.iconSizeLarge * 4 && width >= Theme.iconSizeLarge * 5
+
+    Column {
+        anchors.centerIn: parent
+        width: parent.width
+        spacing: Theme.spacingXS
+
+        DIcon {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.tiny
+            name: root.iconName
+            size: Theme.iconSizeMedium
+            color: root.inkColor
+        }
+        StyledText {
+            width: parent.width
+            visible: !root.tiny
+            text: root.face
+            font.pixelSize: root.roomy ? Theme.fontSizeXXLarge : Theme.fontSizeLarge
+            color: root.inkColor
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.NoWrap
+            elide: Text.ElideRight
+        }
+        StyledText {
+            width: parent.width
+            visible: !root.tiny && root.title !== ""
+            text: root.title
+            font.pixelSize: root.roomy ? Theme.fontSizeMedium : Theme.fontSizeSmall
+            font.weight: Theme.fontWeightMedium
+            color: root.titleColor
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: root.roomy ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: root.roomy ? 2 : 1
+            elide: Text.ElideRight
+        }
+        StyledText {
+            width: parent.width
+            visible: root.roomy && root.subtitle !== ""
+            text: root.subtitle
+            font.pixelSize: Theme.fontSizeSmall
+            color: root.inkColor
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+    }
+}

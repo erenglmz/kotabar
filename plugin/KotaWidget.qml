@@ -1558,14 +1558,7 @@ PluginComponent {
                                 }
                             }
 
-                            StyledText {
-                                anchors.centerIn: parent
-                                visible: root.agentLayout.nodes.length === 0
-                                text: root.ag === null ? "—" : I18n.trFor("kotaBar", "No agents running")
-                                font.pixelSize: Theme.fontSizeMedium
-                                color: Theme.surfaceVariantText
-                            }
-
+                            // The empty canvas says so in cards/KotaAgentsCanvasCard.qml (KotaEmptyState)
 
                             // details of the picked node: plain text at the top left, no card of its own
                             Item {

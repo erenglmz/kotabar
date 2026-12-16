@@ -323,6 +323,9 @@
     "No agents running": {
         "No agents running": "Çalışan agent yok"
     },
+    "Running Claude and Codex agents show up here.": {
+        "Running Claude and Codex agents show up here.": "Çalışan Claude ve Codex agent'ları burada görünür."
+    },
     "+%1 more in the Agent tab": {
         "+%1 more in the Agent tab": "Agent sekmesinde +%1 tane daha"
     },

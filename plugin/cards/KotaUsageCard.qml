@@ -268,13 +268,13 @@ Card {
         }
     }
 
-    StyledText {
+    KotaEmptyState {
         anchors.fill: parent
         visible: card.grid === null
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        text: I18n.trFor("kotaBar", "No Claude Code usage found yet")
-        font.pixelSize: Theme.fontSizeSmall
-        color: card.mutedColor
+        face: "(._.)"
+        iconName: "calendar_view_month"
+        title: I18n.trFor("kotaBar", "No Claude Code usage found yet")
+        inkColor: card.mutedColor
+        titleColor: card.contentColor
     }
 }

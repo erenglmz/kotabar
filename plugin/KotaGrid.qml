@@ -20,6 +20,7 @@ import qs.Modules.ControlCenter.Widgets
 import qs.Modules.Settings.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
+import "cards"
 import "KotaCards.js" as KotaCards
 
 Item {
@@ -441,8 +442,11 @@ Item {
             }
         }
 
-        CcEmptyState {
+        KotaEmptyState {
             id: emptyState
+            width: parent.width
+            height: Theme.iconSizeLarge * 4
+            face: "(._.)"
             iconName: "widgets"
             title: I18n.trFor("kotaBar", "No widgets")
             subtitle: I18n.trFor("kotaBar", "Add widget")

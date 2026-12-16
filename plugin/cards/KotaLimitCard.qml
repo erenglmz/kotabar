@@ -586,35 +586,24 @@ Card {
     }
 
     // ---------- no values: no login, still loading, or the account's error ----------
-    Column {
-        anchors.centerIn: parent
-        width: parent.width
+    // The shared empty look: the reason as the title, the account's name under it where there is room.
+    // A one-column card shows only the icon; the reason is in its tooltip.
+    KotaEmptyState {
+        anchors.fill: parent
         visible: !card.hasWindows
-        spacing: Theme.spacingXS
-
-        AccountLine {
-            visible: card.provider !== null
-            anchors.horizontalCenter: parent.horizontalCenter
-            maxWidth: parent.width
-            header: card.wide
-        }
-        StyledText {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            maximumLineCount: card.tall ? 4 : 2
-            elide: Text.ElideRight
-            text: {
-                if (!card.kota || !card.kota.state)
-                    return I18n.trFor("kotaBar", "Loading…");
-                if (!card.provider && (card.widgetOptions.account ?? "") !== "")
-                    return I18n.trFor("kotaBar", "Account not found");
-                if (!card.provider)
-                    return card.wide ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "No login");
-                return (card.barsShown || card.resetsShown ? card.kota.errorText(card.provider) : card.kota.shortErrorText(card.provider)) || "—";
-            }
-            font.pixelSize: Theme.fontSizeSmall
-            color: card.mutedColor
+        face: card.provider ? "(;_;)" : "(-_-)"
+        iconName: card.provider ? "cloud_off" : "person_off"
+        subtitle: card.provider ? card.accountName : ""
+        inkColor: card.mutedColor
+        titleColor: card.contentColor
+        title: {
+            if (!card.kota || !card.kota.state)
+                return I18n.trFor("kotaBar", "Loading…");
+            if (!card.provider && (card.widgetOptions.account ?? "") !== "")
+                return I18n.trFor("kotaBar", "Account not found");
+            if (!card.provider)
+                return card.wide ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "No login");
+            return (card.barsShown || card.resetsShown ? card.kota.errorText(card.provider) : card.kota.shortErrorText(card.provider)) || "—";
         }
     }
 
