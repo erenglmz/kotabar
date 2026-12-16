@@ -36,6 +36,7 @@ State: $XDG_STATE_HOME/kotabar/ (default ~/.local/state/kotabar/)
   claude.json    provider internal state (backoff, refresh attempts, last reading; no tokens);
                  one file per account, named after its id (claude.json, codex.json, claude-alt.json...)
   history/       each account's measured window percentages over time (history.py; the watcher writes it)
+  claude_home.json  the folder the default Claude account means, as the watcher sees it (for `statusline`)
 
 Standard Python only. A lock guarantees a single collector; a `watch` started while the lock is
 held becomes a follower: it does not collect, it only forwards the state file to stdout as it changes.
@@ -126,6 +127,7 @@ class Source:
         self.mod = PROVIDERS[acc["provider"]]
         self.folder = None if accts.is_default(acc) else accts.resolve_dir(acc)
         self.obs_id = None if accts.is_default(acc) else acc["id"]
+        self.phase = 0.0         # delay of this account's forced rounds (see _start_network)
 
     def deps(self):
         if self.mod is claude:
@@ -203,6 +205,8 @@ EMPTY_AGENTS = {"running_count": 0, "tree": [], "fresh_done": []}
 STATE_WRITE_EVERY = 15   # if only the agents section changed, state.json is written at most this often (s)
 BUSY_INTERVAL = 2.0      # watcher round while an agent runs (durations and tokens move)
 IDLE_INTERVAL = 6.0      # watcher round with nothing running
+STAGGER = 2.0            # gap between the forced requests of one provider's accounts (s)
+STAGGER_MAX = 12.0       # longest such delay; well under the wake detection gap
 
 _grid_cache = {"key": None, "grid": None}
 
@@ -348,7 +352,8 @@ def _network_change(collectors, stores, was, now, route=default_route):
 
 def _loop(collectors, stop, interval, wake_gap, after_round=None):
     """Collector loop. A forced round at startup, after waking from sleep (a gap longer than `wake_gap`)
-    and when the network comes back."""
+    and when the network comes back; a collector with a `phase` starts that round that much later."""
+    phase = max((getattr(mod, "phase", 0.0) for mod in collectors.values()), default=0.0)
     stores = {name: load_store(name) for name in collectors}
     sigs, forced, last_tick = {}, set(collectors), time.time()
     net = default_route()
@@ -358,6 +363,10 @@ def _loop(collectors, stop, interval, wake_gap, after_round=None):
             forced = set(collectors)  # wake from sleep or a clock jump
         net, back = _network_change(collectors, stores, net, now)
         forced |= back
+        if forced and phase:
+            if stop.wait(phase):
+                break
+            now = time.time()
         last_tick = now
         _collect_round(collectors, stores, sigs, forced, now)
         forced.clear()
@@ -366,12 +375,42 @@ def _loop(collectors, stop, interval, wake_gap, after_round=None):
         stop.wait(interval() if callable(interval) else interval)
 
 
-def watch(wake_gap=30.0, disabled=None):
-    """Networked providers (Claude, Codex) are collected on a separate thread; a slow network or a token
-    refresh never holds up local agent tracking. The two sides only meet through the internal state
-    files on disk (atomic writes); the state is rebuilt from disk on every local round.
+def _start_network(sources, stop, interval, wake_gap):
+    """One collector thread per account: a request or a token refresh that hangs holds up only its own
+    account. Each account's store is written by its own thread alone. The accounts of one provider
+    are spread STAGGER apart, so their requests do not all leave in the same second."""
+    count = {}
+    for name, src in sources.items():
+        provider = src.acc["provider"]
+        src.phase = min(count.get(provider, 0) * STAGGER, STAGGER_MAX)
+        count[provider] = count.get(provider, 0) + 1
+        threading.Thread(target=_loop, args=({name: src}, stop, interval, wake_gap),
+                         name=f"kotabar-net-{name}", daemon=True).start()
 
-    Both loops wake every BUSY_INTERVAL while an agent runs and every IDLE_INTERVAL otherwise."""
+
+def claude_home_path():
+    # "_" never appears in an account id, so this cannot be an account's store
+    return os.path.join(state_dir(), "claude_home.json")
+
+
+def remember_claude_home():
+    """The default Claude account is the folder in the watcher's CLAUDE_CONFIG_DIR, else ~/.claude.
+    A status line runs with its own Claude Code session's environment and cannot know which folder
+    that is, so the watcher writes it down."""
+    record = {"dir": os.path.realpath(accts.default_dir("claude"))}
+    try:
+        if read_json(claude_home_path()) != record:
+            write_json(claude_home_path(), record)
+    except OSError as e:
+        _log("claude_home", e)
+
+
+def watch(wake_gap=30.0, disabled=None):
+    """Networked providers (Claude, Codex) are collected on separate threads, one per account; a slow
+    network or a token refresh never holds up local agent tracking. The sides only meet through the
+    internal state files on disk (atomic writes); the state is rebuilt from disk on every local round.
+
+    All loops wake every BUSY_INTERVAL while an agent runs and every IDLE_INTERVAL otherwise."""
     parent = os.getppid()
     if disabled is not None:
         try:
@@ -387,6 +426,7 @@ def watch(wake_gap=30.0, disabled=None):
         if lock_fh is None:
             return 0
     tighten_state_dir()
+    remember_claude_home()
     stop = threading.Event()
     initial = build_state(time.time())
     try:
@@ -454,9 +494,7 @@ def watch(wake_gap=30.0, disabled=None):
     fallback = None
     if disabled is not None and accts.read_config() is None:
         fallback = accts.clean_disabled(disabled)
-    net = threading.Thread(target=_loop, args=(enabled_providers(fallback), stop, interval, wake_gap),
-                           name="kotabar-net", daemon=True)
-    net.start()
+    _start_network(enabled_providers(fallback), stop, interval, wake_gap)
     try:
         _loop(LOCAL, stop, interval, wake_gap, after_round=publish)
     except (KeyboardInterrupt, BrokenPipeError):
@@ -474,10 +512,12 @@ def watch(wake_gap=30.0, disabled=None):
 
 def _accounts_key():
     """What the collectors are built from; None while config.json is unreadable and no good copy is
-    known (the watcher does not restart on a guess)."""
+    known (the watcher does not restart on a guess). Names and colors are not part of it: the state
+    reads them fresh every round, and a restart would query every account again."""
     if accts.read_config() is None:
         return None
-    return json.dumps([a for a in account_list()], sort_keys=True) + json.dumps(sorted(disabled_providers()))
+    built_from = [[a[k] for k in ("id", "provider", "dir", "enabled")] for a in account_list()]
+    return json.dumps(built_from) + json.dumps(sorted(disabled_providers()))
 
 
 def refresh(force=False):
@@ -574,8 +614,8 @@ def statusline(argv):
                 r = block.get("resets_at")
                 return None if num(r) is not None and epoch(r) is None else r
             obs = {"five": float(c5), "seven": float(c7), "five_reset": reset(five), "seven_reset": reset(week)}
-            path = claude.observation_path(_statusline_account())
-            old = read_json(path, {}) or {}
+            path = _statusline_observation()
+            old = (read_json(path, {}) or {}) if path else {}
             if not isinstance(old, dict):
                 old = {}
             # An idle session's old quota must not overwrite what the running session wrote
@@ -583,7 +623,7 @@ def statusline(argv):
                 claude._verdict({"percent": num(old.get(k)), "resets_at": num(old.get(f"{k}_reset"))},
                                 obs[k], num(obs.get(f"{k}_reset"))) == "stale"
                 for k in ("five", "seven"))
-            if not older and any(old.get(k) != v for k, v in obs.items()):  # only on change: epoch = real measurement
+            if path and not older and any(old.get(k) != v for k, v in obs.items()):  # only on change: epoch = real measurement
                 obs["epoch"] = int(time.time())
                 write_json(path, obs)
     except Exception:
@@ -598,16 +638,18 @@ def statusline(argv):
     return 0
 
 
-def _statusline_account():
-    """The added account whose Claude Code runs this status line (its CLAUDE_CONFIG_DIR), or None."""
-    env = os.environ.get("CLAUDE_CONFIG_DIR")
-    if not env:
-        return None
-    folder = os.path.realpath(os.path.expanduser(env))
+def _statusline_observation():
+    """The observation file of the account whose folder the Claude Code running this status line uses
+    (its CLAUDE_CONFIG_DIR, else ~/.claude), or None: a folder no account means must not put its
+    quota on any account."""
+    folder = os.path.realpath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
     for a in account_list():
         if a["provider"] == "claude" and not accts.is_default(a) and accts.resolve_dir(a) == folder:
-            return a["id"]
-    return None
+            return claude.observation_path(a["id"])
+    record = read_json(claude_home_path())
+    home = record.get("dir") if isinstance(record, dict) else None
+    # No record: no watcher has run here yet, so this environment's folder is all "default" can mean.
+    return claude.observation_path() if home is None or folder == home else None
 
 
 def _opt(args, name):
@@ -653,8 +695,12 @@ def accounts_cmd(args):
             return 1
         is_def = folder == os.path.realpath(accts.default_dir(provider))
         label = "" if is_def else accts.folder_label(folder, provider)
-        name = (_opt(args, "--name") or "").strip() or label or accts.DEFAULT_NAME[provider]
-        color = _opt(args, "--color") or accts.DEFAULT_COLOR[provider]
+        # Only accounts with a login are shown anywhere, so only their names and colors are taken
+        shown = [a for a in items
+                 if accts.identity(a["provider"], accts.resolve_dir(a), accts.is_default(a))["logged_in"]]
+        name = (_opt(args, "--name") or "").strip() or accts.unique_name(
+            label or accts.DEFAULT_NAME[provider], [a["name"] for a in shown if a["provider"] == provider])
+        color = _opt(args, "--color") or accts.free_color(provider, [a["color"] for a in shown])
         if color not in accts.ACCENTS:
             print(f"error: bad_color: color must be one of {', '.join(accts.ACCENTS)}", file=sys.stderr)
             return 2

@@ -90,6 +90,26 @@ def folder_label(folder, provider):
     return base
 
 
+def free_color(provider, used):
+    """The accent of a new account: the provider's default, else the first one no account uses, else
+    the least used. Red and yellow come late (they read as warnings), the other provider's default last."""
+    order = [DEFAULT_COLOR[provider], "blue", "purple", "green", "pink", "yellow", "red"]
+    order += [c for c in ACCENTS if c not in order]
+    return min(order, key=used.count)
+
+
+def unique_name(name, taken):
+    """`name`, or `name 2`, `name 3`… if another account already has it (ignoring case)."""
+    name = name[:NAME_MAX]
+    seen = {t.casefold() for t in taken}
+    out, n = name, 1
+    while out.casefold() in seen:
+        n += 1
+        suffix = f" {n}"
+        out = name[:NAME_MAX - len(suffix)].rstrip() + suffix
+    return out
+
+
 def new_id(provider, _name, taken):
     # A full UUID also puts new IDs outside the old name-derived format.
     aid = f"{provider}-{uuid.uuid4().hex}"

@@ -57,12 +57,14 @@ IDLE_SCAN = 10               # with nothing running, a full scan this often (a s
 # the logs of live sessions are reread from the start (an 11 MB log takes ~0.1 s).
 _mem = {"transcripts": {}, "rollouts": {}, "touched": {}}
 _last_scan = {"at": 0.0}
+_session_dirs = {}   # live session id → the Claude folder it lives in (from the last session scan)
 
 
 def reset():
     """For tests: clear the in-memory read caches."""
     for v in _mem.values():
         v.clear()
+    _session_dirs.clear()
     _last_scan["at"] = 0.0
 
 
@@ -439,8 +441,9 @@ def claude_sessions():
     """Live Claude sessions (excluding our own token refresh process)."""
     out = []
     probe = probe_dir()
-    files = [(aid, f) for aid, d in claude_dirs() for f in glob.glob(os.path.join(d, "sessions", "*.json"))]
-    for aid, f in files:
+    _session_dirs.clear()
+    files = [(aid, d, f) for aid, d in claude_dirs() for f in glob.glob(os.path.join(d, "sessions", "*.json"))]
+    for aid, folder, f in files:
         r = read_json(f)
         if not isinstance(r, dict):
             continue
@@ -456,6 +459,7 @@ def claude_sessions():
                 args = [a.decode(errors="replace") for a in fh.read().split(b"\0") if a]
         except OSError:
             args = []
+        _session_dirs[sid] = folder
         out.append({"pid": pid, "sid": sid, "account": aid, "args": args,
                     "status": r.get("status"), "name": r.get("name"),
                     "kind": r.get("kind"), "entrypoint": r.get("entrypoint"), "cwd": r.get("cwd"),
@@ -465,9 +469,18 @@ def claude_sessions():
 
 
 def find_claude_transcript(sid):
+    """The session's own folder first; the other accounts' are searched only if it is not there."""
+    own = _session_dirs.get(sid)
+    if own:
+        hits = glob.glob(os.path.join(own, "projects", "*", f"{sid}.jsonl"))
+        if hits:
+            return hits[0]
     for _, d in claude_dirs():        # session ids are unique across accounts
+        if d == own:
+            continue
         hits = glob.glob(os.path.join(d, "projects", "*", f"{sid}.jsonl"))
         if hits:
+            _session_dirs[sid] = d    # its subagents are beside this log
             return hits[0]
     return None
 
@@ -475,7 +488,8 @@ def find_claude_transcript(sid):
 def claude_subagents(sid):
     """→ [(agent_id, meta, transcript_path)] the subagents of this session."""
     out = []
-    metas = [m for _, d in claude_dirs()
+    own = _session_dirs.get(sid)
+    metas = [m for d in ([own] if own else [d for _, d in claude_dirs()])
              for m in glob.glob(os.path.join(d, "projects", "*", sid, "subagents", "agent-*.meta.json"))]
     for m in metas:
         meta = read_json(m)
@@ -574,9 +588,7 @@ def _codex_account(path, pid, deps):
     # folders() supplies a legacy default when the provider is absent from the account list.
     folders = accounts.folders("codex", items) if items else []
     if not home:
-        # Read and without CODEX_HOME: Codex uses ~/.codex, assumed only with a single followed folder.
-        if len(folders) != 1:
-            return None
+        # Read and without CODEX_HOME: Codex uses ~/.codex; only an account of exactly that folder matches.
         home = os.path.expanduser("~/.codex")
     return _most_specific_owner(home, folders, exact=True)
 

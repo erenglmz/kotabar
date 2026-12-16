@@ -318,6 +318,12 @@ def collect(store, deps=None, force=False):
         _state.update(pending=False, last_scan=time.time())
         return store
     by, ids = store["accounts"], [aid for aid, _ in items]
+    if "resubscribed_by" not in store:
+        # A day recorded before it was kept per account belongs to the primary account of that time
+        owner = (store.get("combined") or ids)[0]
+        if store.get("resubscribed"):
+            by.setdefault(owner, {})["resubscribed"] = store["resubscribed"]
+        store["resubscribed_by"] = owner
     left, pending_any, dirty = ROUND_BUDGET, False, False
     for aid, folder in items:
         paths = transcripts(folder)
@@ -338,9 +344,19 @@ def collect(store, deps=None, force=False):
         del by[aid]                      # a removed account no longer counts
     if dirty or store.get("combined") != ids:
         combine(store, ids)
-        _, resub = subscription((by.get(ids[0]) or {}).get("days") or {}, local_day(time.time()))
-        if resub and resub > (store.get("resubscribed") or ""):
-            store["resubscribed"] = resub   # persisted: the period stays known even if that day's log is pruned
+        today = local_day(time.time())
+        for aid in ids:
+            rec = by.get(aid) or {}
+            _, resub = subscription(rec.get("days") or {}, today)
+            if resub and resub > (rec.get("resubscribed") or ""):
+                rec["resubscribed"] = resub   # persisted: known even after that day's log is pruned
+        # The billing period is the primary account's: another account's day must not stay behind
+        store["resubscribed_by"] = ids[0]
+        resub = (by.get(ids[0]) or {}).get("resubscribed")
+        if resub:
+            store["resubscribed"] = resub
+        else:
+            store.pop("resubscribed", None)
     _state.update(pending=pending_any, last_scan=time.time())
     store["complete"] = not pending_any  # totals may be incomplete until the first scan finishes
     return store
