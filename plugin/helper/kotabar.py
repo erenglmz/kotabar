@@ -89,7 +89,15 @@ def set_config(disabled=None):
     new = dict(cfg)
     new.pop("renewal_day", None)     # old manual renewal day setting (the period is automatic now)
     if disabled is not None:
-        new["disabled"] = sorted(accts.clean_disabled(disabled))
+        wanted = sorted(accts.clean_disabled(disabled))
+        # The plugin no longer has per-provider switches and starts the watcher with an empty list.
+        # A provider an older version turned off is carried over as its accounts turned off, so the
+        # user's "never query it" choice survives and can be undone per account in Settings.
+        dropped = set(accts.clean_disabled(cfg.get("disabled", ()))) - set(wanted)
+        if dropped:
+            new["accounts"] = [dict(a, enabled=False) if a["provider"] in dropped else a
+                               for a in accts.from_config(cfg)]
+        new["disabled"] = wanted
     if new != cfg or not os.path.exists(config_path()):
         write_json(config_path(), new)
 
@@ -215,8 +223,9 @@ def _stat_key(path):
 
 def _usage_grid(now):
     """Usage grid: Claude Code activity per billing period. Hidden when Claude is disabled
-    in the settings; None if it cannot be computed (the rest of the state is unaffected)."""
-    if "claude" in disabled_providers():
+    or every Claude account is turned off; None if it cannot be computed (the rest of the state is unaffected)."""
+    off = disabled_providers()
+    if "claude" in off or not any(a["enabled"] and a["provider"] == "claude" for a in account_list()):
         return None
     # The grid only changes with the activity record, the day and the Claude Code profile; the state
     # is rebuilt every round, so the grid is rebuilt only when one of them changes.

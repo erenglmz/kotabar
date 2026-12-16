@@ -55,6 +55,12 @@ class GridCacheTests(unittest.TestCase):
             json.dump({"days": {"2026-12-01": {"tokens": tokens, "responses": 1}}, "since": "2026-11-20"}, fh)
         os.utime(path, (mtime, mtime))
 
+    def test_grid_hidden_when_every_claude_account_is_off(self):
+        now = time.time()
+        self.write_activity(100, now - 60)
+        kotabar.save_accounts([dict(a, enabled=a["provider"] != "claude") for a in kotabar.account_list()])
+        self.assertIsNone(kotabar._usage_grid(now))
+
     def test_grid_rebuilt_only_when_activity_changes(self):
         now = time.time()
         self.write_activity(100, now - 60)

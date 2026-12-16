@@ -171,7 +171,20 @@ class E2E(unittest.TestCase):
         st = json.loads(self.run_cmd("json").stdout)            # the other commands obey the setting too
         self.assertEqual(st["providers"], [])
         self.assertIn("disabled: codex", self.run_cmd("status").stdout)
-        # Re-enabled (the plugin starts with an empty --disable)
+        # The plugin now always starts with an empty --disable: the old provider switch is carried
+        # over as the provider's accounts turned off, so Codex is still never queried.
+        p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch", "--disable", ""], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(3)
+        p.terminate()
+        p.communicate(timeout=5)
+        st = json.loads(self.run_cmd("json").stdout)
+        self.assertEqual(st["providers"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "kotabar", "codex.json")))
+        accounts = json.loads(self.run_cmd("accounts", "--json").stdout)["accounts"]
+        self.assertEqual([a["enabled"] for a in accounts if a["provider"] == "codex"], [False])
+        # Turned back on per account in Settings
+        self.run_cmd("accounts", "set", "codex", "--enabled", "true")
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch", "--disable", ""], env=self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(3)

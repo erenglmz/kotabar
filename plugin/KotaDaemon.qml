@@ -16,8 +16,8 @@ Item {
 
     // Which accounts are followed or turned off is the helper's account list (Settings → Accounts).
     // The old per-provider switches ("claudeEnabled", "codexEnabled") are gone and their saved values
-    // are never read; the empty `--disable` also clears the provider list an earlier start wrote into
-    // the helper's config, so a switch left off can no longer hide a provider.
+    // are never read. The empty `--disable` clears the provider list an earlier start wrote into the
+    // helper's config; the helper carries a provider on that list over as its accounts turned off.
     property var lastState: null
 
     function publish(state) {

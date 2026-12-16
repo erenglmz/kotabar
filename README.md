@@ -45,7 +45,7 @@ Then enable **kotabar** under Settings → Plugins and add the widget to your ba
 
 Settings → Plugins → kotabar, in cards:
 
-- **Accounts**: the Claude Code and Codex logins kotabar follows. Each account has its own switch; an account that is off disappears from the bar and the panel, and no request is ever sent for it (including token refresh and `codex app-server`). Agent tracking is not affected. (Older versions had one Claude and one Codex switch; their saved values are ignored.)
+- **Accounts**: the Claude Code and Codex logins kotabar follows. Each account has its own switch; an account that is off disappears from the bar and the panel, and no request is ever sent for it (including token refresh and `codex app-server`). Agent tracking is not affected. (Older versions had one Claude and one Codex switch; a provider switched off there stays off, with each of its accounts turned off.)
 - **Bar**: hide accounts whose 5-hour and weekly use are both 0% or unknown (off by default; an account with a running agent stays), color the logo of an account with a running agent in the theme color (on by default), and with several accounts of one provider show the first letter of each account's name beside its logo (off by default). **Accounts on the bar** switches single accounts on or off for the bar only.
 - **Tabs**: the panel's tabs, their order and position.
 
