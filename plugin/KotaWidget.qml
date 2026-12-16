@@ -239,6 +239,12 @@ PluginComponent {
         return shownProviders().some(p => p.id === id);
     }
 
+    // Kept off the bar on purpose (switched off in the settings, or unused): a running agent of such a
+    // provider does not put a logo of its own on the bar either
+    function providerHiddenOnPurpose(id) {
+        return providers.some(p => p.id === id && barHidden(p));
+    }
+
     // Agent counter (agents card): single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
     // A Claude session under another session (an orchestration worker) is a worker, not a lead.
     function agentLeads(running) {
@@ -302,8 +308,39 @@ PluginComponent {
         return session.concat(weekly.filter(w => w.percent >= critAt));
     }
 
+    // Settings → Bar (the plugin's data): accounts switched off, unused accounts hidden, the busy logo's
+    // color, the account marks. All default to the bar as it always was.
+    //   "barHidden"      [account id]: accounts not shown on the bar
+    //   "barHideUnused"  bool: hide an account whose 5-hour and weekly use are 0% or unknown
+    //   "barBusyColor"   bool: the logo of an account with a running agent takes the theme color
+    //   "barAccountMark" bool: with several accounts of a provider, each shows its mark beside the logo
+    property var barHiddenIds: KotaBar.cleanHiddenIds(loadData("barHidden", []))
+    property bool barHideUnused: loadData("barHideUnused", false) === true
+    property bool barBusyColor: loadData("barBusyColor", true) !== false
+    property bool barAccountMark: loadData("barAccountMark", false) === true
+
+    function readBarSettings() {
+        barHiddenIds = KotaBar.cleanHiddenIds(loadData("barHidden", []));
+        barHideUnused = loadData("barHideUnused", false) === true;
+        barBusyColor = loadData("barBusyColor", true) !== false;
+        barAccountMark = loadData("barAccountMark", false) === true;
+    }
+
+    function barHidden(p) {
+        return KotaBar.hiddenFromBar(p, barHiddenIds, barHideUnused, agRunning > 0 && accountBusy(p));
+    }
+
+    // The mark beside an account's logo ("" when marks are off or the provider has one account)
+    function barMark(p) {
+        if (!barAccountMark || !p || !multiAccount(p.id))
+            return "";
+        const group = providers.filter(x => x.id === p.id);
+        const marks = KotaBar.accountMarks(group.map(x => x.account && x.account.name ? x.account.name : x.name));
+        return marks[group.findIndex(x => accountId(x) === accountId(p))] || "";
+    }
+
     function shownProviders() {
-        return providers.filter(p => barWindows(p).length > 0);
+        return providers.filter(p => barWindows(p).length > 0 && !barHidden(p));
     }
 
     function levelColor(p, w, normal) {
@@ -539,11 +576,13 @@ PluginComponent {
     component Logo: DSVGIcon {
         id: logo
         property string which
-        // While that provider's agent runs, the logo gently pulses in the theme's accent color
+        // While that account's agent runs, the logo gently pulses, and (Settings → Bar) takes the
+        // theme's accent color
         property bool pulsing: false
+        property bool accentWhenBusy: root.barBusyColor
         property var tint: null            // the account's color when a provider has several accounts
         source: root.logoFor(which)
-        colorOverride: tint ? tint : (pulsing ? Theme.primary : Theme.widgetIconColor)
+        colorOverride: tint ? tint : (pulsing && accentWhenBusy ? Theme.primary : Theme.widgetIconColor)
         asynchronous: false
 
         SequentialAnimation on opacity {
@@ -600,11 +639,25 @@ PluginComponent {
                     spacing: Theme.spacingXS
                     anchors.verticalCenter: parent.verticalCenter
 
-                    Logo {
-                        which: group.prov ? group.prov.id : ""
-                        pulsing: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
-                        size: root.iconSize
+                    // Logo, and with several accounts of one provider (Settings → Bar) the account's mark
+                    Row {
+                        spacing: Theme.spacingXXS
                         anchors.verticalCenter: parent.verticalCenter
+
+                        Logo {
+                            which: group.prov ? group.prov.id : ""
+                            pulsing: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
+                            size: root.iconSize
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        StyledText {
+                            visible: text !== ""
+                            text: root.barMark(group.prov)
+                            color: Theme.widgetTextColor
+                            font.pixelSize: root.textSize
+                            font.weight: Theme.fontWeightMedium
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
                     }
                     // Weekly limit critical: the time left until it resets, in place of the percentages
                     StyledText {
@@ -645,7 +698,7 @@ PluginComponent {
             // The chip is hidden when it has nothing to show, so it leaves no spacing behind.
             Row {
                 id: agentChip
-                readonly property var offBar: root.agRunning > 0 ? ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id)) : []
+                readonly property var offBar: root.agRunning > 0 ? ["claude", "codex"].filter(id => root.providerBusy(id) && !root.providerShown(id) && !root.providerHiddenOnPurpose(id)) : []
                 visible: offBar.length > 0
                 spacing: Theme.spacingXS
                 anchors.verticalCenter: parent.verticalCenter
@@ -692,6 +745,15 @@ PluginComponent {
                         which: vgroup.prov ? vgroup.prov.id : ""
                         pulsing: root.agRunning > 0 && !!vgroup.prov && root.accountBusy(vgroup.prov)
                         size: root.iconSize
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                    // The account's mark under its logo (Settings → Bar)
+                    StyledText {
+                        visible: text !== ""
+                        text: root.barMark(vgroup.prov)
+                        color: Theme.widgetTextColor
+                        font.pixelSize: root.textSize
+                        font.weight: Theme.fontWeightMedium
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     // Weekly limit critical: the time left, one unit per line to stay narrow
@@ -1005,6 +1067,7 @@ PluginComponent {
             root.tabsSetting = root.readTabs();
             root.tabPosition = root.readTabPosition();
             root.tabsEvenlySpaced = root.loadData("tabsEvenlySpaced", true) !== false;
+            root.readBarSettings();
             root.tabLayouts = root.readTabLayouts();
             root.panelSizes = root.readPanelSizes();
         }

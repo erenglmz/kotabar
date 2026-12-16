@@ -13,45 +13,11 @@ Item {
 
     readonly property string helperPath: Qt.resolvedUrl("helper/kotabar.py").toString().replace("file://", "")
     property int restarts: 0
-    property bool reconfiguring: false
 
-    // Settings → Plugins → kotabar: a disabled provider is passed to the helper with `--disable`
-    // (neither queried nor shown). When the setting changes the helper restarts with it.
-    property string disabled: readDisabled()
-
-    function setting(key) {
-        const svc = pluginService || PluginService;
-        return svc.loadPluginData(pluginId, key, true) !== false;
-    }
-
-    function readDisabled() {
-        const off = [];
-        if (!setting("claudeEnabled"))
-            off.push("claude");
-        if (!setting("codexEnabled"))
-            off.push("codex");
-        return off.join(",");
-    }
-
-    Connections {
-        target: root.pluginService || PluginService
-        function onPluginDataChanged(changedId) {
-            if (changedId !== root.pluginId)
-                return;
-            const next = root.readDisabled();
-            if (next === root.disabled)
-                return;
-            root.disabled = next;
-            if (watcher.running) {
-                root.reconfiguring = true;
-                watcher.running = false;   // onExited starts it again right away with the new command
-            } else {
-                restartTimer.stop();
-                watcher.running = true;
-            }
-        }
-    }
-
+    // Which accounts are followed or turned off is the helper's account list (Settings → Accounts).
+    // The old per-provider switches ("claudeEnabled", "codexEnabled") are gone and their saved values
+    // are never read; the empty `--disable` also clears the provider list an earlier start wrote into
+    // the helper's config, so a switch left off can no longer hide a provider.
     property var lastState: null
 
     function publish(state) {
@@ -77,7 +43,7 @@ Item {
 
     Process {
         id: watcher
-        command: ["python3", "-I", root.helperPath, "watch", "--disable", root.disabled]
+        command: ["python3", "-I", root.helperPath, "watch", "--disable", ""]
         running: true
 
         stdout: SplitParser {
@@ -96,11 +62,6 @@ Item {
 
         // Restart the helper if it dies; back off when it keeps dying (at most 5 min).
         onExited: (code, status) => {
-            if (root.reconfiguring) {
-                root.reconfiguring = false;
-                watcher.running = true;
-                return;
-            }
             console.warn("kotaBar: watcher exited, code", code);
             root.publishHelperDown();
             restartTimer.interval = Math.min(300000, 5000 * Math.pow(2, root.restarts));

@@ -5,12 +5,6 @@
     "kotabar %1": {
         "kotabar %1": "kotabar %1"
     },
-    "Show and query the Claude quota": {
-        "Show and query the Claude quota": "Claude kotasını göster ve sorgula"
-    },
-    "Show and query the Codex (ChatGPT) quota": {
-        "Show and query the Codex (ChatGPT) quota": "Codex (ChatGPT) kotasını göster ve sorgula"
-    },
     "+%1": {
         "+%1": "+%1"
     },
@@ -226,6 +220,36 @@
     },
     "Add": {
         "Add": "Ekle"
+    },
+    "Add an account": {
+        "Add an account": "Hesap ekle"
+    },
+    "Login folder": {
+        "Login folder": "Giriş klasörü"
+    },
+    "Bar": {
+        "Bar": "Bar"
+    },
+    "Hide unused accounts": {
+        "Hide unused accounts": "Kullanılmayan hesapları gizle"
+    },
+    "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": {
+        "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": "5 saatlik ve haftalık kullanımı sıfır olan ya da bilinmeyen hesabı gizle; çalışan agent'ı varsa gizlenmez"
+    },
+    "Color the logo while an agent runs": {
+        "Color the logo while an agent runs": "Agent çalışırken logoyu renklendir"
+    },
+    "The logo of an account with a running agent takes the theme color": {
+        "The logo of an account with a running agent takes the theme color": "Çalışan agent'ı olan hesabın logosu tema rengini alır"
+    },
+    "Tell accounts apart": {
+        "Tell accounts apart": "Hesapları ayırt et"
+    },
+    "With several accounts of one provider, show the first letter of each account's name beside its logo": {
+        "With several accounts of one provider, show the first letter of each account's name beside its logo": "Bir sağlayıcının birden çok hesabı varsa her hesabın adının ilk harfini logosunun yanında göster"
+    },
+    "Accounts on the bar": {
+        "Accounts on the bar": "Barda görünen hesaplar"
     },
     "Another login folder, e.g. ~/.claude-work": {
         "Another login folder, e.g. ~/.claude-work": "Başka bir giriş klasörü, ör. ~/.claude-is"

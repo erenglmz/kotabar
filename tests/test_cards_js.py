@@ -364,6 +364,113 @@ class BarCriticalWeeklyTest(unittest.TestCase):
         self.assertEqual(result, ["Max", "Plus", "Pro", "Team", "", "", "", ""])
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BarAccountsTest(unittest.TestCase):
+    """Settings → Bar: which accounts the pill shows and how they are told apart."""
+
+    @staticmethod
+    def account(aid, session, weekly, **fields):
+        windows = [{"id": "session", "percent": session}, {"id": "weekly", "percent": weekly}]
+        acct = {"id": "claude", "account": {"id": aid, "name": aid}, "windows": windows}
+        acct.update(fields)
+        return acct
+
+    def hidden(self, p, hidden_ids=None, hide_unused=False, busy=False):
+        return run_js(f"""
+            console.log(JSON.stringify(hiddenFromBar({json.dumps(p)}, {json.dumps(hidden_ids)},
+                {json.dumps(hide_unused)}, {json.dumps(busy)})));
+        """, BAR)
+
+    def test_the_bar_shows_every_account_by_default(self):
+        self.assertFalse(self.hidden(self.account("main", 0, 0)))
+        self.assertFalse(self.hidden(self.account("main", 40, 10), []))
+        self.assertFalse(self.hidden(self.account("main", 40, 10), None))
+
+    def test_an_account_switched_off_is_hidden_and_the_others_stay(self):
+        main, alt = self.account("main", 40, 10), self.account("alt", 40, 10)
+        self.assertTrue(self.hidden(alt, ["alt"]))
+        self.assertFalse(self.hidden(main, ["alt"]))
+
+    def test_a_broken_saved_list_hides_nothing(self):
+        result = run_js("""
+            console.log(JSON.stringify([null, "alt", {"0": "alt"}, 5, [5, null, "", "alt", "alt"]].map(cleanHiddenIds)));
+        """, BAR)
+        self.assertEqual(result, [[], [], [], [], ["alt"]])
+
+    def test_an_account_without_account_info_is_known_by_its_provider(self):
+        p = {"id": "codex", "windows": [{"id": "session", "percent": 3}]}
+        self.assertTrue(self.hidden(p, ["codex"]))
+        self.assertFalse(self.hidden(p, ["claude"]))
+
+    def test_unused_accounts_are_hidden_only_when_asked(self):
+        idle = self.account("alt", 0, 0)
+        self.assertFalse(self.hidden(idle, [], hide_unused=False))
+        self.assertTrue(self.hidden(idle, [], hide_unused=True))
+
+    def test_unused_means_zero_or_unknown_on_both_windows(self):
+        for session, weekly in ((0, 0), (None, None), (0, None), (None, 0), (0.4, 0)):
+            self.assertTrue(self.hidden(self.account("alt", session, weekly), [], True), (session, weekly))
+        for session, weekly in ((1, 0), (0, 1), (0.6, 0), (55, 20)):
+            self.assertFalse(self.hidden(self.account("alt", session, weekly), [], True), (session, weekly))
+
+    def test_an_account_with_no_windows_is_unused(self):
+        self.assertTrue(self.hidden({"id": "codex", "windows": []}, [], True))
+        self.assertTrue(self.hidden({"id": "codex"}, [], True))
+
+    def test_an_offline_account_keeps_its_place_on_the_bar(self):
+        p = {"id": "claude", "windows": [{"id": "session", "percent": None, "offline": True}]}
+        self.assertFalse(self.hidden(p, [], True))
+
+    def test_other_windows_do_not_make_an_account_used(self):
+        p = self.account("alt", 0, 0)
+        p["windows"].append({"id": "weekly:opus", "percent": 80})
+        self.assertTrue(self.hidden(p, [], True))
+
+    def test_a_running_agent_keeps_an_unused_account_but_not_a_switched_off_one(self):
+        idle = self.account("alt", 0, 0)
+        self.assertFalse(self.hidden(idle, [], True, busy=True))
+        self.assertTrue(self.hidden(idle, ["alt"], True, busy=True))
+
+    def test_accounts_of_one_provider_get_different_marks(self):
+        def marks(*names):
+            return run_js(f"console.log(JSON.stringify(accountMarks({json.dumps(list(names))})));", BAR)
+        self.assertEqual(marks("main", "alt"), ["M", "A"])
+        self.assertEqual(marks("work", "Wasp", "home"), ["Wo", "Wa", "Ho"])
+        self.assertEqual(marks("Claude", "Claude 2"), ["C1", "C2"])
+        self.assertEqual(marks("same", "same"), ["S1", "S2"])
+        self.assertEqual(marks("öğe", "ada"), ["Ö", "A"])
+        self.assertEqual(marks("", ""), ["1", "2"])
+
+
+class BarSettingsSourceTest(unittest.TestCase):
+    """The old per-provider switches are gone: accounts have the only on/off switch."""
+
+    def source(self, name):
+        with open(os.path.join(ROOT, "plugin", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_old_provider_switches_are_never_read(self):
+        for name in ("KotaDaemon.qml", "KotaSettings.qml", "KotaWidget.qml"):
+            code = "\n".join(line for line in self.source(name).splitlines() if not line.lstrip().startswith("//"))
+            self.assertNotIn("claudeEnabled", code, name)
+            self.assertNotIn("codexEnabled", code, name)
+
+    def test_the_helper_starts_with_no_provider_disabled(self):
+        # An empty --disable also clears the list an earlier start with an off switch left in config.json
+        self.assertIn('"watch", "--disable", ""]', self.source("KotaDaemon.qml"))
+
+    def test_the_bar_settings_are_read_where_the_page_writes_them(self):
+        for key in ("barHidden", "barHideUnused", "barBusyColor", "barAccountMark"):
+            self.assertIn(f'"{key}"', self.source("KotaSettings.qml"), key)
+            self.assertIn(f'"{key}"', self.source("KotaWidget.qml"), key)
+
+    def test_the_bar_defaults_keep_todays_look(self):
+        widget = self.source("KotaWidget.qml")
+        self.assertIn('loadData("barHideUnused", false) === true', widget)
+        self.assertIn('loadData("barBusyColor", true) !== false', widget)
+        self.assertIn('loadData("barAccountMark", false) === true', widget)
+
+
 WIDGET = os.path.join(ROOT, "plugin", "KotaWidget.qml")
 # English source text in, QString.arg out: the lowest %N takes the value
 TR_STUB = """

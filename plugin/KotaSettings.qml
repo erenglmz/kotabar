@@ -9,11 +9,16 @@ import qs.Modules.Settings.Widgets
 import "KotaCards.js" as KotaCards
 import "KotaBar.js" as KotaBar
 
-// Settings → Plugins → kotabar. A disabled provider disappears from the bar and the panel; no
-// request is ever sent for it (including token refresh and app-server). Agent tracking is unaffected.
+// Settings → Plugins → kotabar, in Dux's settings look: titled cards of rows.
 //
 // Accounts: the logins kotabar follows. The list belongs to the helper (`kotabar.py accounts`, kept
 // in its config.json) so the CLI and other tools see the same list; this page only runs its commands.
+// An account turned off there is neither queried nor shown anywhere (agent tracking is unaffected).
+// This is the only on/off switch for a provider: the old "claudeEnabled" and "codexEnabled" switches
+// were dropped and their saved values are ignored (KotaDaemon.qml never reads them).
+//
+// Bar: what the bar pill shows, kept in the plugin's data ("barHidden", "barHideUnused",
+// "barBusyColor", "barAccountMark"), which the widget reads (KotaWidget.readBarSettings).
 PluginSettings {
     id: root
     pluginId: "kotaBar"
@@ -82,6 +87,14 @@ PluginSettings {
         lister.running = true;
     }
 
+    function addFolder() {
+        const folder = folderField.value.trim();
+        if (folder === "")
+            return;
+        run(["add", "auto", folder]);
+        folderField.value = "";
+    }
+
     Component.onCompleted: reload()
 
     Process {
@@ -106,18 +119,244 @@ PluginSettings {
         onExited: root.next()
     }
 
-    ToggleSetting {
-        settingKey: "claudeEnabled"
-        label: "Claude"
-        description: I18n.trFor("kotaBar", "Show and query the Claude quota")
-        defaultValue: true
+    // An account's color as a dot, the way the panel's cards and the account editor show it
+    component AccountDot: Rectangle {
+        property string slot: ""
+        property bool on: true
+        width: Theme.iconSizeSmall
+        height: width
+        radius: Theme.fullRadius(width, height)
+        color: root.accent(slot)
+        opacity: on ? 1 : SettingsMetrics.disabledOpacity
     }
 
-    ToggleSetting {
-        settingKey: "codexEnabled"
-        label: "Codex"
-        description: I18n.trFor("kotaBar", "Show and query the Codex (ChatGPT) quota")
-        defaultValue: true
+    // ---------- accounts ----------
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Accounts")
+
+        SettingsRow {
+            subtitle: I18n.trFor("kotaBar", "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.")
+        }
+
+        // Followed accounts: the switch turns an account off everywhere; the edit button opens its name and color
+        Repeater {
+            model: root.listing.accounts
+
+            SettingsRow {
+                id: row
+                required property var modelData
+                readonly property var acc: modelData
+                readonly property bool open: root.editing === acc.id
+                readonly property bool problem: !acc.logged_in || !!acc.duplicate_of
+
+                title: acc.name + "  ·  " + root.providerName(acc.provider)
+                subtitle: root.subtitle(acc)
+                titleColor: acc.enabled ? Theme.surfaceText : Theme.surfaceVariantText
+                leading: AccountDot {
+                    slot: row.acc.color
+                    on: row.acc.enabled
+                }
+
+                DActionButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "edit"
+                    tooltipText: I18n.trFor("kotaBar", "Name and color")
+                    onClicked: root.editing = row.open ? "" : row.acc.id
+                }
+                DActionButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "delete"
+                    iconColor: Theme.error
+                    tooltipText: I18n.trFor("kotaBar", "Stop following")
+                    onClicked: root.run(["remove", row.acc.id])
+                }
+                DToggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    hideText: true
+                    checked: row.acc.enabled
+                    onToggled: on => root.run(["set", row.acc.id, "--enabled", on ? "true" : "false"])
+                }
+
+                body: Column {
+                    width: parent.width
+                    spacing: Theme.spacingS
+                    visible: row.problem || row.open
+
+                    // Problems with this login
+                    StyledText {
+                        visible: row.problem
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: !row.acc.logged_in
+                              ? I18n.trFor("kotaBar", "Not logged in. Log in once in a terminal:") + "  "
+                                + (row.acc.provider === "codex" ? "CODEX_HOME=" : "CLAUDE_CONFIG_DIR=") + row.acc.path
+                                + (row.acc.provider === "codex" ? " codex" : " claude")
+                              : I18n.trFor("kotaBar", "Same login as another account; its usage would be counted twice.")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.warning
+                    }
+
+                    // Name and color editor
+                    Column {
+                        visible: row.open
+                        width: parent.width
+                        spacing: Theme.spacingS
+
+                        DTextField {
+                            width: parent.width
+                            labelText: I18n.trFor("kotaBar", "Name")
+                            text: row.acc.name
+                            maximumLength: 24
+                            onEditingFinished: {
+                                const v = text.trim();
+                                if (v !== "" && v !== row.acc.name)
+                                    root.run(["set", row.acc.id, "--name", v]);
+                            }
+                        }
+                        Row {
+                            spacing: Theme.spacingS
+                            Repeater {
+                                model: root.listing.colors
+                                Rectangle {
+                                    required property string modelData
+                                    width: Theme.iconSize
+                                    height: width
+                                    radius: Theme.fullRadius(width, height)
+                                    color: root.accent(modelData)
+                                    border.width: modelData === row.acc.color ? Theme.spacingXXS : 0
+                                    border.color: Theme.surfaceText
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.run(["set", row.acc.id, "--color", parent.modelData])
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- logins found on this computer ----------
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Found on this computer")
+        visible: root.listing.found.length > 0
+
+        Repeater {
+            model: root.listing.found
+
+            SettingsRow {
+                id: frow
+                required property var modelData
+
+                title: root.providerName(modelData.provider) + "  ·  " + (modelData.email || modelData.path)
+                subtitle: modelData.duplicate_of
+                          ? I18n.trFor("kotaBar", "Same login as another account; its usage would be counted twice.")
+                          : root.subtitle(modelData)
+                subtitleColor: modelData.duplicate_of ? Theme.warning : Theme.surfaceVariantText
+
+                DButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: I18n.trFor("kotaBar", "Add")
+                    iconName: "add"
+                    variant: "tonal"
+                    onClicked: root.run(["add", frow.modelData.provider, frow.modelData.path])
+                }
+            }
+        }
+    }
+
+    // ---------- add by folder ----------
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Add an account")
+
+        SettingsTextFieldRow {
+            id: folderField
+            text: I18n.trFor("kotaBar", "Login folder")
+            placeholderText: I18n.trFor("kotaBar", "Another login folder, e.g. ~/.claude-work")
+            description: root.failure !== ""
+                         ? root.failure
+                         : I18n.trFor("kotaBar", "To follow a second Claude subscription, log in to it once in a folder of its own:") + "  CLAUDE_CONFIG_DIR=~/.claude-second claude"
+            isError: root.failure !== ""
+            onAccepted: root.addFolder()
+
+            actions: DButton {
+                text: I18n.trFor("kotaBar", "Add")
+                iconName: "create_new_folder"
+                enabled: folderField.value.trim() !== ""
+                onClicked: root.addFolder()
+            }
+        }
+    }
+
+    // ---------- bar ----------
+    property var barHidden: KotaBar.cleanHiddenIds(loadValue("barHidden", []))
+    property bool barHideUnused: loadValue("barHideUnused", false) === true
+    property bool barBusyColor: loadValue("barBusyColor", true) !== false
+    property bool barAccountMark: loadValue("barAccountMark", false) === true
+
+    function readBar() {
+        barHidden = KotaBar.cleanHiddenIds(loadValue("barHidden", []));
+        barHideUnused = loadValue("barHideUnused", false) === true;
+        barBusyColor = loadValue("barBusyColor", true) !== false;
+        barAccountMark = loadValue("barAccountMark", false) === true;
+    }
+
+    // The accounts the bar can show: the followed ones that are turned on
+    readonly property var barAccounts: (listing.accounts || []).filter(a => a.enabled)
+
+    function setBarShown(id, shown) {
+        const rest = barHidden.filter(x => x !== id);
+        saveValue("barHidden", shown ? rest : rest.concat([id]));
+    }
+
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Bar")
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "Hide unused accounts")
+            description: I18n.trFor("kotaBar", "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running")
+            checked: root.barHideUnused
+            onToggled: checked => root.saveValue("barHideUnused", checked)
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "Color the logo while an agent runs")
+            description: I18n.trFor("kotaBar", "The logo of an account with a running agent takes the theme color")
+            checked: root.barBusyColor
+            onToggled: checked => root.saveValue("barBusyColor", checked)
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "Tell accounts apart")
+            description: I18n.trFor("kotaBar", "With several accounts of one provider, show the first letter of each account's name beside its logo")
+            checked: root.barAccountMark
+            onToggled: checked => root.saveValue("barAccountMark", checked)
+        }
+    }
+
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Accounts on the bar")
+        visible: root.barAccounts.length > 0
+
+        Repeater {
+            model: root.barAccounts
+
+            SettingsToggleRow {
+                id: barRow
+                required property var modelData
+
+                text: modelData.name
+                description: root.providerName(modelData.provider) + (modelData.email ? "  ·  " + modelData.email : "")
+                checked: root.barHidden.indexOf(modelData.id) < 0
+                leading: AccountDot {
+                    slot: barRow.modelData.color
+                }
+                onToggled: checked => root.setBarShown(modelData.id, checked)
+            }
+        }
     }
 
     // ---------- panel tabs ----------
@@ -205,12 +444,14 @@ PluginSettings {
             root.tabs = root.readTabs();
             root.tabPosition = root.readTabPosition();
             root.tabsEvenlySpaced = root.loadValue("tabsEvenlySpaced", true) !== false;
+            root.readBar();
         }
     }
     onPluginServiceChanged: {
         tabs = readTabs();
         tabPosition = readTabPosition();
         tabsEvenlySpaced = loadValue("tabsEvenlySpaced", true) !== false;
+        readBar();
     }
 
     SettingsCard {
@@ -292,266 +533,6 @@ PluginSettings {
                     onToggled: checked => root.setTabEnabled(tabRow.modelData.id, checked)
                 }
             }
-        }
-    }
-
-    Column {
-        width: parent ? parent.width : 0
-        spacing: Theme.spacingS
-        topPadding: Theme.spacingM
-
-        StyledText {
-            text: I18n.trFor("kotaBar", "Accounts")
-            font.pixelSize: Theme.fontSizeMedium
-            font.weight: Theme.fontWeightMedium
-            color: Theme.surfaceText
-        }
-        StyledText {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: I18n.trFor("kotaBar", "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.")
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
-        }
-
-        // ---------- followed accounts ----------
-        Repeater {
-            model: root.listing.accounts
-
-            StyledRect {
-                id: row
-                required property var modelData
-                readonly property var acc: modelData
-                readonly property bool open: root.editing === acc.id
-                width: parent.width
-                height: rowCol.implicitHeight + Theme.spacingM * 2
-                radius: Theme.cornerRadius
-                color: Theme.chipSurface
-
-                Column {
-                    id: rowCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.spacingM
-                    spacing: Theme.spacingS
-
-                    Item {
-                        width: parent.width
-                        height: Math.max(info.implicitHeight, actions.implicitHeight)
-
-                        Rectangle {
-                            id: dot
-                            width: Theme.iconSizeSmall
-                            height: width
-                            radius: Theme.cornerRadiusFull
-                            color: root.accent(row.acc.color)
-                            opacity: row.acc.enabled ? 1 : 0.4
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Column {
-                            id: info
-                            anchors.left: dot.right
-                            anchors.leftMargin: Theme.spacingM
-                            anchors.right: actions.left
-                            anchors.rightMargin: Theme.spacingS
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.spacingXXS
-
-                            StyledText {
-                                width: parent.width
-                                elide: Text.ElideRight
-                                text: row.acc.name + "  ·  " + root.providerName(row.acc.provider)
-                                font.pixelSize: Theme.fontSizeMedium
-                                color: row.acc.enabled ? Theme.surfaceText : Theme.surfaceVariantText
-                            }
-                            StyledText {
-                                width: parent.width
-                                elide: Text.ElideMiddle
-                                text: root.subtitle(row.acc)
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceVariantText
-                            }
-                        }
-                        Row {
-                            id: actions
-                            spacing: Theme.spacingXS
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            DIconButton {
-                                iconName: "edit"
-                                tooltipText: I18n.trFor("kotaBar", "Name and color")
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: root.editing = row.open ? "" : row.acc.id
-                            }
-                            DIconButton {
-                                iconName: "delete"
-                                tooltipText: I18n.trFor("kotaBar", "Stop following")
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: root.run(["remove", row.acc.id])
-                            }
-                            DToggle {
-                                checked: row.acc.enabled
-                                anchors.verticalCenter: parent.verticalCenter
-                                onToggled: on => root.run(["set", row.acc.id, "--enabled", on ? "true" : "false"])
-                            }
-                        }
-                    }
-
-                    // Problems with this login
-                    StyledText {
-                        visible: !row.acc.logged_in || !!row.acc.duplicate_of
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: !row.acc.logged_in
-                              ? I18n.trFor("kotaBar", "Not logged in. Log in once in a terminal:") + "  "
-                                + (row.acc.provider === "codex" ? "CODEX_HOME=" : "CLAUDE_CONFIG_DIR=") + row.acc.path
-                                + (row.acc.provider === "codex" ? " codex" : " claude")
-                              : I18n.trFor("kotaBar", "Same login as another account; its usage would be counted twice.")
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: Theme.warning
-                    }
-
-                    // Name and color editor
-                    Column {
-                        visible: row.open
-                        width: parent.width
-                        spacing: Theme.spacingS
-
-                        DTextField {
-                            width: parent.width
-                            labelText: I18n.trFor("kotaBar", "Name")
-                            text: row.acc.name
-                            maximumLength: 24
-                            onEditingFinished: {
-                                const v = text.trim();
-                                if (v !== "" && v !== row.acc.name)
-                                    root.run(["set", row.acc.id, "--name", v]);
-                            }
-                        }
-                        Row {
-                            spacing: Theme.spacingS
-                            Repeater {
-                                model: root.listing.colors
-                                Rectangle {
-                                    required property string modelData
-                                    width: Theme.iconSize
-                                    height: width
-                                    radius: Theme.cornerRadiusFull
-                                    color: root.accent(modelData)
-                                    border.width: modelData === row.acc.color ? Theme.spacingXXS : 0
-                                    border.color: Theme.surfaceText
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.run(["set", row.acc.id, "--color", parent.modelData])
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ---------- logins found on this computer ----------
-        StyledText {
-            visible: root.listing.found.length > 0
-            topPadding: Theme.spacingS
-            text: I18n.trFor("kotaBar", "Found on this computer")
-            font.pixelSize: Theme.fontSizeSmall
-            font.weight: Theme.fontWeightMedium
-            color: Theme.surfaceVariantText
-        }
-        Repeater {
-            model: root.listing.found
-
-            StyledRect {
-                id: frow
-                required property var modelData
-                width: parent.width
-                height: fcol.implicitHeight + Theme.spacingM * 2
-                radius: Theme.cornerRadius
-                color: Theme.withAlpha(Theme.chipSurface, 0.5)
-
-                Column {
-                    id: fcol
-                    anchors.left: parent.left
-                    anchors.right: addBtn.left
-                    anchors.margins: Theme.spacingM
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Theme.spacingXXS
-
-                    StyledText {
-                        width: parent.width
-                        elide: Text.ElideRight
-                        text: root.providerName(frow.modelData.provider) + "  ·  " + (frow.modelData.email || frow.modelData.path)
-                        font.pixelSize: Theme.fontSizeMedium
-                        color: Theme.surfaceText
-                    }
-                    StyledText {
-                        width: parent.width
-                        elide: Text.ElideMiddle
-                        text: frow.modelData.duplicate_of
-                              ? I18n.trFor("kotaBar", "Same login as another account; its usage would be counted twice.")
-                              : root.subtitle(frow.modelData)
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: frow.modelData.duplicate_of ? Theme.warning : Theme.surfaceVariantText
-                    }
-                }
-                DButton {
-                    id: addBtn
-                    text: I18n.trFor("kotaBar", "Add")
-                    iconName: "add"
-                    variant: "tonal"
-                    anchors.right: parent.right
-                    anchors.rightMargin: Theme.spacingM
-                    anchors.verticalCenter: parent.verticalCenter
-                    onClicked: root.run(["add", frow.modelData.provider, frow.modelData.path])
-                }
-            }
-        }
-
-        // ---------- add by folder ----------
-        Row {
-            width: parent.width
-            spacing: Theme.spacingS
-            topPadding: Theme.spacingS
-
-            DTextField {
-                id: folderField
-                width: parent.width - addFolder.width - Theme.spacingS
-                placeholderText: I18n.trFor("kotaBar", "Another login folder, e.g. ~/.claude-work")
-                onAccepted: addFolder.clicked()
-            }
-            DButton {
-                id: addFolder
-                text: I18n.trFor("kotaBar", "Add")
-                iconName: "create_new_folder"
-                enabled: folderField.text.trim() !== ""
-                anchors.verticalCenter: folderField.verticalCenter
-                onClicked: {
-                    root.run(["add", "auto", folderField.text.trim()]);
-                    folderField.text = "";
-                }
-            }
-        }
-        StyledText {
-            visible: root.failure !== ""
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: root.failure
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.error
-        }
-        StyledText {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: I18n.trFor("kotaBar", "To follow a second Claude subscription, log in to it once in a folder of its own:") + "  CLAUDE_CONFIG_DIR=~/.claude-second claude"
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
         }
     }
 }

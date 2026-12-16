@@ -41,6 +41,60 @@ function leftParts(resetMs, now) {
     return [{ "unit": "m", "value": m }];
 }
 
+// The account an entry of the state's provider list belongs to (older states carry no account).
+function accountKey(p) {
+    return p && p.account ? p.account.id : (p ? p.id : "");
+}
+
+// An account nobody has used: its 5-hour and weekly windows are each at 0% (as the bar rounds it) or
+// have no value. An offline window is not unused: its value exists, it is only withheld, and the bar
+// shows it as a dash.
+function isUnused(p) {
+    if (!p || !p.windows)
+        return true;
+    for (const w of p.windows) {
+        if (!w || (w.id !== "session" && w.id !== "weekly"))
+            continue;
+        if (w.offline)
+            return false;
+        if (typeof w.percent === "number" && Math.round(w.percent) > 0)
+            return false;
+    }
+    return true;
+}
+
+// Does the user's bar choice keep this account off the bar? `hiddenIds` are the accounts switched
+// off in the settings (anything but a list of strings counts as none); `hideUnused` hides an unused
+// account unless one of its agents is running (`busy`).
+function hiddenFromBar(p, hiddenIds, hideUnused, busy) {
+    if (!p)
+        return true;
+    if (Array.isArray(hiddenIds) && hiddenIds.indexOf(accountKey(p)) >= 0)
+        return true;
+    return hideUnused === true && !busy && isUnused(p);
+}
+
+// The saved list of accounts switched off on the bar, cleaned: strings only, each once.
+function cleanHiddenIds(value) {
+    if (!Array.isArray(value))
+        return [];
+    return value.filter((id, i) => typeof id === "string" && id !== "" && value.indexOf(id) === i);
+}
+
+// Short marks that tell the accounts of one provider apart on the bar: each name's first letter;
+// where two names start alike, the shortest start (up to three letters) that tells them all apart;
+// names that still match get their first letter and their place in the list ("C1", "C2").
+function accountMarks(names) {
+    const letters = names.map(n => Array.from(String(n === null || n === undefined ? "" : n).trim()));
+    const upper = s => s.charAt(0).toUpperCase() + s.slice(1);
+    for (let len = 1; len <= 3; len++) {
+        const marks = letters.map(l => upper(l.slice(0, len).join("")));
+        if (new Set(marks).size === marks.length)
+            return marks;
+    }
+    return letters.map((l, i) => upper(l.slice(0, 1).join("")) + (i + 1));
+}
+
 // A subscription plan as its name: the logins give a lowercase id ("max", "plus"), the interface
 // shows it capitalized ("Max", "Plus"). Anything that is not a non-empty string gives "".
 function planName(plan) {
