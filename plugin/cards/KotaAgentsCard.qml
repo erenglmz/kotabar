@@ -20,7 +20,8 @@ Card {
     readonly property var logoNode: leads[0] ?? running[0] ?? null
     readonly property string summary: !ready ? "—" : kota.agentSummary(running)
     // Nothing running: from two columns up the card says so (a one-column card keeps its "0 agents" count)
-    readonly property bool idle: ready && running.length === 0
+    // Recently finished agents are still shown, so the card is idle only when that list is empty too
+    readonly property bool idle: ready && running.length === 0 && (kota?.agFresh ?? []).length === 0
 
     tone: widgetOptions.tone ?? ""
     // The list that fills a large card has its own margins
