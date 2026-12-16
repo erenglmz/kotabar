@@ -299,10 +299,12 @@ Item {
         visible: readings.length > 0 && (allFit || contentRoom >= moreReadings.implicitHeight)
         x: Math.max(0, Math.min(chart.width - width, chart.axisWidth + area.mouseX + Theme.spacingS))
         y: Theme.spacingXS
-        width: tipCol.implicitWidth + Theme.spacingS * 2
-        height: tipCol.implicitHeight + Theme.spacingXS * 2
-        radius: Theme.cornerRadiusSmall
-        color: Theme.surfaceContainerHigh
+        // Dux's tooltip box (DTooltipV2): its surface, corner and padding. The line's color is a dot, as
+        // the line's own color is not made to be read on the tooltip's surface.
+        width: tipCol.implicitWidth + Theme.spacingM * 2
+        height: tipCol.implicitHeight + Theme.spacingS * 2
+        radius: Theme.cornerRadiusXS
+        color: Theme.tooltipSurface
         z: 2
 
         StyledText {
@@ -310,13 +312,13 @@ Item {
             visible: false
             text: "Ag"
             font.pixelSize: Theme.fontSizeSmall
-            font.weight: Font.Bold
+            font.weight: Theme.fontWeightBold
         }
 
         Column {
             id: tipCol
-            x: Theme.spacingS
-            y: Theme.spacingXS
+            x: Theme.spacingM
+            y: Theme.spacingS
             spacing: Theme.spacingXS
             Repeater {
                 model: tip.readings.slice(0, tip.shownCount)
@@ -324,18 +326,28 @@ Item {
                     required property var modelData
                     readonly property var pt: modelData.point
                     readonly property bool near: chart.hoverId === modelData.line.id
-                    readonly property real maxWidth: Math.max(0, chart.width - Theme.spacingS * 2)
+                    readonly property real maxWidth: Math.max(0, chart.width - Theme.spacingM * 2)
                     id: reading
                     opacity: chart.hoverId === "" || near ? 1 : 0.6
 
-                    StyledText {
-                        width: Math.min(implicitWidth, reading.maxWidth)
-                        height: boldProbe.implicitHeight
-                        text: [chart.kota?.pctText(reading.pt[1]), reading.modelData.line.name].filter(Boolean).join(" · ")
-                        font.pixelSize: Theme.fontSizeSmall
-                        font.weight: reading.near ? Font.Bold : Font.Normal
-                        color: reading.modelData.line.color
-                        wrapMode: Text.NoWrap
+                    Row {
+                        spacing: Theme.spacingXS
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.spacingS
+                            height: Theme.spacingS
+                            radius: Theme.fullRadius(width, height)
+                            color: reading.modelData.line.color
+                        }
+                        StyledText {
+                            width: Math.min(implicitWidth, Math.max(0, reading.maxWidth - Theme.spacingS - parent.spacing))
+                            height: boldProbe.implicitHeight
+                            text: [chart.kota?.pctText(reading.pt[1]), reading.modelData.line.name].filter(Boolean).join(" · ")
+                            font.pixelSize: Theme.fontSizeSmall
+                            font.weight: reading.near ? Theme.fontWeightBold : Theme.fontWeight
+                            color: Theme.tooltipText
+                            wrapMode: Text.NoWrap
+                        }
                     }
                     StyledText {
                         width: Math.min(implicitWidth, reading.maxWidth)
@@ -343,8 +355,8 @@ Item {
                         text: [new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm"),
                             chart.kota?.sourceName(reading.pt[3]) ?? reading.pt[3]].filter(Boolean).join(" · ")
                         font.pixelSize: Theme.fontSizeSmall
-                        font.weight: Font.Normal
-                        color: Theme.onSurfaceVariant
+                        font.weight: Theme.fontWeight
+                        color: Theme.tooltipText
                         wrapMode: Text.NoWrap
                     }
                 }
@@ -352,11 +364,11 @@ Item {
             StyledText {
                 id: moreReadings
                 visible: tip.hiddenCount > 0
-                width: Math.min(implicitWidth, Math.max(0, chart.width - Theme.spacingS * 2))
+                width: Math.min(implicitWidth, Math.max(0, chart.width - Theme.spacingM * 2))
                 text: I18n.trFor("kotaBar", "+%1").arg(tip.hiddenCount)
                 font.pixelSize: Theme.fontSizeSmall
-                font.weight: Font.Normal
-                color: Theme.onSurfaceVariant
+                font.weight: Theme.fontWeight
+                color: Theme.tooltipText
                 wrapMode: Text.NoWrap
             }
         }

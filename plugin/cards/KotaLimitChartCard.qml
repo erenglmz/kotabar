@@ -157,17 +157,16 @@ Card {
         anchors.top: parent.top
         height: visible ? Theme.buttonHeightS : 0
 
-        StyledText {
+        KotaCardHead {
             anchors.left: parent.left
             anchors.right: ranges.left
             anchors.rightMargin: Theme.spacingS
             anchors.verticalCenter: parent.verticalCenter
+            iconName: "show_chart"
             // One account: its name says whose lines these are (every account's lines are named in the legend)
-            text: card.rangeNames[card.rangeIndex] + (!card.allAccounts && card.accounts.length === 1 ? " · " + card.lines[0].name : "")
-            font.pixelSize: Theme.fontSizeLarge
-            font.weight: Theme.fontWeightMedium
-            color: card.contentColor
-            elide: Text.ElideRight
+            title: card.rangeNames[card.rangeIndex] + (!card.allAccounts && card.accounts.length === 1 ? " · " + card.lines[0].name : "")
+            accentColor: card.accentColor
+            contentColor: card.contentColor
         }
         // Short range names; the tooltip gives the full one. A month is "1mo": "m" is a minute on the bar.
         DButtonGroup {
@@ -260,7 +259,7 @@ Card {
                         visible: parent.share >= Theme.spacingS + Theme.spacingXS + Theme.fontSizeSmall + legendRow.spacing
                         Layout.preferredWidth: Theme.spacingS
                         Layout.preferredHeight: Theme.spacingS
-                        radius: width / 2
+                        radius: Theme.fullRadius(width, height)
                         color: modelData.color
                     }
                     StyledText {

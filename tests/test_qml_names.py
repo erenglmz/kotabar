@@ -70,6 +70,28 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("width: gauge.discSize", text)
         self.assertIn("height: gauge.discSize", text)
 
+    def test_font_weights_come_from_the_theme(self):
+        # Font.Medium/Bold ignore the shell's font weight setting that Theme.fontWeightMedium/Bold follow
+        bad = []
+        for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True):
+            with open(path, encoding="utf-8") as fh:
+                for number, line in enumerate(fh.read().splitlines(), 1):
+                    if re.search(r"font\.weight:\s*Font\.", line):
+                        bad.append(f"{os.path.relpath(path, PLUGIN)}:{number}")
+        self.assertEqual(bad, [])
+
+    def test_cards_with_a_title_share_one_title_row(self):
+        # The icon and title of the token, streak, model, agent and chart cards are one component, so
+        # the same element looks the same on every card
+        for name in ("KotaUsageTotalCard", "KotaUsageStreakCard", "KotaUsageModelsCard", "KotaAgentsCard",
+                     "KotaLimitChartCard"):
+            with open(os.path.join(PLUGIN, "cards", name + ".qml"), encoding="utf-8") as fh:
+                self.assertIn("KotaCardHead {", fh.read(), name)
+        with open(os.path.join(PLUGIN, "cards", "KotaCardHead.qml"), encoding="utf-8") as fh:
+            head = fh.read()
+        self.assertIn("size: Theme.iconSizeMedium", head)
+        self.assertIn("font.weight: Theme.fontWeightMedium", head)
+
     def test_the_edit_controls_add_button_has_our_own_turkish(self):
         # Dux's own "Add widget" has no Turkish: the panel binds the button's label to ours
         with open(os.path.join(PLUGIN, "KotaPanel.qml"), encoding="utf-8") as fh:

@@ -25,14 +25,25 @@ Card {
         ? UsageData.windowCells(kota.usageDays, kota.usageToday - 13, kota.usageToday + 1) : []
     readonly property bool hasRecentDays: recentDays.some(cell => cell?.state === "used" || UsageData.isIdle(cell))
     readonly property string noData: I18n.trFor("kotaBar", "No data")
+    readonly property string streakLabel: I18n.trFor("kotaBar", "Day streak")
     // While the first scan of the logs runs, older days may still add to these: shown as at least.
     readonly property string atLeast: kota?.claudeGrid?.complete === false ? "≥" : ""
 
     tone: widgetOptions.tone ?? ""
     clipContent: true
 
+    // The icon and, where there is room, the title; the figure sits at the bottom left as in Dux's MetricCard
+    KotaCardHead {
+        width: parent.width
+        iconName: "local_fire_department"
+        title: card.streakLabel
+        showTitle: card.wide
+        accentColor: card.accentColor
+        contentColor: card.contentColor
+    }
+
     Column {
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.bottom: parent.bottom
         width: parent.width
         spacing: Theme.spacingXXS
 
@@ -44,16 +55,18 @@ Card {
             font.weight: Theme.fontWeightMedium
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Theme.fontSizeSmall
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
             color: UsageData.isCount(card.streak?.current) ? card.contentColor : card.mutedColor
         }
+        // Where the title is only the icon, the unit is said under the figure
         StyledText {
             width: parent.width
-            text: I18n.trFor("kotaBar", "day streak")
+            visible: !card.wide
+            text: card.streakLabel
             font.pixelSize: Theme.fontSizeSmall
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
             color: card.mutedColor
         }
         StyledText {

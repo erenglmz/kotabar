@@ -821,7 +821,7 @@ PluginComponent {
                             text: (ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude"))
                                 + (ar.node.effort ? " · " + ar.node.effort : "")
                             font.pixelSize: Theme.fontSizeMedium
-                            font.weight: Font.Medium
+                            font.weight: Theme.fontWeightMedium
                             color: ar.done ? Theme.surfaceVariantText : Theme.surfaceText
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -874,7 +874,7 @@ PluginComponent {
 
     component SectionLabel: StyledText {
         font.pixelSize: Theme.fontSizeSmall
-        font.weight: Font.Medium
+        font.weight: Theme.fontWeightMedium
         color: Theme.surfaceVariantText
     }
 
@@ -920,14 +920,14 @@ PluginComponent {
                 spacing: Theme.spacingS
                 DIcon {
                     name: "smart_toy"
-                    size: Theme.iconSizeSmall
+                    size: Theme.iconSizeMedium
                     color: Theme.primary
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 StyledText {
                     text: I18n.trFor("kotaBar", "Agents") + (root.agRunning > 0 ? "  ·  " + I18n.trFor("kotaBar", "%1 running").arg(root.agRunning) : "")
                     font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Font.Medium
+                    font.weight: Theme.fontWeightMedium
                     color: Theme.surfaceText
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -1590,7 +1590,7 @@ PluginComponent {
                                         elide: Text.ElideRight
                                         text: detCol.n ? (detCol.n.name || root.kindLabel(detCol.n)) : ""
                                         font.pixelSize: Theme.fontSizeMedium
-                                        font.weight: Font.Medium
+                                        font.weight: Theme.fontWeightMedium
                                         color: Theme.surfaceText
                                     }
                                     StatLine {

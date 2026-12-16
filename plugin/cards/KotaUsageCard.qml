@@ -102,8 +102,17 @@ Card {
         height: DashMetrics.monthNavSize
         visible: card.grid !== null
 
-        StyledText {
+        DIcon {
+            id: headIcon
             anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            name: "calendar_view_month"
+            size: Theme.iconSizeMedium
+            color: card.accentColor
+        }
+        StyledText {
+            anchors.left: headIcon.right
+            anchors.leftMargin: Theme.spacingS
             anchors.right: nav.left
             anchors.rightMargin: Theme.spacingS
             anchors.verticalCenter: parent.verticalCenter

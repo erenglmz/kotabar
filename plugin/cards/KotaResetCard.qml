@@ -89,24 +89,26 @@ Card {
     pad: Theme.spacingM
     clipContent: true
 
-    // The second row leaves room for the account.
+    // The title row, as the other cards': the account's logo, and its name where the card is two rows
+    // tall (one row tall, the account's name is in the line under the countdown)
     Row {
         id: head
-        visible: card.tall && card.provider !== null
+        visible: card.provider !== null
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        spacing: Theme.spacingXS
+        spacing: Theme.spacingS
 
         DSVGIcon {
             id: headLogo
             anchors.verticalCenter: parent.verticalCenter
             source: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
-            size: Theme.iconSizeSmall
+            size: Theme.iconSizeMedium
             colorOverride: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
             asynchronous: false
         }
         StyledText {
+            visible: card.tall
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, head.width - headLogo.width - head.spacing)
             text: card.accountName
@@ -152,11 +154,11 @@ Card {
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
         }
-        // The window's elapsed share: Dux's meter bar, thin
+        // The window's elapsed share: Dux's meter bar, as the limit bars
         Rectangle {
             visible: card.tall && card.elapsed >= 0
             width: parent.width
-            height: Theme.spacingXS
+            height: DashMetrics.meterBarThickness
             radius: Theme.fullRadius(width, height)
             color: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
 

@@ -50,10 +50,22 @@ Card {
     tone: widgetOptions.tone ?? ""
     clipContent: true
 
+    // The icon and, where there is room, the title; the figure sits at the bottom left as in Dux's MetricCard
+    KotaCardHead {
+        id: head
+        width: parent.width
+        iconName: "functions"
+        title: card.periodLabel
+        showTitle: card.wide
+        accentColor: card.accentColor
+        contentColor: card.contentColor
+    }
+
     Column {
         id: summary
-        width: parent.width
-        y: card.showTrend ? 0 : Math.max(0, (parent.height - height) / 2)
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         spacing: Theme.spacingXXS
 
         StyledText {
@@ -65,16 +77,18 @@ Card {
             font.weight: Theme.fontWeightMedium
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Theme.fontSizeSmall
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
             color: card.total.value === null ? card.mutedColor : card.contentColor
         }
+        // Where the title is only the icon, the period is said under the figure
         StyledText {
             width: parent.width
+            visible: !card.wide
             text: card.periodLabel
             font.pixelSize: Theme.fontSizeSmall
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            horizontalAlignment: card.wide ? Text.AlignLeft : Text.AlignHCenter
             color: card.mutedColor
         }
         StyledText {
@@ -87,6 +101,7 @@ Card {
                 return I18n.trFor("kotaBar", "%1 vs previous").arg(sign + card.kota.compactTokens(Math.abs(card.difference), 1));
             }
             font.pixelSize: Theme.fontSizeSmall
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
             color: card.mutedColor
         }
@@ -97,9 +112,10 @@ Card {
         anchors.leftMargin: Theme.outlineWidthFocused
         anchors.right: parent.right
         anchors.rightMargin: Theme.outlineWidthFocused
-        anchors.bottom: parent.bottom
-        anchors.top: summary.bottom
+        anchors.top: head.bottom
         anchors.topMargin: Theme.spacingS
+        anchors.bottom: summary.top
+        anchors.bottomMargin: Theme.spacingS
         visible: card.showTrend && height > 0
         values: visible ? card.total.values : []
         curved: false

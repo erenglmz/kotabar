@@ -101,17 +101,20 @@ Card {
     // ---------- pieces ----------
 
     // The account's logo (in the account's color with several accounts) and its name
+    // As the other cards' title row (KotaCardHead): the logo is the icon. The header form is the
+    // medium icon and text with Dux's gap; the small form sits under or beside a ring.
     component AccountLine: Row {
         id: line
         property real maxWidth: 0
-        property real fontSize: Theme.fontSizeSmall
-        spacing: Theme.spacingXS
+        property bool header: false
+        readonly property real fontSize: header ? Theme.fontSizeMedium : Theme.fontSizeSmall
+        spacing: header ? Theme.spacingS : Theme.spacingXS
 
         DSVGIcon {
             id: lineLogo
             anchors.verticalCenter: parent.verticalCenter
             source: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
-            size: Theme.iconSizeSmall
+            size: line.header ? Theme.iconSizeMedium : Theme.iconSizeSmall
             colorOverride: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
             asynchronous: false
         }
@@ -339,14 +342,14 @@ Card {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeSmall)
+            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeMedium)
 
             AccountLine {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 maxWidth: parent.width - (bigAge.visible ? bigAge.width + Theme.spacingS
                     : bigAgeText.visible ? bigAgeText.width + Theme.spacingS : 0)
-                fontSize: Theme.fontSizeMedium
+                header: true
             }
             DIcon {
                 id: bigAge
@@ -436,13 +439,13 @@ Card {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeSmall)
+            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeMedium)
 
             AccountLine {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 maxWidth: parent.width - (barsState.visible ? barsState.width + Theme.spacingS : 0)
-                fontSize: Theme.fontSizeMedium
+                header: true
             }
             Row {
                 id: barsState
@@ -593,7 +596,7 @@ Card {
             visible: card.provider !== null
             anchors.horizontalCenter: parent.horizontalCenter
             maxWidth: parent.width
-            fontSize: card.wide ? Theme.fontSizeMedium : Theme.fontSizeSmall
+            header: card.wide
         }
         StyledText {
             width: parent.width

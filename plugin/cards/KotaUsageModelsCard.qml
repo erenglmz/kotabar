@@ -49,49 +49,30 @@ Card {
         return kota?.pctText(tokens / total * 100) ?? "";
     }
 
+    // The icon and the title: the detailed step names the card, a one-row card says its leading model
+    KotaCardHead {
+        id: head
+        width: parent.width
+        iconName: "stacked_bar_chart"
+        title: card.detailed || !card.models.length
+            ? (card.models.length ? I18n.trFor("kotaBar", "Model usage") : I18n.trFor("kotaBar", "Model usage: %1").arg(I18n.trFor("kotaBar", "No data")))
+            : I18n.trFor("kotaBar", "%1 · %2").arg(card.label(card.models[0])).arg(card.percent(card.models[0].tokens))
+        accentColor: card.accentColor
+        contentColor: card.models.length ? card.contentColor : card.mutedColor
+    }
+
     Column {
         width: parent.width
-        anchors.verticalCenter: parent.verticalCenter
+        // One row: the bar sits at the bottom, under the title; taller, the rows follow the title
+        y: card.detailed ? head.height + Theme.spacingS : parent.height - height
         spacing: Theme.spacingS
-
-        // The detailed step has no leading model line, so a title says what the bar is
-        Row {
-            visible: card.detailed && card.models.length > 0
-            spacing: Theme.spacingS
-
-            DIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                name: "stacked_bar_chart"
-                size: Theme.iconSizeSmall
-                color: card.accentColor
-            }
-            StyledText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: I18n.trFor("kotaBar", "Model usage")
-                font.pixelSize: Theme.fontSizeMedium
-                font.weight: Theme.fontWeightMedium
-                color: card.contentColor
-            }
-        }
-
-        StyledText {
-            width: parent.width
-            visible: !card.detailed || !card.models.length
-            text: card.models.length
-                ? I18n.trFor("kotaBar", "%1 · %2").arg(card.label(card.models[0])).arg(card.percent(card.models[0].tokens))
-                : I18n.trFor("kotaBar", "Model usage: %1").arg(I18n.trFor("kotaBar", "No data"))
-            font.pixelSize: Theme.fontSizeMedium
-            font.weight: Theme.fontWeightMedium
-            elide: Text.ElideRight
-            color: card.models.length ? card.contentColor : card.mutedColor
-        }
 
         ClippingRectangle {
             id: bar
             width: parent.width
-            height: Theme.spacingS
-            radius: Math.min(Theme.cornerRadiusS, height / 2)
-            color: Theme.withAlpha(card.contentColor, Theme.stateLayerHover)
+            height: DashMetrics.meterBarThickness
+            radius: Theme.fullRadius(width, height)
+            color: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
             visible: card.models.length > 0
 
             Row {
