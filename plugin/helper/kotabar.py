@@ -606,23 +606,27 @@ def statusline(argv):
     try:
         data = json.loads(raw or b"{}")
         rl = data.get("rate_limits") or {}
-        five, week = rl.get("five_hour") or {}, rl.get("seven_day") or {}
-        c5, c7 = five.get("used_percentage"), week.get("used_percentage")
-        if isinstance(c5, (int, float)) and isinstance(c7, (int, float)) and not (c5 == 0 and c7 == 0):
-            def reset(block):     # a number that is not plausible epoch seconds (ms, year > 2100) → unknown
-                r = block.get("resets_at")
-                return None if num(r) is not None and epoch(r) is None else r
-            obs = {"five": float(c5), "seven": float(c7), "five_reset": reset(five), "seven_reset": reset(week)}
+        obs = {}
+        for field, key in (("five_hour", "five"), ("seven_day", "seven")):
+            block = rl.get(field)
+            if not isinstance(block, dict):
+                continue
+            pct = num(block.get("used_percentage"))
+            if pct is not None and 0 <= pct <= 100:
+                obs[key] = pct
+                obs[f"{key}_reset"] = epoch(block.get("resets_at"))
+        if obs and not (obs.get("five") == obs.get("seven") == 0):
             path = _statusline_observation()
-            old = (read_json(path, {}) or {}) if path else {}
+            old = read_json(path, {}) if path else {}
             if not isinstance(old, dict):
                 old = {}
+            old.pop("epoch", None)
             # An idle session's old quota must not overwrite what the running session wrote
             older = any(
-                claude._verdict({"percent": num(old.get(k)), "resets_at": num(old.get(f"{k}_reset"))},
-                                obs[k], num(obs.get(f"{k}_reset"))) == "stale"
-                for k in ("five", "seven"))
-            if path and not older and any(old.get(k) != v for k, v in obs.items()):  # only on change: epoch = real measurement
+                claude._verdict({"percent": num(old.get(k)), "resets_at": old.get(f"{k}_reset")},
+                                obs[k], obs[f"{k}_reset"]) == "stale"
+                for k in ("five", "seven") if k in obs)
+            if path and not older and old != obs:  # only on change: epoch = real measurement
                 obs["epoch"] = int(time.time())
                 write_json(path, obs)
     except Exception:

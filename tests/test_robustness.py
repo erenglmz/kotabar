@@ -455,6 +455,27 @@ class ClaudeTimestampTests(Isolated):
             obs = json.load(fh)
         self.assertEqual((obs["five"], obs["five_reset"], obs["seven_reset"]), (31.0, None, 1795510800))
 
+    def test_statusline_round_trips_each_window_on_its_own(self):
+        path = os.environ["KOTABAR_CLAUDE_OBSERVATION"]
+        five_reset = CLAUDE_NOW + HOUR
+        seven_reset = CLAUDE_NOW + DAY
+        for field, key, window, percent, reset in (
+            ("five_hour", "five", "session", 31, five_reset),
+            ("seven_day", "seven", "weekly", 0, seven_reset),
+        ):
+            with self.subTest(window=window):
+                self.write_text(path, json.dumps({"epoch": CLAUDE_NOW - 1,
+                                                 "five": 31, "five_reset": five_reset,
+                                                 "seven": 0, "seven_reset": seven_reset}))
+                payload = json.dumps({"rate_limits": {field: {
+                    "used_percentage": percent, "resets_at": reset}}}).encode()
+                with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload))), \
+                     mock.patch.object(kotabar.time, "time", return_value=CLAUDE_NOW):
+                    self.assertEqual(kotabar.statusline(["kotabar.py", "statusline"]), 0)
+                self.assertEqual(json.loads(self.read_text(path)),
+                                 {"epoch": CLAUDE_NOW, key: percent, f"{key}_reset": reset})
+                self.assertEqual(claude.read_observation(path), {"measured_at": CLAUDE_NOW, window: (percent, reset)})
+
 
 class CodexTimestampTests(unittest.TestCase):
     def rollout_line(self, ts, pct, reset):

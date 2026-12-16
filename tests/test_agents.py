@@ -432,6 +432,20 @@ class CollectTests(Tmp):
         self.assertEqual(v["fresh_done"], [])
         self.assertNotIn("recent_done", v)
 
+    def test_invalid_seen_file_keeps_running_and_finished_agents_visible(self):
+        running = agents._node("claude", "claude:S1", started_at=NOW - 10)
+        finished = agents._node("codex", "codex:9001@42", status="done", finished_at=NOW)
+        self.store = {"running": {running["id"]: running}, "done": [finished]}
+        agents.mark_seen(NOW)
+        for value in ([1], {"seen_at": "invalid"}, {"seen_at": float("nan")}):
+            with self.subTest(seen=value):
+                with open(agents.seen_path(), "w") as fh:
+                    json.dump(value, fh)
+                view = self.view()
+                self.assertEqual(view["running_count"], 1)
+                self.assertEqual([n["id"] for n in view["tree"]], [running["id"]])
+                self.assertEqual([n["id"] for n in view["fresh_done"]], [finished["id"]])
+
     def test_codex_without_claude_parent_is_root(self):
         self.store = {}
         self.codex(9002, parent_sid=None)
@@ -941,6 +955,18 @@ class CollectTests(Tmp):
         self.assertEqual(accounts_by_id["codex:9030@42"], "codex-alt")
         self.assertEqual(accounts_by_id["codex:9031@42"], "codex-main")
         self.assertEqual(accounts_by_id["codex:9032@42"], "codex-alt")
+
+    def test_disabled_codex_account_still_owns_workers(self):
+        alternate = os.path.join(self.codex_home, "alt")
+        self.file("state/kotabar/config.json", json.dumps({"accounts": [
+            {"id": "codex", "provider": "codex"},
+            {"id": "codex-alt", "provider": "codex", "dir": alternate, "enabled": False},
+        ]}))
+        self.store = {}
+        self.codex(9030, parent_sid=None, folder=os.path.join("codex-home", "alt", "sessions"))
+        self.ephemeral_codex(9032, alternate)
+        self.assertEqual({n["id"]: n["account"] for n in self.collect()["tree"]},
+                         {"codex:9030@42": "codex-alt", "codex:9032@42": "codex-alt"})
 
     def test_unreadable_worker_environment_assumes_no_account(self):
         self.file("state/kotabar/config.json", json.dumps({"accounts": [

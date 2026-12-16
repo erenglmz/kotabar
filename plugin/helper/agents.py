@@ -76,8 +76,8 @@ def _cache(kind, path, now):
 # ---------------------------------------------------------------- helpers
 
 def claude_dirs():
-    """[(account id, folder)] of every followed Claude account (accounts.py)."""
-    return accounts.folders("claude")
+    """[(account id, folder)] of every configured Claude account."""
+    return accounts.folders("claude", include_disabled=True)
 
 
 def probe_dir():
@@ -579,14 +579,13 @@ def _most_specific_owner(path, folders, exact):
 
 def _codex_account(path, pid, deps):
     if path:
-        # Same folder list as accounts.owner (legacy default included), longest match wins.
-        return _most_specific_owner(path, accounts.folders("codex"), exact=False)
+        return _most_specific_owner(path, accounts.folders("codex", include_disabled=True), exact=False)
     home = deps.env_codex_home(pid)
     if home is UNREADABLE:
         return None  # an unread environment may hold any CODEX_HOME: no account is assumed
     items = [a for a in accounts.configured() if a["provider"] == "codex"]
     # folders() supplies a legacy default when the provider is absent from the account list.
-    folders = accounts.folders("codex", items) if items else []
+    folders = accounts.folders("codex", items, include_disabled=True) if items else []
     if not home:
         # Read and without CODEX_HOME: Codex uses ~/.codex; only an account of exactly that folder matches.
         home = os.path.expanduser("~/.codex")
@@ -988,7 +987,8 @@ def _public(n, now):
 def view(store, now=None):
     now = time.time() if now is None else now
     running = store.get("running", {})
-    seen_at = (read_json(seen_path(), {}) or {}).get("seen_at") or 0
+    seen = read_json(seen_path())
+    seen_at = (num(seen.get("seen_at")) if isinstance(seen, dict) else None) or 0
 
     nodes = {aid: _public(n, now) for aid, n in running.items()}
     parent_of = {aid: n["parent"] for aid, n in nodes.items() if n.get("parent") in nodes and n["parent"] != aid}

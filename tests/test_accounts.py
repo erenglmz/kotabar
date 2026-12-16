@@ -245,7 +245,7 @@ class TwoAccountsTest(Home):
             self.assertEqual(json.load(fh)["five"], 61.0)
         self.assertFalse(os.path.exists(os.path.join(self.root, "claude-usage.json")))   # main untouched
 
-    def test_agents_carry_their_account(self):
+    def test_claude_agents_keep_their_account_when_quota_is_disabled(self):
         claude_login(self.alt, uid="u-alt")
         added = self.run_cmd("accounts", "add", "claude", self.alt)
         self.assertEqual(added.returncode, 0, added.stderr)
@@ -257,11 +257,15 @@ class TwoAccountsTest(Home):
         self.assertEqual(self.run_cmd("refresh").returncode, 0)
         tree = json.loads(self.run_cmd("json").stdout)["agents"]["tree"]
         self.assertEqual([(n["id"], n["account"]) for n in tree], [("claude:s-alt", aid)])
-        self.run_cmd("accounts", "set", aid, "--enabled", "false")   # off: its agents are not followed
+        # Disabling quota polling leaves the account's live session in the agent tree.
+        self.assertEqual(self.run_cmd("accounts", "set", aid, "--enabled", "false").returncode, 0)
         import agents
-        for _ in range(agents.MISSING_ROUNDS):     # a vanished session is kept a few rounds (one bad read)
+        for _ in range(agents.MISSING_ROUNDS):     # outlast the grace period for a missing session
             self.assertEqual(self.run_cmd("refresh").returncode, 0)
-        self.assertEqual(json.loads(self.run_cmd("json").stdout)["agents"]["running_count"], 0)
+        state = json.loads(self.run_cmd("json").stdout)
+        self.assertNotIn(aid, [p["account"]["id"] for p in state["providers"]])
+        self.assertEqual(state["agents"]["running_count"], 1)
+        self.assertEqual([(n["id"], n["account"]) for n in state["agents"]["tree"]], [("claude:s-alt", aid)])
 
     def test_codex_log_belongs_to_its_folder(self):
         from agents import _most_specific_owner

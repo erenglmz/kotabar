@@ -29,7 +29,9 @@ RENEW_MARGIN = 240          # Claude Code only refreshes with ≤300 s left; 4 m
 RENEW_COOLDOWN = 600        # between attempts
 RENEW_RETRY_CAP = 3600      # longest wait after repeated failures for the same token
 RENEW_TIMEOUT = 30
-MIN_FETCH = 60              # min gap between requests in normal polling (as Usage4Claude; 429s come from double requests)
+# The usage endpoint returned 429 on every second request at ~1 min intervals (observed live
+# 2026-12-16). Previous readings already arrived ~121 s apart.
+MIN_FETCH = 120             # min gap between requests in normal polling
 MIN_FETCH_FORCED = 30       # minimum in a forced round (startup, wake, window reset)
 NETWORK_RETRY = 20          # retry after a network error (e.g. at startup before Wi-Fi is up)
 STALE_AFTER = 15 * 60       # a reading older than this counts as "stale"
@@ -119,7 +121,7 @@ def observation_path(account_id=None):
 
 def read_observation(path=None):
     """→ None | {"measured_at": s, "session": (%, reset|None), "weekly": (%, reset|None)}.
-    An observation that is all zeros counts as "not measured" (some writers write 0 during a 429)."""
+    Two zero values count as "not measured" (some writers write 0 during a 429)."""
     try:
         with open(path or observation_path()) as fh:
             d = json.load(fh)
@@ -135,7 +137,7 @@ def read_observation(path=None):
         pct = num(d.get(key))
         if pct is not None and 0 <= pct <= 100:
             out[wid] = (pct, epoch(d.get(f"{key}_reset")))   # an implausible reset time counts as unknown
-    if len(out) == 1 or all(out[k][0] == 0 for k in ("session", "weekly") if k in out):
+    if len(out) == 1 or (len(out) == 3 and out["session"][0] == out["weekly"][0] == 0):
         return None
     return out
 
@@ -327,17 +329,18 @@ def _verdict(old, new_pct, new_reset, *, observation_now=None):
 
     When observation_now is given, a later reset needs API confirmation until the old window expires.
 
-    Usage never goes down within a window. A lower value is an old reading: every Claude Code
-    session left open but idle reruns the status line every 5 s with its own last (old) quota
+    Usage never goes down within a window. Without a new reset, a known old reset still guards
+    against lower percentages. Every Claude Code session left open but idle reruns the status line
+    every 5 s with its own last (old) quota
     and writes it to the file with the current time (seen live 2026-12-01: 3 sessions, value 44 ↔ 39)."""
     if not old or old.get("percent") is None:
         return "newer"
     # An implausible stored reset (e.g. kept from a ms epoch) is not comparable; otherwise every
     # later value would count as "an older window" and the bad one would stick.
     o_r = epoch(old.get("resets_at"))
-    if o_r is None or new_reset is None:
+    if o_r is None:
         return "newer"
-    if abs(o_r - new_reset) <= RESET_MATCH:
+    if new_reset is None or abs(o_r - new_reset) <= RESET_MATCH:
         return "same_up" if new_pct >= old["percent"] else "stale"
     if new_reset > o_r and (observation_now is None or observation_now >= o_r):
         return "newer"
@@ -345,21 +348,21 @@ def _verdict(old, new_pct, new_reset, *, observation_now=None):
 
 
 def _monotonic_api(old_reading, windows, now):
-    """The API reading is fresh but rounding (or a status line that ran later) can leave it behind
-    the status line; usage never goes down within a window, so the highest known value in the same
-    window is kept. A kept value keeps its own source and measurement time: it is not relabelled as
-    a fresh API measurement, so the footnote and the staleness flag describe where it came from.
-    Every API window carries `source`/`measured_at` itself."""
+    """Keep the highest measured percentage within a window and the newer window across resets.
+    A kept value retains its own source and measurement time."""
     old_reading = old_reading or {}
     old = {w["id"]: w for w in old_reading.get("windows") or []}
     for w in windows:
-        w["source"], w["measured_at"] = "api", now
-        if _verdict(old.get(w["id"]), w.get("percent") or 0, w.get("resets_at")) == "stale":
-            o = old[w["id"]]
-            if abs((o.get("resets_at") or 0) - (w.get("resets_at") or 0)) <= RESET_MATCH:
-                w["percent"] = o["percent"]
-                w["source"] = o.get("source", old_reading.get("source"))
-                w["measured_at"] = o.get("measured_at", old_reading.get("measured_at"))
+        previous = old.get(w["id"])
+        reset = w["resets_at"]
+        if _verdict(previous, w["percent"], reset) != "stale":
+            w["source"], w["measured_at"] = "api", now
+            continue
+        if reset is None or previous["resets_at"] - reset > RESET_MATCH:
+            w.update(previous)
+        w["percent"] = previous["percent"]
+        w["source"] = previous.get("source", old_reading.get("source"))
+        w["measured_at"] = previous.get("measured_at", old_reading.get("measured_at"))
     return windows
 
 

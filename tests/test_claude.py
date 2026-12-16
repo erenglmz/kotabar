@@ -213,7 +213,7 @@ class CollectTests(unittest.TestCase):
     def test_fetch_floor(self):
         f = Fake(responses=[ok(), ok(), ok()])
         s = claude.collect({}, f.deps())
-        f.t += 40
+        f.t += claude.MIN_FETCH_FORCED
         claude.collect(s, f.deps())
         self.assertEqual(len(f.http_calls), 1)
         claude.collect(s, f.deps(), force=True)
@@ -248,7 +248,7 @@ class ObservationTests(unittest.TestCase):
     def test_newer_statusline_overrides_api_keeps_scoped_window(self):
         f = Fake(responses=[ok()])
         s = claude.collect({}, f.deps())
-        f.t += 40
+        f.t += claude.MIN_FETCH - 1
         f.obs = self.obs(f.t - 5, five=61.0, seven=17.0, five_reset=parse_iso("2026-11-17T02:50:00+00:00"))
         claude.collect(s, f.deps())        # rate limit: no API call, the observation is merged
         self.assertEqual(len(f.http_calls), 1)
@@ -273,6 +273,19 @@ class ObservationTests(unittest.TestCase):
             claude.collect(s, f.deps())
             self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], expect, i)
 
+    def test_statusline_without_reset_accepts_only_equal_or_higher_usage(self):
+        for percent in (53, 54, 55):
+            with self.subTest(percent=percent):
+                f = Fake(responses=[ok()])
+                store = claude.collect({}, f.deps())
+                f.t += 1
+                f.obs = self.obs(f.t, five=percent)
+                claude.collect(store, f.deps())
+                window = claude.view(store, f.t)["windows"][0]
+                expected = (54, "api", common.iso(NOW)) if percent < 54 else (percent, "statusline", common.iso(f.t))
+                self.assertEqual((window["percent"], window["source"], window["measured_at"]),
+                                 expected)
+
     def test_new_window_resets_monotonic_guard(self):
         reset = parse_iso("2026-11-17T02:50:00+00:00")
         f = Fake(responses=[ok(), (429, {}, None)])
@@ -288,6 +301,23 @@ class ObservationTests(unittest.TestCase):
         f.obs = self.obs(f.t, five=80.0, seven=17.0, five_reset=reset)              # left over from the old window
         claude.collect(s, f.deps())
         self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 3.0)
+
+    def test_api_old_window_keeps_new_statusline_window(self):
+        old_reset = NOW + claude.MIN_FETCH - 1
+        new_reset = old_reset + claude.FIVE_HOURS
+        delayed = (200, {}, {"five_hour": {"utilization": 80, "resets_at": common.iso(old_reset)}})
+        f = Fake(responses=[delayed, delayed])
+        store = claude.collect({}, f.deps())
+        f.t = old_reset
+        f.obs = self.obs(f.t, five=3, five_reset=new_reset)
+        claude.collect(store, f.deps())
+        f.t = NOW + claude.MIN_FETCH
+        claude.collect(store, f.deps())
+        self.assertEqual(len(f.http_calls), 2)
+        window, = claude.view(store, f.t)["windows"]
+        self.assertEqual((window["percent"], window["resets_at"], window["source"], window["measured_at"]),
+                         (3, common.iso(new_reset), "statusline", common.iso(old_reset)))
+        self.assertFalse(window.get("reset_passed"))
 
     def test_later_reset_requires_expired_window_or_api_confirmation(self):
         old_reset = "2026-12-16T04:00:00+03:00"
@@ -405,7 +435,7 @@ class DueTests(unittest.TestCase):
     def test_due_rules(self):
         f = Fake(responses=[ok()])
         s = claude.collect({}, f.deps())
-        self.assertEqual(claude.due(s, NOW + 10), (False, False))
+        self.assertEqual(claude.due(s, NOW + claude.MIN_FETCH - 1), (False, False))
         self.assertEqual(claude.due(s, NOW + claude.MIN_FETCH), (True, False))
         # forced query when the session window resets at 02:50
         reset = parse_iso("2026-11-17T02:50:00.495460+00:00")

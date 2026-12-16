@@ -171,14 +171,14 @@ def configured():
     return from_config(cfg if cfg is not None else {})
 
 
-def folders(provider, items=None):
-    """[(account id, folder)] of the provider's followed accounts. With no account of the provider in
-    the list at all, its default folder (agent tracking worked before accounts existed)."""
+def folders(provider, items=None, *, include_disabled=False):
+    """[(account id, folder)] of enabled accounts, or all accounts for agent discovery.
+    With no account of the provider configured, return its default folder."""
     items = configured() if items is None else items
     mine = [a for a in items if a["provider"] == provider]
     if not mine:
         return [(provider, default_dir(provider))]
-    return [(a["id"], resolve_dir(a)) for a in mine if a["enabled"]]
+    return [(a["id"], resolve_dir(a)) for a in mine if include_disabled or a["enabled"]]
 
 
 # ---------------------------------------------------------------- identity (read-only)
