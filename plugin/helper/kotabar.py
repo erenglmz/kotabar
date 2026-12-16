@@ -546,8 +546,9 @@ def status():
             if w.get("source") != src:
                 extra += f"  ({w.get('source')})"
             print(f"  {w['label']:<8} {pct:>5}   {extra}")
-        if p.get("error"):
-            print(f"  ! {p['error']['message']}")
+        err = p.get("error") or p.get("last_error")
+        if err:
+            print(f"  ! {err['message']}")
         if p.get("retry_after"):
             print(f"  ! next attempt in {_until(p['retry_after'], now)}")
         if p.get("token_expires_at"):

@@ -289,13 +289,16 @@ class CollectTests(unittest.TestCase):
         f.t += codex.MIN_FETCH
         codex.collect(s, f.deps())
         self.assertIsNone(s["error"])
-        self.assertEqual(codex.view(s, f.t)["error"], error)
-        self.assertEqual(codex.view(s, NOW + codex.STALE_AFTER)["error"], error)
-        self.assertIsNone(codex.view(s, NOW + codex.STALE_AFTER + 1)["error"])
+        # The panel drops the error once a remote read succeeds; `status` keeps it as last_error
+        self.assertIsNone(codex.view(s, f.t)["error"])
+        self.assertEqual(codex.view(s, f.t)["last_error"], error)
+        self.assertEqual(codex.view(s, NOW + codex.STALE_AFTER)["last_error"], error)
+        self.assertIsNone(codex.view(s, NOW + codex.STALE_AFTER + 1)["last_error"])
 
         f.t += codex.MIN_FETCH
         codex.collect(s, f.deps())
         self.assertEqual(s["last_error"], {"code": "bad_response", "at": f.t, "detail": "HTTP 503"})
+        self.assertEqual(codex.view(s, f.t)["error"]["detail"], "HTTP 503")   # a failure after it shows again
 
     def test_status_prints_last_http_error_after_fallback_succeeds(self):
         f = Fake(responses=[(500, {}, None)], app=load("app_server_ok.json"))
@@ -303,6 +306,7 @@ class CollectTests(unittest.TestCase):
         self.assertIsNone(s["error"])
         provider = codex.view(s, f.t)
         self.assertEqual(provider["status"], "ok")
+        self.assertIsNone(provider["error"])         # the panel shows no error after the fallback worked
         out = io.StringIO()
         with patch.object(kotabar, "build_state", return_value={"providers": [provider]}), redirect_stdout(out):
             self.assertEqual(kotabar.status(), 0)

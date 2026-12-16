@@ -501,6 +501,7 @@ def collect(store, deps=None, force=False):
                 _settle_not_started(store, remote)
                 store["reading"] = remote
                 store["error"] = None
+                store["remote_ok_at"] = now
 
     current = store.get("reading")
     # If the log file gave a newer reading it wins; when the current value also comes from the log,
@@ -595,6 +596,11 @@ def view(store, now=None):
         if detail:
             message = f"{message} ({detail})"
         error = {"code": code, "message": message, "at": iso(err["at"]), "detail": detail}
+    # The panel shows an error only until a remote read succeeds after it; the last one stays in
+    # `last_error` for `status`, where it explains a fallback or an earlier failure.
+    shown = error
+    if error and not waiting and store.get("remote_ok_at", 0) >= err["at"]:
+        shown = None
     return {
         "id": "codex",
         "name": "Codex",
@@ -607,6 +613,7 @@ def view(store, now=None):
         "limit_reached": bool(reading.get("limit_reached_at")) and full_window_open,
         "reset_credits": store.get("reset_credits"),
         "windows": windows,
-        "error": error,
+        "error": shown,
+        "last_error": error if shown is None else None,
         "retry_after": iso(store["backoff_until"]) if store.get("backoff_until", 0) > now else None,
     }
