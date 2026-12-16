@@ -182,6 +182,7 @@ FocusScope {
     function freezeDefaultPanels() {
         const was = layoutWasDefault;
         const now = {};
+        const pending = [];
         for (const id of KotaCards.TAB_IDS) {
             const saved = kota && kota.tabLayouts ? kota.tabLayouts[id] : null;
             now[id] = !Array.isArray(saved);
@@ -195,9 +196,13 @@ FocusScope {
             if (!("rows" in stored))
                 values.rows = size.rows;
             if (Object.keys(values).length > 0)
-                setPanelSize(id, values);
+                pending.push([id, values]);
         }
+        // Record the new state before saving: saving emits pluginDataChanged synchronously, which
+        // can re-enter here while the stored size is not read back yet, and must not save again.
         layoutWasDefault = now;
+        for (const [id, values] of pending)
+            setPanelSize(id, values);
     }
 
     Connections {

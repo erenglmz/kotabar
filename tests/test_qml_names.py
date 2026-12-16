@@ -99,6 +99,21 @@ class QmlTextTests(unittest.TestCase):
         self.assertRegex(source, r'target: editControls\.actionButtons\[0\]\s+property: "label"\s+'
                                  r'value: I18n\.trFor\("kotaBar", "Add widget"\)')
 
+    def test_freezing_a_default_panel_records_its_state_before_saving(self):
+        # Saving emits pluginDataChanged synchronously and re-enters freezeDefaultPanels before the
+        # stored size is read back; if the old state is still recorded it saves again, endlessly.
+        with open(os.path.join(PLUGIN, "KotaPanel.qml"), encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index("function freezeDefaultPanels()")
+        body = source[start:source.index("\n    }\n", start)]
+        self.assertLess(body.index("layoutWasDefault = now"), body.index("setPanelSize("))
+
+    def test_the_agents_card_keeps_recently_finished_agents_when_none_run(self):
+        # The empty state replaces the agent list, so it may only show when nothing finished lately
+        with open(os.path.join(PLUGIN, "cards", "KotaAgentsCard.qml"), encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertRegex(source, r"readonly property bool idle: .*running\.length === 0 && .*agFresh")
+
 
 if __name__ == "__main__":
     unittest.main()
