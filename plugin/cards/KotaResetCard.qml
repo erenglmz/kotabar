@@ -4,6 +4,7 @@ import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
+import qs.Modules.Sysmon
 
 // The live countdown uses the measured reset time. A second row adds the account,
 // reset time and elapsed share. The tooltip carries the source and measurement age.
@@ -174,14 +175,7 @@ Card {
                 radius: parent.radius
                 color: card.stale ? Theme.surfaceVariantText : card.accentColor
 
-                Behavior on width {
-                    enabled: DashMetrics.animationsEnabled
-                    NumberAnimation {
-                        duration: DashMetrics.meterDuration
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.expressiveCurves.standard
-                    }
-                }
+                MeterBehavior on width {}
             }
         }
     }

@@ -4,9 +4,9 @@
 //
 // kotaBar's panel: Dux Dash's editable panel inside the plugin's own popout (Dux's PluginPopout).
 // What changed from DDashPopout:
-// - It is the popout's content, not a DPopout: the dash surface's own settings (surface padding for the
-//   edit chrome, input margin, hover dismiss, resize motion, minimum surface width) are bound on the
-//   plugin popout it is given (parentPopout). The plugin popout pads its content by
+// - It is the popout's content, not a DPopout: the dash surface's own settings (input margin, hover
+//   dismiss, resize motion, minimum surface width) are bound on the plugin popout it is given
+//   (parentPopout). The plugin popout pads its content by
 //   PopoutMetrics.contentPadding; the panel lays itself out on the whole surface (`surface`, reaching
 //   over that padding) so its geometry is the dash's own (DashMetrics.contentPadding around).
 // - Tabs, their order, position and spacing, the layouts and each tab's panel size come from kotaBar's
@@ -281,12 +281,6 @@ FocusScope {
     }
     Binding {
         target: root.popout
-        property: "fullHeightSurface"
-        value: true
-        when: root.popout !== null
-    }
-    Binding {
-        target: root.popout
         property: "contentHandlesKeys"
         value: true
         when: root.popout !== null
@@ -295,12 +289,6 @@ FocusScope {
         target: root.popout
         property: "closesWithSource"
         value: false
-        when: root.popout !== null
-    }
-    Binding {
-        target: root.popout
-        property: "surfacePadding"
-        value: PopoutMetrics.editOverflow * 2
         when: root.popout !== null
     }
     Binding {
@@ -331,18 +319,6 @@ FocusScope {
         target: root.popout
         property: "resizeMotion"
         value: true
-        when: root.popout !== null
-    }
-    Binding {
-        target: root.popout
-        property: "resizeCurve"
-        value: Theme.expressiveCurves.standard
-        when: root.popout !== null
-    }
-    Binding {
-        target: root.popout
-        property: "resizeDuration"
-        value: Theme.expressiveDurations.expressiveFastSpatial
         when: root.popout !== null
     }
 

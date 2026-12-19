@@ -5,6 +5,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
+import qs.Modules.Sysmon
 import "KotaUsageData.js" as UsageData
 
 Card {
@@ -123,6 +124,6 @@ Card {
         dotRadius: Theme.outlineWidthFocused
         lineColor: card.accentColor
         lineWidth: Theme.outlineWidthFocused
-        fillOpacity: DashMetrics.tileTrendFillAlpha
+        fillOpacity: MonitorMetrics.tileTrendFillAlpha
     }
 }

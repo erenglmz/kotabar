@@ -63,12 +63,35 @@ class QmlTextTests(unittest.TestCase):
         self.assertEqual([n for n, block in blocks if "wrapMode: Text.NoWrap" not in block and "text: \"└\"" not in block], [])
 
     def test_the_ring_percentage_fits_inside_the_ring(self):
-        # The text box is the gauge's inner disc: a three-digit value would otherwise run into the ring
+        # The text box is the space inside the ring stroke: a three-digit value would otherwise run into the ring
         with open(os.path.join(PLUGIN, "cards", "KotaLimitCard.qml"), encoding="utf-8") as fh:
             lines = fh.read().splitlines()
         text = next(block for _, block in object_blocks(lines, "StyledText") if "pctText(cell.win.percent)" in block)
-        self.assertIn("width: gauge.discSize", text)
-        self.assertIn("height: gauge.discSize", text)
+        self.assertIn("width: gauge.innerSize", text)
+        self.assertIn("height: gauge.innerSize", text)
+
+    def test_the_ring_uses_the_gauge_dux_still_ships(self):
+        # Dux 2.2 removed MetricGauge; a card that names it fails to load and takes the whole widget with it
+        with open(os.path.join(PLUGIN, "cards", "KotaLimitCard.qml"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(list(object_blocks(lines, "DRingGauge"))), 1)
+        offenders = []
+        for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True):
+            with open(path, encoding="utf-8") as fh:
+                if re.search(r"\bMetricGauge\s*\{", fh.read()):
+                    offenders.append(os.path.relpath(path, PLUGIN))
+        self.assertEqual(offenders, [])
+
+    def test_requires_dms_covers_the_dux_modules_it_imports(self):
+        # qs.Modules.Sysmon (MeterBehavior, MonitorMetrics) first shipped in Dux 2.2; on 2.1 the cards fail to load
+        import json
+        with open(os.path.join(PLUGIN, "plugin.json"), encoding="utf-8") as fh:
+            required = json.load(fh)["requires_dms"]
+        version = tuple(int(part) for part in re.match(r">=\s*(\d+)\.(\d+)\.(\d+)$", required).groups())
+        uses_sysmon = any("import qs.Modules.Sysmon" in open(path, encoding="utf-8").read()
+                          for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True))
+        if uses_sysmon:
+            self.assertGreaterEqual(version, (2, 2, 0))
 
     def test_font_weights_come_from_the_theme(self):
         # Font.Medium/Bold ignore the shell's font weight setting that Theme.fontWeightMedium/Bold follow

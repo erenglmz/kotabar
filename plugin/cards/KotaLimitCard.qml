@@ -4,6 +4,7 @@ import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
+import qs.Modules.Sysmon
 
 // Limit card: one account's limit windows, the account picked in the card's options (else the default
 // account). Its steps follow the size as Dux's MetricCard does (wide = two row units across, tall = two
@@ -154,7 +155,7 @@ Card {
         }
     }
 
-    // One ring (Dux's MetricGauge) with the percentage inside, its short name and, on the 2×2 step,
+    // One ring (Dux's DRingGauge) with the percentage inside, its short name and, on the 2×2 step,
     // its reset under it
     component RingCell: Column {
         id: cell
@@ -166,23 +167,23 @@ Card {
         property bool hero: false
         spacing: Theme.spacingXXS
 
-        MetricGauge {
+        DRingGauge {
             id: gauge
             anchors.horizontalCenter: parent.horizontalCenter
             width: cell.ringSize
             height: cell.ringSize
-            usage: card.known(cell.win) ? Math.max(0, Math.min(100, cell.win.percent)) / 100 : 0
+            // An unknown window keeps the empty track (a negative value would hide the whole ring).
+            value: card.known(cell.win) ? Math.max(0, Math.min(100, cell.win.percent)) / 100 : 0
             // Match the thicker gauge in Dux's BatteryPopoutContent.
             strokeWidth: Theme.spacingXS + Theme.spacingXXS
             ringColor: card.levelOf(cell.win, card.accentColor)
             trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
-            discColor: card.chipColor
 
             StyledText {
-                // The text box is the inner disc (inside the ring stroke), so "100%" shrinks to fit it
+                // The text box is the space inside the ring stroke, so "100%" shrinks to fit it
                 anchors.centerIn: parent
-                width: gauge.discSize
-                height: gauge.discSize
+                width: gauge.innerSize
+                height: gauge.innerSize
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.NoWrap
@@ -555,14 +556,7 @@ Card {
                             radius: parent.radius
                             color: row.level
 
-                            Behavior on width {
-                                enabled: DashMetrics.animationsEnabled
-                                NumberAnimation {
-                                    duration: DashMetrics.meterDuration
-                                    easing.type: Easing.BezierSpline
-                                    easing.bezierCurve: Theme.expressiveCurves.standard
-                                }
-                            }
+                            MeterBehavior on width {}
                         }
                     }
                     StyledText {
