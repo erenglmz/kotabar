@@ -18,7 +18,7 @@ import "KotaBar.js" as KotaBar
 // were dropped and their saved values are ignored (KotaDaemon.qml never reads them).
 //
 // Bar: what the bar pill shows, kept in the plugin's data ("barHidden", "barHideUnused",
-// "barBusyColor", "barAccountMark"), which the widget reads (KotaWidget.readBarSettings).
+// "barBusyColor", "barAccountMark", "barPace"), which the widget reads (KotaWidget.readBarSettings).
 PluginSettings {
     id: root
     pluginId: "kotaBar"
@@ -296,12 +296,14 @@ PluginSettings {
     property bool barHideUnused: loadValue("barHideUnused", false) === true
     property bool barBusyColor: loadValue("barBusyColor", true) !== false
     property bool barAccountMark: loadValue("barAccountMark", false) === true
+    property bool barPace: loadValue("barPace", true) !== false
 
     function readBar() {
         barHidden = KotaBar.cleanHiddenIds(loadValue("barHidden", []));
         barHideUnused = loadValue("barHideUnused", false) === true;
         barBusyColor = loadValue("barBusyColor", true) !== false;
         barAccountMark = loadValue("barAccountMark", false) === true;
+        barPace = loadValue("barPace", true) !== false;
     }
 
     // The accounts the bar can show: the followed ones that are turned on
@@ -334,6 +336,13 @@ PluginSettings {
             description: I18n.trFor("kotaBar", "With several accounts of one provider, show the first letter of each account's name beside its logo")
             checked: root.barAccountMark
             onToggled: checked => root.saveValue("barAccountMark", checked)
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "Show pace arrows")
+            description: I18n.trFor("kotaBar", "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window")
+            checked: root.barPace
+            onToggled: checked => root.saveValue("barPace", checked)
         }
     }
 

@@ -402,6 +402,39 @@ class BarCriticalWeeklyTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BarPaceTest(unittest.TestCase):
+    # A 5-hour window measured 1 h after it began: 20% of it had passed
+    MEASURED = "2026-12-15T12:00:00Z"
+    RESET = "2026-12-15T16:00:00Z"
+
+    def pace(self, provider=None, **fields):
+        w = {"id": "session", "percent": 30, "resets_at": self.RESET, "window_seconds": 18000,
+             "measured_at": self.MEASURED}
+        w.update(fields)
+        return run_js(f"console.log(JSON.stringify(pace({json.dumps(w)}, {json.dumps(provider or {})}, 10)));", BAR)
+
+    def test_use_ten_points_ahead_of_the_time_passed_points_up(self):
+        self.assertEqual(self.pace(percent=30), "up")
+        self.assertEqual(self.pace(percent=29.9), "")
+
+    def test_use_ten_points_behind_points_down(self):
+        self.assertEqual(self.pace(percent=10), "down")
+        self.assertEqual(self.pace(percent=10.1), "")
+
+    def test_the_measurements_own_time_counts_not_the_clock(self):
+        # The provider's time stands in for a window without its own
+        self.assertEqual(self.pace({"measured_at": "2026-12-15T15:00:00Z"}, measured_at=None, percent=30), "down")
+
+    def test_no_pace_without_a_trustworthy_reading(self):
+        for fields in ({"offline": True}, {"reset_passed": True}, {"not_started": True}, {"percent": None},
+                       {"stale": True}, {"resets_at": None}, {"window_seconds": 0}, {"measured_at": None}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.pace(**fields), "")
+        self.assertEqual(self.pace({"stale": True}), "")
+        # A fresh window of a stale provider still counts
+        self.assertEqual(self.pace({"stale": True}, stale=False), "up")
+
+
 class BarAccountsTest(unittest.TestCase):
     """Settings → Bar: which accounts the pill shows and how they are told apart."""
 

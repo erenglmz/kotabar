@@ -103,3 +103,22 @@ function planName(plan) {
     const p = plan.trim();
     return p.charAt(0).toUpperCase() + p.slice(1);
 }
+
+// A window's pace: "up" when its use runs at least `margin` points ahead of the share of the window
+// that had passed when it was measured, "down" when it runs that far behind, else "". The time is
+// the measurement's own (the window's measured_at, else the provider's), never now: an old reading
+// is not compared with the clock. A withheld, estimated, stale or not yet started window, or one
+// without a known span, has no pace.
+function pace(w, p, margin) {
+    if (!w || w.offline || w.reset_passed || w.not_started || typeof w.percent !== "number")
+        return "";
+    if (w.stale === undefined ? p && p.stale : w.stale)
+        return "";
+    const end = Date.parse(w.resets_at), at = Date.parse(w.measured_at || (p && p.measured_at) || "");
+    const span = w.window_seconds * 1000;
+    if (!(span > 0) || isNaN(end) || isNaN(at))
+        return "";
+    const passed = Math.max(0, Math.min(100, (at - (end - span)) / span * 100));
+    const ahead = w.percent - passed;
+    return ahead >= margin ? "up" : ahead <= -margin ? "down" : "";
+}

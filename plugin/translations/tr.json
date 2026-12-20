@@ -466,5 +466,11 @@
     },
     "Remove tab": {
         "Remove tab": "Sekmeyi kaldır"
+    },
+    "Show pace arrows": {
+        "Show pace arrows": "Hız oklarını göster"
+    },
+    "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": {
+        "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": "Kullanım, penceresinde geçen sürenin 10 puan ya da daha fazla önündeyse (yukarı) ya da gerisindeyse (aşağı) yüzdenin yanında bir ok çıkar"
     }
 }

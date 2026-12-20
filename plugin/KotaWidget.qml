@@ -302,16 +302,21 @@ PluginComponent {
     //   "barHideUnused"  bool: hide an account whose 5-hour and weekly use are 0% or unknown
     //   "barBusyColor"   bool: the logo and percentages of a busy account take the theme color
     //   "barAccountMark" bool: with several accounts of a provider, each shows its mark beside the logo
+    //   "barPace"        bool: an arrow beside a percentage that runs ahead of or behind its window's time
     property var barHiddenIds: KotaBar.cleanHiddenIds(loadData("barHidden", []))
     property bool barHideUnused: loadData("barHideUnused", false) === true
     property bool barBusyColor: loadData("barBusyColor", true) !== false
     property bool barAccountMark: loadData("barAccountMark", false) === true
+    property bool barPace: loadData("barPace", true) !== false
+    // Points of use ahead of (or behind) the window's passed time that make a pace arrow
+    readonly property int paceMargin: 10
 
     function readBarSettings() {
         barHiddenIds = KotaBar.cleanHiddenIds(loadData("barHidden", []));
         barHideUnused = loadData("barHideUnused", false) === true;
         barBusyColor = loadData("barBusyColor", true) !== false;
         barAccountMark = loadData("barAccountMark", false) === true;
+        barPace = loadData("barPace", true) !== false;
     }
 
     function barHidden(p) {
@@ -533,6 +538,16 @@ PluginComponent {
     // ---------- small pieces ----------
 
     // Percentage: briefly glows green when it rises, then eases back to its normal color.
+    // A window's pace arrow on the bar (Settings → Bar): up when its use runs ahead of its time
+    component PaceArrow: DIcon {
+        property var prov: null
+        property var win: null
+        readonly property string pace: root.barPace ? KotaBar.pace(win, prov, root.paceMargin) : ""
+        visible: pace !== ""
+        name: pace === "up" ? "arrow_upward" : "arrow_downward"
+        size: root.textSize
+    }
+
     component Pct: NumericText {
         id: pct
         property int value: -1
@@ -674,6 +689,7 @@ PluginComponent {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Pct {
+                                id: barPct
                                 visible: !cell.countdown
                                 value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
                                 estimated: !!cell.win?.reset_passed && !cell.win?.offline
@@ -681,6 +697,13 @@ PluginComponent {
                                 // The busy color replaces only the normal color: warning, critical and stale still show.
                                 baseColor: root.levelColor(group.prov, cell.win, steady ? groupLogo.colorOverride : Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            PaceArrow {
+                                visible: pace !== "" && !cell.countdown
+                                prov: group.prov
+                                win: cell.win
+                                color: barPct.color
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             StyledText {
@@ -780,6 +803,7 @@ PluginComponent {
                             readonly property bool countdown: win?.id === "weekly" && vgroup.timeLeft.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
                             Pct {
+                                id: vbarPct
                                 visible: !vcell.countdown
                                 value: vcell.win && vcell.win.percent !== null && vcell.win.percent !== undefined ? Math.round(vcell.win.percent) : -1
                                 estimated: !!vcell.win?.reset_passed && !vcell.win?.offline
@@ -787,6 +811,13 @@ PluginComponent {
                                 // The busy color replaces only the normal color: warning, critical and stale still show.
                                 baseColor: root.levelColor(vgroup.prov, vcell.win, steady ? verticalLogo.colorOverride : Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                            PaceArrow {
+                                visible: pace !== "" && !vcell.countdown
+                                prov: vgroup.prov
+                                win: vcell.win
+                                color: vbarPct.color
                                 anchors.horizontalCenter: parent.horizontalCenter
                             }
                             // Weekly reset, one unit per line to stay narrow.
