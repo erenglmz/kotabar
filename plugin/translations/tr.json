@@ -1,10 +1,4 @@
 {
-    "kotabar": {
-        "kotabar": "kotabar"
-    },
-    "kotabar %1": {
-        "kotabar %1": "kotabar %1"
-    },
     "+%1": {
         "+%1": "+%1"
     },
@@ -239,12 +233,6 @@
     "To follow a second Claude subscription, log in to it once in a folder of its own:": {
         "To follow a second Claude subscription, log in to it once in a folder of its own:": "İkinci bir Claude aboneliğini takip etmek için ona kendi klasöründe bir kez giriş yap:"
     },
-    "Limit": {
-        "Limit": "Limit"
-    },
-    "Agent": {
-        "Agent": "Agent"
-    },
     "Usage": {
         "Usage": "Kullanım"
     },
@@ -472,5 +460,26 @@
     },
     "Days": {
         "Days": "Gün"
+    },
+    "Tab": {
+        "Tab": "Sekme"
+    },
+    "Tab options": {
+        "Tab options": "Sekme seçenekleri"
+    },
+    "Icon": {
+        "Icon": "Simge"
+    },
+    "New tab": {
+        "New tab": "Yeni sekme"
+    },
+    "Tab %1": {
+        "Tab %1": "Sekme %1"
+    },
+    "The Dashboard is always there. Add a tab with + while editing the panel.": {
+        "The Dashboard is always there. Add a tab with + while editing the panel.": "Pano hep yerinde. Paneli düzenlerken + ile sekme eklenir."
+    },
+    "Remove tab": {
+        "Remove tab": "Sekmeyi kaldır"
     }
 }

@@ -3,10 +3,12 @@
 // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 //
 // What changed: cards are instances ("limit#3") of a type; the definitions passed in are the tab's
-// allowed types ({ type, text, icon, component, w, h, minW, minH, maxW, maxH, options, tabs }), the
-// type part finds a card's definition, the whole id keys its place, selection and options. So every
-// allowed type stays addable, the add menu gives each new card its own id, and the options sheet edits
-// the one card it was opened for. The layout lives in kotaBar's plugin data (KotaWidget.tabLayouts /
+// allowed types ({ type, text, icon, component, w, h, minW, minH, maxW, maxH, options, category }), the
+// type part finds a card's definition, the whole id keys its place, selection and options. A tab holds
+// each type once (a limit card or chart once per account, KotaCardTypes.newOptionsFor), the add menu
+// and the edit panel's catalog give each new card its own id, and the options edit the one card they
+// were opened for. With Dux's docked edit panel (editSession.panel) the grid is the panel's editGrid,
+// as Dux's DashWidgetGrid: catalog, canPlace, drag in from the panel and drag back onto it to remove. The layout lives in kotaBar's plugin data (KotaWidget.tabLayouts /
 // setTabLayout), not in Dux's dashOptions. The options sheet sits on `sheetParent` (the panel), so a
 // small card or the pages' clip never cuts it. The column count follows the panel's width (as Dux's
 // overview grid follows its panel columns).
@@ -29,6 +31,9 @@ Item {
     property string tabId: ""
     property var kota: null
     property var definitions: []
+    // KotaCardTypes: newOptionsFor (what a new card starts with, or null: already on the tab)
+    property var cardTypes: null
+    property var editSession: null
     // The tab's default layout while nothing is saved (null: one card of each allowed type)
     property var defaults: null
     property bool editMode: false
@@ -50,12 +55,32 @@ Item {
     property Item sheetParent: null
     readonly property var savedLayout: kota && kota.tabLayouts ? (kota.tabLayouts[tabId] ?? null) : null
     readonly property var widgets: KotaCards.resolve(definitions, savedLayout ?? defaults)
-    // A type can be placed again while a new instance fits the panel.
-    readonly property var addable: definitions.map(spec => ({
-        spec: spec,
-        size: KotaCards.fitNewCard(widgets, columns, rowBudget, spec.type, spec,
-            {w: spec.minW, h: spec.minH}, isAvailable)
-    })).filter(candidate => candidate.size !== null)
+    // A type can be placed while the tab does not hold it yet and a new instance fits the panel.
+    readonly property var candidates: definitions.map(spec => {
+        const options = cardTypes ? cardTypes.newOptionsFor(spec, widgets) : {};
+        return {
+            spec: spec,
+            options: options,
+            size: options === null ? null : KotaCards.fitNewCard(widgets, columns, rowBudget, spec.type, spec,
+                {w: spec.minW, h: spec.minH}, isAvailable)
+        };
+    })
+    readonly property var addable: candidates.filter(candidate => candidate.size !== null)
+    // The edit panel's list (Dux's catalog): one entry per type; "added" once the tab holds all it can
+    readonly property var catalog: candidates.map(candidate => ({
+                "id": candidate.spec.type,
+                "text": candidate.spec.text,
+                "icon": candidate.spec.icon,
+                "category": candidate.spec.category ?? "limits",
+                "description": "",
+                "added": candidate.options === null
+            }))
+    readonly property var editGrid: root
+    readonly property bool panelOptions: editSession?.panel ?? false
+    readonly property var heldItem: grid.heldItem
+    readonly property point dragScenePoint: grid.dragScenePoint
+    // The grid fills this item, so its coordinates are this item's.
+    readonly property rect dragRect: grid.dragRect
     readonly property Item focusTarget: root
     readonly property Item previousFocusTarget: lastFocusEntry
     readonly property bool blocksTabNavigation: editMode || addMenu.open || optionsSheet.shown
@@ -157,14 +182,101 @@ Item {
     // card takes an account no other card shows)
     function addCard(candidate) {
         const spec = candidate.spec;
-        const item = {
+        const item = Object.assign({
             "id": KotaCards.newInstanceId(spec.type, root.widgets),
             "w": candidate.size.w,
             "h": candidate.size.h
-        };
-        if (typeof spec.initial === "function")
-            Object.assign(item, spec.initial(root.widgets));
+        }, candidate.options);
         root.save(KotaCards.resolve(root.definitions, root.widgets.concat([item])));
+    }
+
+    // ---------- the edit panel's side (Dux's DashWidgetGrid) ----------
+    function candidateFor(type) {
+        return addable.find(candidate => candidate.spec.type === type) ?? null;
+    }
+
+    function canPlace(type) {
+        return candidateFor(type) !== null;
+    }
+
+    function addEntry(type) {
+        const candidate = candidateFor(type);
+        if (!candidate)
+            return false;
+        addCard(candidate);
+        return true;
+    }
+
+    property var externalOptions: ({})
+
+    function hoverNew(type, scenePoint) {
+        const candidate = candidateFor(type);
+        if (!candidate) {
+            grid.clearExternal();
+            return false;
+        }
+        externalOptions = candidate.options;
+        return grid.hoverExternalAt({
+            "id": KotaCards.newInstanceId(type, widgets),
+            "w": candidate.size.w,
+            "h": candidate.size.h
+        }, scenePoint, DashMetrics.gridGap);
+    }
+
+    function dropNew(type) {
+        const id = grid.externalItem?.id ?? "";
+        if (KotaCards.typeOf(id) !== type)
+            return false;
+        const options = externalOptions;
+        Qt.callLater(() => {
+            const items = grid.takeExternal();
+            if (items)
+                grid.commitHandler(items.map(item => item.id === id ? Object.assign({}, item, options) : item));
+        });
+        return true;
+    }
+
+    function clearExternal() {
+        grid.clearExternal();
+    }
+
+    function hasItem(key) {
+        return widgets.some(w => w.id === key);
+    }
+
+    function optionsTarget(key) {
+        const spec = specFor(key);
+        if (!spec || !hasItem(key))
+            return null;
+        const index = () => widgets.findIndex(w => w.id === key);
+        return {
+            "kind": "widget",
+            "entryId": tabId,
+            "key": key,
+            "icon": spec.icon,
+            "text": spec.text,
+            "remove": () => save(widgets.filter(w => w.id !== key)),
+            "valueFor": k => widgets[index()]?.[k],
+            "commit": (k, value) => updateWidget(index(), {
+                    [k]: value
+                })
+        };
+    }
+
+    function selectWidget(id) {
+        if (KotaCards.optionSpecs(specFor(id)).length > 0)
+            editSession.select({
+                "kind": "widget",
+                "entryId": tabId,
+                "key": id
+            });
+    }
+
+    function requestOptions(id) {
+        if (panelOptions)
+            selectWidget(id);
+        else
+            optionsSheet.presentFor(id);
     }
 
     // From the empty tab: edit mode first (which closes any menu), then the add menu once that change
@@ -174,6 +286,9 @@ Item {
             return;
         if (!editMode)
             editRequested();
+        // The docked edit panel lists the cards itself
+        if (editSession?.panel || editSession?.dock)
+            return;
         Qt.callLater(() => {
             if (root.editMode && root.addable.length && !addMenu.open)
                 addMenu.openAt(emptyMenuAnchor);
@@ -286,6 +401,19 @@ Item {
         width: parent.width
         editMode: root.editMode
         sourceItems: root.widgets
+        dropHeight: parent?.height ?? 0
+        dragsOutside: (index, scenePoint) => root.editSession?.overDock(scenePoint) ?? false
+        // Deferred: removing now would destroy the card inside its own release handler.
+        dropHandler: (index, scenePoint) => {
+            if (!grid.heldOutside)
+                return false;
+            root.editSession.cardReturned();
+            Qt.callLater(() => {
+                root.save(root.widgets.filter((w, i) => i !== index));
+                grid.cancelInteraction();
+            });
+            return true;
+        }
         slotLayout: KotaCards.packCards(layoutItems, placementOrder, root.columns, width, DashMetrics.gridGap, DashMetrics.gridRowUnit, I18n.isRtl, id => root.specFor(id) !== null)
         commitHandler: items => {
             // kotaBar's own: a drop that would push a card below the panel's last row snaps back
@@ -315,6 +443,14 @@ Item {
                 grid: grid
                 readonly property var widget: JSON.parse(json)
                 readonly property var spec: root.specFor(widget.id)
+
+                hoverMargin: DashMetrics.gridGap / 2
+                hideOutside: true
+                selected: root.editSession?.isSelected(root.tabId, widget.id) ?? false
+                onClicked: if (root.panelOptions)
+                    root.selectWidget(widget.id)
+                onPressAndHold: if (root.panelOptions)
+                    root.selectWidget(widget.id)
 
                 readonly property Item cardItem: content.item
                 readonly property Item focusTarget: cardItem?.focusTarget ?? cardItem
@@ -402,7 +538,12 @@ Item {
                     active: root.editMode || slot.resizing
 
                     sourceComponent: DashEditChrome {
-                        visible: root.editMode
+                        id: chrome
+                        // With the edit panel a click on the card opens its options.
+                        optionsButtonAllowed: !root.panelOptions
+                        visible: root.editMode && (!root.panelOptions || slot.selected || slot.chromeActive || chrome.keyboardFocused)
+                        selected: slot.selected
+                        buttonsShown: !root.panelOptions || slot.chromeActive || chrome.buttonFocused
                         enabled: slot.interactionEnabled
                         cornerRadius: root.cardRadius
                         dragging: slot.dragging
@@ -410,7 +551,7 @@ Item {
                         hasOptions: KotaCards.optionSpecs(slot.spec).length > 0
                         sizeText: (grid.sizePreview?.index === slot.index ? grid.sizePreview.changes.w : slot.widget.w) + "×" + (grid.sizePreview?.index === slot.index ? grid.sizePreview.changes.h : slot.widget.h)
                         onRemoveRequested: root.save(root.widgets.filter((w, i) => i !== slot.index))
-                        onOptionsRequested: optionsSheet.presentFor(slot.widget.id)
+                        onOptionsRequested: root.requestOptions(slot.widget.id)
                         onResizeStarted: (px, py) => slot.startResize(px, py)
                         onResizeMoved: (px, py) => slot.resizeTo(px, py)
                         onResizeEnded: slot.finishResize()

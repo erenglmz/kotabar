@@ -10,9 +10,12 @@
 //   PopoutMetrics.contentPadding; the panel lays itself out on the whole surface (`surface`, reaching
 //   over that padding) so its geometry is the dash's own (DashMetrics.contentPadding around).
 // - Tabs, their order, position and spacing, the layouts and each tab's panel size come from kotaBar's
-//   plugin data (KotaWidget), not from DashRegistry / SettingsData. Support has a fixed page.
-// - No detail tabs, tab actions or tab options sheet (kotaBar's tabs have none). The empty state's
-//   Settings button opens kotaBar's settings page.
+//   plugin data (KotaWidget), not from DashRegistry / SettingsData. The Pano is always there; the
+//   user's own tabs are added with the tab bar's "+" while editing, and named in the edit panel.
+// - Editing docks Dux's edit panel beside the popout as Dux's own dash does (DockedEditLayout), with
+//   kotaBar's session, catalog and tab options (KotaEditSession, KotaEditPanel); without the room
+//   for it the edit strip and add menu stay (the strip's popover mode is not used).
+// - No detail tabs or tab actions. The empty state's Settings button opens kotaBar's settings page.
 // - The opening deadline (present when ready) is left to the plugin popout.
 pragma ComponentBehavior: Bound
 
@@ -21,6 +24,7 @@ import qs.Common
 import qs.Services
 import qs.DCommon.Widgets
 import qs.Widgets
+import qs.Modules.ControlCenter
 import qs.Modules.ControlCenter.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
@@ -45,20 +49,36 @@ FocusScope {
     property var panelPreview: null
 
     // ---------- tabs ----------
-    readonly property var tabEntries: kota ? kota.tabsSetting : []
-    readonly property var visibleTabIds: tabEntries.filter(t => t.enabled).map(t => t.id)
+    readonly property var visibleTabIds: kota ? kota.tabIds : [KotaCards.PANO]
     readonly property string defaultTabId: visibleTabIds[0] ?? ""
     property var focusedCards: ({})
-    readonly property bool editablePage: activeTabId !== "" && activeTabId !== "support"
+    readonly property bool editablePage: activeTabId !== ""
     readonly property string activeTabId: currentTabId
     readonly property int currentTabIndex: visibleTabIds.indexOf(currentTabId)
-    readonly property bool showTabs: visibleTabIds.length > 1 && currentTabIndex >= 0
+    // While editing with the docked panel the tab bar stays, with its "+" (a new tab) at the end
+    readonly property bool addTabShown: editMode && docked && !!kota && kota.canAddTab
+    readonly property bool showTabs: (visibleTabIds.length > 1 || addTabShown) && currentTabIndex >= 0
     readonly property bool showHeader: true
     readonly property var tabBarModel: visibleTabIds.map(id => ({
-                "icon": KotaCards.TAB_ICONS[id] ?? "dashboard",
+                "icon": root.kota ? root.kota.tabIcon(id) : KotaCards.PANO_ICON,
                 "text": root.tabText(id),
                 "action": false
-            }))
+            })).concat(addTabShown ? [{
+                    "icon": "add",
+                    "text": I18n.trFor("kotaBar", "New tab"),
+                    "action": true
+                }] : [])
+
+    // "+": the new tab opens at once with its options (name and icon) in the edit panel
+    function addTab() {
+        const id = kota ? kota.addTab() : "";
+        if (id === "")
+            return;
+        Qt.callLater(() => {
+            root.currentTabId = id;
+            root.editSession.selectPage(id);
+        });
+    }
 
     function tabText(id) {
         return kota ? kota.tabText(id) : "";
@@ -99,7 +119,9 @@ FocusScope {
     readonly property var popoutScreen: popout ? popout.screen : null
     readonly property real screenWidth: popoutScreen ? popoutScreen.width : NaN
     readonly property real screenHeight: popoutScreen ? popoutScreen.height : NaN
-    readonly property int columnCap: DashMetrics.columnCapFor(screenWidth - navigationWidth, false)
+    readonly property int baseColumnCap: DashMetrics.columnCapFor(screenWidth - navigationWidth, false)
+    // While docked the cap keeps the edit panel's room free (DockedEditLayout.cap)
+    readonly property int columnCap: dock.cap
     readonly property real editGutter: editMode ? PopoutMetrics.editOverflow : 0
     readonly property real popupWidth: panelWidthFor(panelColumnsFor(activeTabId))
     readonly property int widestPanelColumns: Math.max(DashMetrics.defaultGridColumns, ...visibleTabIds.map(id => panelColumnsFor(id)))
@@ -183,7 +205,7 @@ FocusScope {
         const was = layoutWasDefault;
         const now = {};
         const pending = [];
-        for (const id of KotaCards.TAB_IDS) {
+        for (const id of visibleTabIds) {
             const saved = kota && kota.tabLayouts ? kota.tabLayouts[id] : null;
             now[id] = !Array.isArray(saved);
             const size = was[id] && !now[id] ? cardTypes.defaultPanelFor(id) : null;
@@ -219,10 +241,59 @@ FocusScope {
         kota?.setPanelSize(id, null);
     }
 
+    // ---------- the docked edit panel (Dux's DDashPopout) ----------
+    readonly property KotaEditSession editSession: KotaEditSession {
+        kota: root.kota
+        active: root.editMode
+        pageId: root.activeTabId
+        dockGap: dock.gap
+        panel: dock.fits
+    }
+    readonly property bool docked: dock.fits
+    // Clears the panel chrome's resize grips, which reach past the body edge.
+    readonly property real dockChromeReach: PopoutMetrics.editOverflow + Theme.spacingS
+
+    DockedEditLayout {
+        id: dock
+        popout: root.popout ?? dockFallback
+        editMode: root.editMode && root.popout !== null
+        wanted: SettingsData.controlCenterEditLayout === "docked"
+        panelWidth: CcMetrics.dockedPanelWidth
+        panelGap: Math.max(CcMetrics.dockedPanelGap, root.dockChromeReach)
+        connectedPanelGap: Math.max(CcMetrics.dockedPanelConnectedGap, root.dockChromeReach)
+        minHeight: CcMetrics.dockedPanelMinHeight
+        minBodyHeight: DashMetrics.tabMinHeight + DashMetrics.contentPadding * 2 + Theme.navigationHeight + DashMetrics.contentGap
+        availableHeight: root.popout ? root.popout.maxBodyHeight : 0
+        baseCap: root.baseColumnCap
+        pickColumns: root.panelColumnsFor(root.activeTabId)
+        keepColumns: root.panelColumnsFor(root.activeTabId)
+        widthFor: columns => root.panelWidthFor(columns)
+    }
+    // DockedEditLayout reads its popout before the plugin popout is handed over
+    QtObject {
+        id: dockFallback
+        readonly property bool usesConnectedSurfaceChrome: false
+        readonly property int effectiveBarPosition: SettingsData.Top
+        readonly property real popupHeight: 0
+        readonly property real alignedX: 0
+        readonly property real alignedWidth: 0
+        readonly property real screenWidth: 0
+        function roomLeftFor(width) {
+            return 0;
+        }
+        function roomRightFor(width) {
+            return 0;
+        }
+        function alignedYFor(overTop, overBottom, height) {
+            return 0;
+        }
+    }
+
     readonly property real hostInset: PopoutMetrics.contentPadding
     readonly property real horizontalChromeHeight: verticalNavigation || !showHeader ? 0 : (showTabs ? tabBar.implicitHeight : Theme.minimumTouchTargetSize) + DashMetrics.contentGap
     readonly property real surfaceImplicitHeight: horizontalChromeHeight + pages.implicitHeight + DashMetrics.contentPadding * 2
     readonly property bool navigationFocused: tabBar.activeFocus
+    readonly property real surfaceRadius: popout ? Math.max(popout.surfaceCornerRadii.x, popout.surfaceCornerRadii.y, popout.surfaceCornerRadii.z, popout.surfaceCornerRadii.w) : Theme.cornerRadiusL
 
     readonly property bool panelResizing: panelResizer.resizing
     readonly property bool cardResizing: pages.currentItem?.cardResizing ?? false
@@ -321,6 +392,42 @@ FocusScope {
         value: true
         when: root.popout !== null
     }
+    Binding {
+        target: root.popout
+        property: "leftOverflow"
+        value: dock.leftOverflow
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "rightOverflow"
+        value: dock.rightOverflow
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "sideTopOverflow"
+        value: dock.sideTopOverflow
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "sideBottomOverflow"
+        value: dock.sideBottomOverflow
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "sideBlurItem"
+        value: root.docked && editPanelLoader.item ? editPanelLoader : null
+        when: root.popout !== null
+    }
+    Binding {
+        target: root.popout
+        property: "sideBlurRadius"
+        value: root.surfaceRadius
+        when: root.popout !== null
+    }
 
     // The tab shown and whether the panel is on screen, for KotaWidget's own timers
     Binding {
@@ -368,6 +475,12 @@ FocusScope {
             pages.currentItem?.restoreFocus?.();
     }
 
+    // Discard: back to how the panel was when editing began, and out of edit mode
+    function discardEdits() {
+        editSession.discard();
+        editMode = false;
+    }
+
     function dismissOptions() {
         pages.currentItem?.dismissOptions?.();
         editControls.cancelConfirmation();
@@ -381,8 +494,12 @@ FocusScope {
         Qt.callLater(() => root.focusInitial());
     }
 
+    // With the panel, edit mode spans tabs; its undo and Discard cover all of them.
     onActiveTabIdChanged: {
-        editMode = false;
+        if (editSession.panel)
+            panelResizer.cancel();
+        else
+            editMode = false;
         dismissOptions();
         pages.contentY = 0;
         if (presented && !navigationFocused)
@@ -446,7 +563,19 @@ FocusScope {
         tabItem: pages.currentItem
         contentScope: pages.currentHost
         contentTarget: pages.focusTarget
-        headerTargets: root.editMode ? editControls.focusTargets : [tabBar, titleIcon]
+        headerTargets: root.editMode && !root.docked ? editControls.focusTargets : [tabBar, titleIcon]
+        panelTargets: editPanelLoader.item?.focusTargets ?? []
+        panelDetailShown: (editPanelLoader.item?.menuOpen ?? false) || (editPanelLoader.item?.canGoBack ?? false)
+        canUndo: root.editSession.canUndo
+        panelResizing: root.panelResizing
+        onPanelBackRequested: {
+            if (editPanelLoader.item?.menuOpen)
+                editPanelLoader.item.closeMenu();
+            else
+                editPanelLoader.item?.back();
+        }
+        onDiscardRequested: root.discardEdits()
+        onUndoRequested: root.editSession.undo()
         tabsShown: root.showTabs
         headerEdge: root.verticalNavigation ? (root.navigationEdge === SettingsData.Right ? "right" : "left") : (root.navigationEdge === SettingsData.Bottom ? "down" : "up")
         onTabCycleRequested: direction => {
@@ -496,6 +625,44 @@ FocusScope {
             onResizeCanceled: root.panelResizer.cancel()
         }
 
+        // Dux's DDashPopout editPanelLoader: beside the body on the side DockedEditLayout picked
+        Loader {
+            id: editPanelLoader
+
+            readonly property real barInset: dock.inset
+            readonly property bool insetTop: barInset > 0 && root.effectiveBarPosition === SettingsData.Position.Top
+
+            x: dock.side === "left" ? -(width + dock.gap) : surface.width + dock.gap
+            y: {
+                if (dock.dockAbove)
+                    return surface.height - (insetTop ? 0 : barInset) - height;
+                return insetTop ? barInset : 0;
+            }
+            width: CcMetrics.dockedPanelWidth
+            height: Math.max(surface.height - barInset, CcMetrics.dockedPanelMinHeight)
+            z: CcMetrics.overlayZ
+            active: root.editMode && root.docked
+
+            sourceComponent: KotaEditPanel {
+                session: root.editSession
+                kota: root.kota
+                tabItem: pages.currentItem
+                entryId: root.activeTabId
+                categoryList: cardTypes.categories
+                fadeOut: pages.currentItem?.cardInteracting ?? false
+                // Opaque where blur can't reach.
+                surfaceColor: {
+                    const base = root.popout ? root.popout.surfaceColor : Theme.readableSurface;
+                    return root.popout?.surfaceBlurred ? base : Theme.withAlpha(base, 1);
+                }
+                radius: root.surfaceRadius
+                transientSurfaceTracker: root.popout ? root.popout.transientSurfaceTracker ?? null : null
+                onDiscardRequested: root.discardEdits()
+                onFinishRequested: root.editMode = false
+                onTabRemoved: root.currentTabId = KotaCards.PANO
+            }
+        }
+
         Item {
             id: contentClip
 
@@ -530,10 +697,10 @@ FocusScope {
 
                         width: parent.width
                         height: parent.height
-                        editable: root.editablePage
+                        editable: root.editablePage && !root.editMode
                         evenlySpaced: root.kota ? root.kota.tabsEvenlySpaced : true
                         onEditRequested: root.editMode = true
-                        visible: root.showTabs && !root.editMode
+                        visible: root.showTabs && (!root.editMode || root.docked)
                         orientation: root.verticalNavigation ? Qt.Vertical : Qt.Horizontal
                         currentIndex: root.currentTabIndex
                         nextFocusTarget: editControls.focusTargets[0] ?? pages.focusTarget
@@ -543,6 +710,8 @@ FocusScope {
                             const id = root.visibleTabIds[index];
                             if (id !== undefined)
                                 root.currentTabId = id;
+                            else if (root.addTabShown)
+                                root.addTab();
                         }
                     }
 
@@ -555,7 +724,7 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width
                         height: Theme.buttonHeightS
-                        visible: !root.showTabs && !root.editMode
+                        visible: !root.showTabs && (!root.editMode || root.docked)
                         LayoutMirroring.enabled: I18n.isRtl
                         LayoutMirroring.childrenInherit: true
 
@@ -573,7 +742,7 @@ FocusScope {
 
                             DIcon {
                                 anchors.centerIn: parent
-                                name: pageTitle.editable && titleIcon.hovered ? "edit" : (KotaCards.TAB_ICONS[root.activeTabId] ?? "dashboard")
+                                name: pageTitle.editable && titleIcon.hovered ? "edit" : (root.kota ? root.kota.tabIcon(root.activeTabId) : KotaCards.PANO_ICON)
                                 size: Theme.iconSize
                                 color: Theme.onSecondaryContainer
                             }
@@ -608,7 +777,7 @@ FocusScope {
                         width: Math.min(parent.width, root.verticalNavigation ? Theme.navigationRailWidth : implicitWidth)
                         height: Math.min(parent.height, implicitHeight)
                         availableWidth: parent.width
-                        visible: root.editMode
+                        visible: root.editMode && !root.docked
                         vertical: root.verticalNavigation
                         canAdd: (pages.currentItem?.addable?.length ?? 0) > 0
                         hasWidgets: root.activeTabId !== ""
@@ -695,7 +864,7 @@ FocusScope {
 
                     // One host per tab (Dux's DashTabHost): its grid is built while it is shown or fading out
                     Repeater {
-                        model: KotaCards.TAB_IDS
+                        model: root.visibleTabIds
 
                         FocusScope {
                             id: host
@@ -784,20 +953,15 @@ FocusScope {
                                 anchors.margins: root.editGutter
                                 focus: true
                                 active: host.isCurrent || host.animatingOut
-                                sourceComponent: host.modelData === "support" ? supportPage : editableGrid
-
-                                Component {
-                                    id: supportPage
-                                    KotaSupportCard {
-                                        kota: root.kota
-                                    }
-                                }
+                                sourceComponent: editableGrid
                                 Component {
                                     id: editableGrid
                                     KotaGrid {
                                         tabId: host.modelData
                                         kota: root.kota
                                         definitions: cardTypes.forTab(host.modelData)
+                                        cardTypes: cardTypes
+                                        editSession: root.editSession
                                         defaults: cardTypes.defaultsFor(host.modelData)
                                         editMode: root.editMode
                                         live: (host.isCurrent || host.animatingOut) && root.presented

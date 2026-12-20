@@ -11,8 +11,8 @@ import "../KotaCards.js" as KotaCards
 //             helper functions and the old card components)
 //   w/h       default size in cells; minW/minH/maxW/maxH its bounds
 //   options   Dux option specs (DashRegistry.toggle/choice/number/slider/toneOption)
-//   tabs      the tabs that accept the type besides the Pano (the Pano takes every type)
-//   initial   optional: (cards already placed) => first option values of a new card
+//   category  the edit panel's group (categories below)
+//   perAccount a tab holds the card once per account; any other type once (KotaCards.newCardOptions)
 QtObject {
     id: registry
 
@@ -113,20 +113,8 @@ QtObject {
             "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
                     "dynamic": true
                 }), DashRegistry.toneOption()],
-            "tabs": ["limit"],
-            // A new limit card shows an account no other limit card shows yet (accounts in the helper's
-            // order); when every account is shown, the default account
-            "initial": placed => {
-                if (!kota)
-                    return {};
-                const shown = placed.filter(w => w.id === "limit" || w.id.startsWith("limit#"))
-                                    .map(w => kota.accountId(kota.limitProviderFor(w.account)));
-                const free = kota.providers.map(p => kota.accountId(p)).find(a => shown.indexOf(a) < 0);
-                return free ? {
-                    "account": free
-                } : {};
-            }
-        },
+            "category": "limits",
+            "perAccount": true        },
         {
             "type": "limit-chart",
             "text": I18n.trFor("kotaBar", "Limit chart"),
@@ -156,7 +144,8 @@ QtObject {
                         "text": I18n.trFor("kotaBar", "1 month")
                     }
                 ]), DashRegistry.toneOption()],
-            "tabs": ["limit"]
+            "category": "limits",
+            "perAccount": true
         },
         {
             "type": "agents",
@@ -171,7 +160,7 @@ QtObject {
             "maxW": 4,
             "maxH": 4,
             "options": [DashRegistry.toneOption()],
-            "tabs": ["agent"]
+            "category": "agents"
         },
         {
             "type": "agents-canvas",
@@ -185,7 +174,7 @@ QtObject {
             "maxW": DashMetrics.maximumGridColumns,
             "maxH": 8,
             "options": [DashRegistry.toneOption()],
-            "tabs": ["agent"]
+            "category": "agents"
         },
         {
             "type": "usage",
@@ -200,7 +189,7 @@ QtObject {
             "maxW": 3,
             "maxH": 3,
             "options": [DashRegistry.toneOption()],
-            "tabs": ["usage"]
+            "category": "usage"
         },
         {
             "type": "usage-total",
@@ -218,7 +207,7 @@ QtObject {
                     {"value": "today", "text": I18n.trFor("kotaBar", "Today")},
                     {"value": "week", "text": I18n.trFor("kotaBar", "Last 7 days")}
                 ]), DashRegistry.toneOption()],
-            "tabs": ["usage"]
+            "category": "usage"
         },
         {
             "type": "usage-streak",
@@ -233,13 +222,31 @@ QtObject {
             "maxW": 2,
             "maxH": 2,
             "options": [DashRegistry.toneOption()],
-            "tabs": ["usage"]
+            "category": "usage"
         }
     ]
 
-    // The types a tab accepts: the Pano every type, another tab the types that list it
+    // Every tab takes every type
     function forTab(tabId) {
-        return tabId === "pano" ? types : types.filter(t => (t.tabs || []).indexOf(tabId) >= 0);
+        return types;
+    }
+
+    // The edit panel's groups (Dux's widget categories)
+    readonly property var categories: [
+        {"id": "limits", "title": I18n.trFor("kotaBar", "Limits"), "icon": "speed"},
+        {"id": "agents", "title": I18n.trFor("kotaBar", "Agents"), "icon": "smart_toy"},
+        {"id": "usage", "title": I18n.trFor("kotaBar", "Usage"), "icon": "calendar_view_month"}
+    ]
+
+    // A new card's first option values among the cards already placed, or null when the tab already
+    // holds it (for a limit card or chart: one per account, the chart also once for all accounts)
+    function newOptionsFor(spec, placed) {
+        if (spec.type === "limit")
+            return KotaCards.newCardOptions(spec, placed, accountIds,
+                w => kota ? kota.accountId(kota.limitProviderFor(w.account)) : w.account);
+        if (spec.type === "limit-chart")
+            return KotaCards.newCardOptions(spec, placed, ["all"].concat(accountIds), w => w.account ?? "all");
+        return KotaCards.newCardOptions(spec, placed, [], null);
     }
 
     // The tab's layout while nothing is saved (KotaCards.defaultLayout); null: one card of each type.

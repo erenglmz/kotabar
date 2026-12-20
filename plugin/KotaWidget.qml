@@ -835,6 +835,7 @@ PluginComponent {
     }
     onStateChanged: syncGrid()
     Component.onCompleted: {
+        reloadPanelData();
         syncGrid();
         syncFresh();
     }
@@ -1071,14 +1072,14 @@ PluginComponent {
 
     // ---------- panel data ----------
     // Everything the panel keeps lives in the plugin's data (PluginService save/loadPluginData):
-    //   "tabs"             [{ id, enabled }]: the tabs' order and which are shown (Dux's dashTabs)
+    //   "tabs"             [{ id: "t<n>", name, icon }]: the user's own tabs after the Pano, in order
+    //                      (KotaCards.normalizeTabs); the Pano itself is always there and not listed
     //   "tabPosition"      auto / left / right / bottom / center (Dux's dashTabPosition)
     //   "tabsEvenlySpaced" bool (Dux's dashTabsEvenlySpaced)
     //   "layout.<tab>"     the tab's cards [{ id: "<type>#<n>", w, h, col, row, <options> }];
     //                      null (or missing) = the tab's default layout, [] = empty
     //   "panel.<tab>"      { columns, rows }: the tab's panel size; a default value is left out, null = default
-    // Older keys (panoLayout, panoAccounts, panoAccount) are no longer read; "supportTab" only seeds
-    // "tabs" until that is first saved.
+    // The old fixed tabs (limit, agent, usage, support) and their layouts are no longer read.
     function saveData(key, value) {
         (pluginService || PluginService).savePluginData(pluginId, key, value);
     }
@@ -1086,50 +1087,38 @@ PluginComponent {
         return (pluginService || PluginService).loadPluginData(pluginId, key, fallback);
     }
 
-    property var tabsSetting: readTabs()
-    property string tabPosition: readTabPosition()
-    property bool tabsEvenlySpaced: loadData("tabsEvenlySpaced", true) !== false
-    property var tabLayouts: readTabLayouts()
-    property var panelSizes: readPanelSizes()
+    // Read once at start and again on every change of the plugin's data (not bindings: a save
+    // re-entering the read would loop)
+    property var userTabs: []
+    readonly property var tabIds: [KotaCards.PANO].concat(userTabs.map(t => t.id))
+    property string tabPosition: "auto"
+    property bool tabsEvenlySpaced: true
+    property var tabLayouts: ({})
+    property var panelSizes: ({})
     Connections {
         target: root.pluginService || PluginService
         function onPluginDataChanged(changedId) {
             if (changedId !== root.pluginId)
                 return;
-            root.tabsSetting = root.readTabs();
-            root.tabPosition = root.readTabPosition();
-            root.tabsEvenlySpaced = root.loadData("tabsEvenlySpaced", true) !== false;
+            root.reloadPanelData();
             root.readBarSettings();
-            root.tabLayouts = root.readTabLayouts();
-            root.panelSizes = root.readPanelSizes();
         }
+    }
+    function reloadPanelData() {
+        userTabs = KotaCards.normalizeTabs(loadData("tabs", null));
+        tabPosition = readTabPosition();
+        tabsEvenlySpaced = loadData("tabsEvenlySpaced", true) !== false;
+        tabLayouts = readTabLayouts();
+        panelSizes = readPanelSizes();
     }
 
-    // As Dux's DashRegistry.tabEntries: the saved order first, then any tab it does not list (shown)
-    function readTabs() {
-        const v = loadData("tabs", null);
-        const out = [];
-        if (Array.isArray(v)) {
-            for (const t of v)
-                if (t && KotaCards.TAB_IDS.indexOf(t.id) >= 0 && !out.some(o => o.id === t.id))
-                    out.push({ "id": t.id, "enabled": t.enabled !== false });
-        } else if (loadData("supportTab", true) === false) {
-            out.push({ "id": "support", "enabled": false });
-        }
-        for (const id of KotaCards.TAB_IDS)
-            if (!out.some(o => o.id === id))
-                out.push({ "id": id, "enabled": true });
-        if (!Array.isArray(v))
-            out.sort((a, b) => KotaCards.TAB_IDS.indexOf(a.id) - KotaCards.TAB_IDS.indexOf(b.id));
-        return out;
-    }
     function readTabPosition() {
         const v = loadData("tabPosition", "auto");
         return KotaCards.TAB_POSITIONS.indexOf(v) >= 0 ? v : "auto";
     }
     function readTabLayouts() {
         const out = {};
-        for (const id of KotaCards.TAB_IDS) {
+        for (const id of KotaCards.tabIds(loadData("tabs", null))) {
             const v = loadData("layout." + id, null);
             out[id] = Array.isArray(v) ? v : null;
         }
@@ -1137,7 +1126,7 @@ PluginComponent {
     }
     function readPanelSizes() {
         const out = {};
-        for (const id of KotaCards.TAB_IDS) {
+        for (const id of KotaCards.tabIds(loadData("tabs", null))) {
             const v = loadData("panel." + id, null);
             out[id] = v !== null && typeof v === "object" && !Array.isArray(v) ? v : null;
         }
@@ -1149,19 +1138,79 @@ PluginComponent {
     function setPanelSize(tabId, size) {
         saveData("panel." + tabId, size);
     }
+
+    // The user's tabs: "+" adds one (named "Tab <n>" until renamed), the edit panel renames it, picks
+    // its icon or removes it; Settings reorders them.
+    readonly property bool canAddTab: tabIds.length < KotaCards.MAX_TABS
+    function addTab() {
+        if (!canAddTab)
+            return "";
+        const id = KotaCards.newTabId(userTabs);
+        const icon = KotaCards.TAB_ICON_CHOICES.find(i => !userTabs.some(t => t.icon === i)) ?? "star";
+        saveData("layout." + id, []);
+        saveData("tabs", userTabs.concat([{"id": id, "name": "", "icon": icon}]));
+        return id;
+    }
+    function updateTab(id, changes) {
+        saveData("tabs", userTabs.map(t => t.id === id ? Object.assign({}, t, changes) : t));
+    }
+    function removeTab(id) {
+        if (!userTabs.some(t => t.id === id))
+            return;
+        saveData("layout." + id, null);
+        saveData("panel." + id, null);
+        saveData("tabs", userTabs.filter(t => t.id !== id));
+    }
+    function setTabOrder(ids) {
+        const ordered = ids.map(id => userTabs.find(t => t.id === id)).filter(t => !!t);
+        saveData("tabs", ordered.concat(userTabs.filter(t => ids.indexOf(t.id) < 0)));
+    }
+    function tabEntry(id) {
+        return userTabs.find(t => t.id === id) ?? null;
+    }
     function tabText(id) {
-        switch (id) {
-        case "limit":
-            return I18n.trFor("kotaBar", "Limit");
-        case "agent":
-            return I18n.trFor("kotaBar", "Agent");
-        case "usage":
-            return I18n.trFor("kotaBar", "Usage");
-        case "support":
-            return I18n.trFor("kotaBar", "Support");
-        default:
+        if (id === KotaCards.PANO)
             return I18n.trFor("kotaBar", "Dashboard");
+        const t = tabEntry(id);
+        if (t && t.name !== "")
+            return t.name;
+        return I18n.trFor("kotaBar", "Tab %1").arg(Math.max(1, userTabs.indexOf(t) + 1));
+    }
+    function tabIcon(id) {
+        return id === KotaCards.PANO ? KotaCards.PANO_ICON : (tabEntry(id)?.icon ?? "star");
+    }
+
+    // Edit history: the whole panel arrangement as one value (Dux's EditHistory.snapshot over its
+    // dashCards/dashOptions), for the edit panel's undo and discard.
+    function panelSnapshot() {
+        const tabs = loadData("tabs", null);
+        const out = {"tabs": tabs, "layouts": {}, "panels": {}};
+        for (const id of KotaCards.tabIds(tabs)) {
+            out.layouts[id] = loadData("layout." + id, null);
+            out.panels[id] = loadData("panel." + id, null);
         }
+        return JSON.stringify(out);
+    }
+    function restorePanelSnapshot(text) {
+        let snap;
+        try {
+            snap = JSON.parse(text);
+        } catch (e) {
+            return;
+        }
+        if (!snap || typeof snap !== "object")
+            return;
+        // Tabs added since the snapshot lose their data too
+        for (const id of tabIds)
+            if (!(id in snap.layouts)) {
+                saveData("layout." + id, null);
+                saveData("panel." + id, null);
+            }
+        for (const id in snap.layouts) {
+            saveData("layout." + id, snap.layouts[id]);
+            saveData("panel." + id, snap.panels[id] ?? null);
+        }
+        saveData("tabs", snap.tabs);
     }
     // The tab the panel shows
     property string currentTab: ""

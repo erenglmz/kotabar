@@ -185,14 +185,13 @@ class QmlTextTests(unittest.TestCase):
                 self.assertIn("pad: Theme.spacingM", "\n".join(lines))
                 _, header = next(object_blocks(lines, "KotaCardHead"))
                 self.assertIn("anchors.top: parent.top", header)
-        # Full-bleed cards and the standalone support page give their header the same inset.
-        for name in ("KotaAgentsCard", "KotaAgentsCanvasCard", "KotaSupportCard"):
+        # Full-bleed cards give their header the same inset.
+        for name in ("KotaAgentsCard", "KotaAgentsCanvasCard"):
             with self.subTest(card=name):
                 lines = self.lines_of(name)
                 self.assertIn("anchors.margins: Theme.spacingM", "\n".join(lines))
-                if name != "KotaSupportCard":
-                    _, header = next(object_blocks(lines, "KotaCardHead"))
-                    self.assertIn("anchors.top: parent.top", header)
+                _, header = next(object_blocks(lines, "KotaCardHead"))
+                self.assertIn("anchors.top: parent.top", header)
         widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
         _, agents = next(object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
         self.assertIn("anchors.margins: Theme.spacingM", agents)
@@ -337,3 +336,22 @@ class QmlTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DockedEditTests(unittest.TestCase):
+    """Editing docks Dux's edit panel beside the popout, as Dux's own dash does."""
+
+    def test_panel_docks_the_edit_panel_and_hands_the_grid_its_session(self):
+        panel = pathlib.Path(PLUGIN, "KotaPanel.qml").read_text(encoding="utf-8")
+        for needed in ("DockedEditLayout {", "KotaEditSession {", "sourceComponent: KotaEditPanel {",
+                       'property: "leftOverflow"', 'property: "rightOverflow"',
+                       "editSession: root.editSession", "cardTypes: cardTypes"):
+            self.assertIn(needed, panel)
+        self.assertNotIn("KotaSupportCard", panel)
+
+    def test_grid_offers_what_the_edit_panel_reads(self):
+        grid = pathlib.Path(PLUGIN, "KotaGrid.qml").read_text(encoding="utf-8")
+        for name in ("catalog", "editGrid", "heldItem", "dragScenePoint", "dragRect"):
+            self.assertRegex(grid, r"readonly property \w+ %s:" % name)
+        for name in ("canPlace", "addEntry", "hoverNew", "dropNew", "clearExternal", "hasItem", "optionsTarget", "specFor"):
+            self.assertIn("function %s(" % name, grid)

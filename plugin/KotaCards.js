@@ -9,19 +9,51 @@
 // keys its place in the layout, its selection and its option values.
 .pragma library
 
-// The panel's tabs, in their default order, and each tab's icon (Dux's DNavigationBar destinations)
 // Dux's DashMetrics.maximumGridColumns and maximumCardRows: no saved card sits beyond these.
 var MAX_COLUMNS = 8;
 var MAX_ROWS = 64;
 
-var TAB_IDS = ["pano", "limit", "agent", "usage", "support"];
-var TAB_ICONS = {
-    "pano": "dashboard",
-    "limit": "speed",
-    "agent": "smart_toy",
-    "usage": "calendar_view_month",
-    "support": "favorite"
-};
+// ---------- tabs ----------
+// The panel always has the Pano (its icon fixed, never removed). Any other tab is the user's own: added
+// with "+", named by the user, its icon chosen from TAB_ICON_CHOICES; it takes every card type.
+var PANO = "pano";
+var PANO_ICON = "dashboard";
+var TAB_ICON_CHOICES = ["speed", "smart_toy", "calendar_view_month", "show_chart", "account_tree",
+                        "favorite", "star", "bolt", "local_fire_department", "rocket_launch", "code", "pets"];
+var TAB_NAME_MAX = 24;
+var MAX_TABS = 6;
+
+// Saved "tabs" → [{ id: "t<n>", name, icon }]: anything else (the old fixed tabs, damaged entries,
+// duplicates) is dropped; a name is trimmed and cut to TAB_NAME_MAX; an unknown icon becomes a star.
+function normalizeTabs(saved) {
+    const out = [];
+    for (const t of Array.isArray(saved) ? saved : []) {
+        if (!t || typeof t.id !== "string" || !/^t[0-9]+$/.test(t.id) || out.some(o => o.id === t.id))
+            continue;
+        if (out.length >= MAX_TABS - 1)
+            break;
+        out.push({
+            "id": t.id,
+            "name": typeof t.name === "string" ? t.name.trim().slice(0, TAB_NAME_MAX) : "",
+            "icon": TAB_ICON_CHOICES.indexOf(t.icon) >= 0 ? t.icon : "star"
+        });
+    }
+    return out;
+}
+
+// The first free "t<n>" (n from 1)
+function newTabId(tabs) {
+    let n = 1;
+    while ((tabs || []).some(t => t.id === "t" + n))
+        n++;
+    return "t" + n;
+}
+
+// Every tab id the panel shows, the Pano first
+function tabIds(tabs) {
+    return [PANO].concat(normalizeTabs(tabs).map(t => t.id));
+}
+
 var TAB_POSITIONS = ["auto", "left", "right", "bottom", "center"];
 
 var LAYOUT_KEYS = ["id", "w", "h", "col", "row"];
@@ -86,7 +118,7 @@ function resolve(definitions, saved) {
             }));
     const seen = Object.create(null);
     return source.filter(item => {
-        if (!item || typeof item.id !== "string" || seen[item.id] || typeOf(item.id) === "support" || !specFor(definitions, item.id))
+        if (!item || typeof item.id !== "string" || seen[item.id] || !specFor(definitions, item.id))
             return false;
         seen[item.id] = true;
         return true;
@@ -110,6 +142,19 @@ function resolve(definitions, saved) {
     });
 }
 
+// ---------- the add catalog (kotaBar's own) ----------
+// A tab holds each card once. A card that shows one account (spec.perAccount) can be placed once per
+// account: `accounts` are the values a new card can take, `keyOf` maps a placed card to the value it
+// shows. → the new card's first option values, or null when the type cannot be added again.
+function newCardOptions(spec, widgets, accounts, keyOf) {
+    const placed = (widgets || []).filter(w => typeOf(w.id) === spec.type);
+    if (!spec.perAccount)
+        return placed.length === 0 ? {} : null;
+    const used = placed.map(w => keyOf ? keyOf(w) : w.account);
+    const free = (accounts || []).find(value => used.indexOf(value) < 0);
+    return free === undefined ? null : {"account": free};
+}
+
 // ---------- default layouts (kotaBar's own) ----------
 // What a tab shows while it has no saved layout, and the panel size that goes with it. Pure data, so
 // it can be tested without QML. Accounts are account ids in the Accounts settings' order.
@@ -125,11 +170,6 @@ function inAccountOrder(ids, order) {
     return ids.slice().sort((a, b) => rank(a) - rank(b));
 }
 
-// The most rows a panel has (Dux's DashMetrics.maximumGridRows)
-var MAX_PANEL_ROWS = 8;
-// The most accounts the Limit tab's default shows: a row of 2 cells each, and a chart needs 2 rows
-var MAX_LIMIT_ROWS = MAX_PANEL_ROWS / 2;
-
 // Pano: the first account's limit card with its chart below, the agents at the right
 function panoDefaultLayout(accounts) {
     const first = accounts && accounts.length ? accounts[0] : "";
@@ -140,61 +180,14 @@ function panoDefaultLayout(accounts) {
     ];
 }
 
-// Limit: one row per account, the account's limit card at the left and only its chart at the right.
-// One account: the chart goes under the card. Beyond four accounts the panel would pass its eight
-// rows, so only the first four get a row (the others can be added by hand).
-function limitDefaultLayout(accounts) {
-    const ids = accounts && accounts.length ? accounts.slice(0, MAX_LIMIT_ROWS) : [""];
-    if (ids.length === 1)
-        return [
-            {"id": "limit#1", "w": 3, "h": 2, "col": 0, "row": 0, "account": ids[0]},
-            {"id": "limit-chart#1", "w": 3, "h": 2, "col": 0, "row": 2, "account": ids[0]}
-        ];
-    const items = [];
-    ids.forEach((account, i) => {
-        items.push({"id": "limit#" + (i + 1), "w": 3, "h": 2, "col": 0, "row": i * 2, "account": account});
-        items.push({"id": "limit-chart#" + (i + 1), "w": 3, "h": 2, "col": 3, "row": i * 2, "account": account});
-    });
-    return items;
-}
-
-// Usage: the grid at the left; the streak and the token total at the right.
-function usageDefaultLayout() {
-    return [
-        {"id": "usage#1", "w": 3, "h": 3, "col": 0, "row": 0},
-        {"id": "usage-streak#1", "w": 2, "h": 1, "col": 3, "row": 0},
-        {"id": "usage-total#1", "w": 2, "h": 2, "col": 3, "row": 1}
-    ];
-}
-
-// The tab's default layout, or null (the definitions' one card of each type)
+// The tab's default layout: the Pano's own, a new tab empty
 function defaultLayout(tabId, accounts) {
-    switch (tabId) {
-    case "pano":
-        return panoDefaultLayout(accounts);
-    case "limit":
-        return limitDefaultLayout(accounts);
-    case "agent":
-        return [{"id": "agents-canvas#1"}];
-    case "usage":
-        return usageDefaultLayout();
-    }
-    return null;
+    return tabId === PANO ? panoDefaultLayout(accounts) : [];
 }
 
 // The panel size { columns, rows } that goes with the default layout, or null (Dux's own default)
 function defaultPanelSize(tabId, accounts) {
-    switch (tabId) {
-    case "pano":
-        return {"columns": 5, "rows": 4};
-    case "limit": {
-        const shown = Math.min(MAX_LIMIT_ROWS, Math.max(1, accounts ? accounts.length : 0));
-        return shown === 1 ? {"columns": 3, "rows": 4} : {"columns": 6, "rows": shown * 2};
-    }
-    case "usage":
-        return {"columns": 5, "rows": 3};
-    }
-    return null;
+    return tabId === PANO ? {"columns": 5, "rows": 4} : null;
 }
 
 // ---------- grid layout (Common/GridLayout.js) ----------

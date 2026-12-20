@@ -568,74 +568,46 @@ class WidgetTextTest(unittest.TestCase):
         """)
         self.assertEqual(result, ["1 min", "1 min", "2 min", "2 h 11 min", "0 min", "1 d 0 h", ""])
 
-    def test_limit_default_pairs_each_account_with_its_own_chart(self):
-        # One row per account: the limit card at the left, a chart of only that account at the right;
-        # one account stacks them; the layout fits the panel it comes with, and no card overlaps.
+    def test_user_tabs_are_normalized(self):
+        # Only "t<n>" tabs are kept (the old fixed tabs and damaged entries are dropped), names are
+        # trimmed and cut, an unknown icon becomes a star, and the Pano always leads.
         result = run_js("""
-            const defs = %s;
-            const out = {};
-            for (const n of [0, 1, 2, 3, 4, 5, 10]) {
-                const accounts = Array.from({length: n}, (_, i) => "acc" + i);
-                const items = limitDefaultLayout(accounts);
-                const size = defaultPanelSize("limit", accounts);
-                const cards = resolve(defs, items);
-                const cells = packCells(cards, cards.map((c, i) => i), size.columns).cells;
-                const rowsOf = items.map(i => i.row);
-                const problems = [];
-                cells.forEach((a, i) => {
-                    if (a.col !== items[i].col || a.row !== items[i].row || a.cols !== items[i].w || a.rows !== items[i].h)
-                        problems.push(["moved", items[i].id]);
-                    if (a.col + a.cols > size.columns || a.row + a.rows > size.rows)
-                        problems.push(["outside", items[i].id]);
-                    cells.forEach((b, j) => {
-                        if (j > i && a.col < b.col + b.cols && b.col < a.col + a.cols && a.row < b.row + b.rows && b.row < a.row + a.rows)
-                            problems.push(["overlap", items[i].id, items[j].id]);
-                    });
-                });
-                // every chart shows the account of the limit card in its row
-                const chartMismatch = items.filter(c => c.id.startsWith("limit-chart#")).filter(chart =>
-                    items.find(l => l.id === "limit#" + chart.id.split("#")[1]).account !== chart.account);
-                out[n] = {
-                    problems: problems,
-                    chartMismatch: chartMismatch.length,
-                    chartAccounts: items.filter(c => c.id.startsWith("limit-chart#")).map(c => c.account),
-                    limitAccounts: items.filter(c => c.id.startsWith("limit#")).map(c => c.account),
-                    size: size,
-                    rows: Math.max(...items.map(i => i.row + i.h))
-                };
-            }
-            console.log(JSON.stringify(out));
-        """ % json.dumps(card_types()))
-        for n, entry in result.items():
-            self.assertEqual(entry["problems"], [], n)
-            self.assertEqual(entry["chartMismatch"], 0, n)
-            self.assertNotIn("all", entry["chartAccounts"], n)
-            self.assertLessEqual(entry["size"]["rows"], 8, n)
-            self.assertEqual(entry["size"]["rows"], entry["rows"], n)
-        # no account yet: one stacked pair on the default account
-        self.assertEqual(result["0"]["limitAccounts"], [""])
-        self.assertEqual(result["0"]["size"], {"columns": 3, "rows": 4})
-        self.assertEqual(result["1"]["chartAccounts"], ["acc0"])
-        self.assertEqual(result["1"]["size"], {"columns": 3, "rows": 4})
-        # several accounts: side by side, two rows each, at most four accounts (eight rows)
-        self.assertEqual(result["2"]["size"], {"columns": 6, "rows": 4})
-        self.assertEqual(result["3"]["size"], {"columns": 6, "rows": 6})
-        self.assertEqual(result["4"]["chartAccounts"], ["acc0", "acc1", "acc2", "acc3"])
-        self.assertEqual(result["10"]["limitAccounts"], ["acc0", "acc1", "acc2", "acc3"])
-        self.assertEqual(result["10"]["size"], {"columns": 6, "rows": 8})
-
-    def test_limit_default_follows_the_account_count(self):
-        # The default is a function of the accounts alone, so a Limit tab with no saved layout takes
-        # the new layout when an account is added or removed.
-        result = run_js("""
-            const ids = n => limitDefaultLayout(Array.from({length: n}, (_, i) => "a" + i)).map(i => i.id);
-            console.log(JSON.stringify([ids(1), ids(2), ids(1)]));
+            const saved = [{id: "limit", enabled: true}, {id: "t2", name: "  Work  ", icon: "bolt"},
+                           {id: "t2", name: "dup"}, {id: "t5", name: "x".repeat(40), icon: "nope"},
+                           null, {id: "t9"}, {id: "support", enabled: false}];
+            console.log(JSON.stringify({
+                tabs: normalizeTabs(saved),
+                ids: tabIds(saved),
+                none: tabIds(null),
+                next: newTabId(normalizeTabs(saved)),
+                cap: normalizeTabs(Array.from({length: 9}, (_, i) => ({id: "t" + (i + 1)}))).length
+            }));
         """)
-        self.assertEqual(result[0], ["limit#1", "limit-chart#1"])
-        self.assertEqual(result[1], ["limit#1", "limit-chart#1", "limit#2", "limit-chart#2"])
-        self.assertEqual(result[2], result[0])
+        self.assertEqual(result["tabs"], [{"id": "t2", "name": "Work", "icon": "bolt"},
+                                          {"id": "t5", "name": "x" * 24, "icon": "star"},
+                                          {"id": "t9", "name": "", "icon": "star"}])
+        self.assertEqual(result["ids"], ["pano", "t2", "t5", "t9"])
+        self.assertEqual(result["none"], ["pano"])
+        self.assertEqual(result["next"], "t1")
+        self.assertEqual(result["cap"], 5)
 
-    def test_pano_usage_agent_defaults(self):
+    def test_a_tab_holds_each_card_once(self):
+        # Any card once per tab; a card that shows one account once per account.
+        result = run_js("""
+            const plain = {type: "usage"};
+            const per = {type: "limit", perAccount: true};
+            const placed = [{id: "usage#1"}, {id: "limit#1", account: "a"}];
+            console.log(JSON.stringify([
+                newCardOptions(plain, [], [], null),
+                newCardOptions(plain, placed, [], null),
+                newCardOptions(per, placed, ["a", "b"], null),
+                newCardOptions(per, placed.concat([{id: "limit#2", account: "b"}]), ["a", "b"], null),
+                newCardOptions(per, [{id: "limit#1", account: ""}], ["a", "b"], w => w.account || "a")
+            ]));
+        """)
+        self.assertEqual(result, [{}, None, {"account": "b"}, None, {"account": "b"}])
+
+    def test_pano_and_new_tab_defaults(self):
         result = run_js("""
             const defs = %s;
             // the test's definitions carry no options, so the account is read from the layout itself
@@ -644,23 +616,15 @@ class WidgetTextTest(unittest.TestCase):
                 pano: place(defaultLayout("pano", ["first", "second", "third"])),
                 panoSize: defaultPanelSize("pano", ["first", "second"]),
                 panoNone: defaultLayout("pano", [])[0].account,
-                usage: place(defaultLayout("usage", ["first"])),
-                usageSize: defaultPanelSize("usage", []),
-                agent: defaultLayout("agent", []),
-                agentSize: defaultPanelSize("agent", []),
-                support: [defaultLayout("support", []), defaultPanelSize("support", [])]
+                user: [defaultLayout("t1", ["first"]), defaultPanelSize("t1", ["first"])]
             }));
         """ % json.dumps(card_types()))
         self.assertEqual(result["pano"], [["limit#1", 3, 2, 0, 0, "first"], ["limit-chart#1", 3, 2, 0, 2, "first"],
                                           ["agents#1", 2, 4, 3, 0, None]])
         self.assertEqual(result["panoSize"], {"columns": 5, "rows": 4})
         self.assertEqual(result["panoNone"], "")
-        self.assertEqual(result["usage"], [["usage#1", 3, 3, 0, 0, None], ["usage-streak#1", 2, 1, 3, 0, None],
-                                           ["usage-total#1", 2, 2, 3, 1, None]])
-        self.assertEqual(result["usageSize"], {"columns": 5, "rows": 3})
-        self.assertEqual(result["agent"], [{"id": "agents-canvas#1"}])
-        self.assertIsNone(result["agentSize"])
-        self.assertEqual(result["support"], [None, None])
+        # a new tab starts empty, at Dux's default panel size
+        self.assertEqual(result["user"], [[], None])
 
     def test_card_types_build_their_defaults_from_the_accounts(self):
         with open(TYPES, encoding="utf-8") as f:
@@ -861,13 +825,11 @@ class AccountOrderTest(unittest.TestCase):
             const ids = inAccountOrder(["claude", "c2", "c3", "c4", "codex"], ["codex", "claude", "c2", "c3", "c4"]);
             console.log(JSON.stringify({
                 pano: defaultLayout("pano", ids)[0].account,
-                limit: limitDefaultLayout(ids).filter(i => i.id.startsWith("limit#")).map(i => i.account),
                 unlisted: inAccountOrder(["a", "new", "b"], ["b", "gone", "a"]),
                 unread: inAccountOrder(["claude", "codex"], [])
             }));
         """)
         self.assertEqual(result["pano"], "codex")
-        self.assertEqual(result["limit"], ["codex", "claude", "c2", "c3"])
         self.assertEqual(result["unlisted"], ["b", "a", "new"])
         self.assertEqual(result["unread"], ["claude", "codex"])
 

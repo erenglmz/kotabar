@@ -361,54 +361,20 @@ PluginSettings {
 
     // ---------- panel tabs ----------
     // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
-    // Adapted from DankMaterialShell Modules/Settings/DDashTab.qml, the Tabs card (MIT): the panel's
-    // tabs in order (drag to reorder), each turned on or off, the tab bar's position and spacing, and a
-    // reset. Kept in the plugin's data ("tabs", "tabPosition", "tabsEvenlySpaced"), which the panel
-    // reads. Dux's per-row edit button (it opens Dux Dash's editor) has no counterpart here.
-    readonly property var tabDefaults: KotaCards.TAB_IDS.map(id => ({
-                "id": id,
-                "enabled": true
-            }))
+    // Adapted from DankMaterialShell Modules/Settings/DDashTab.qml, the Tabs card (MIT): the tab bar's
+    // position and spacing, and the user's own tabs in order (drag to reorder, remove). The Pano is
+    // always first and is not listed; a tab is added with "+" in the panel's edit mode, where it is
+    // also named. Kept in the plugin's data ("tabs", "tabPosition", "tabsEvenlySpaced").
+    readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
     property var tabs: readTabs()
     property string tabPosition: readTabPosition()
     property bool tabsEvenlySpaced: loadValue("tabsEvenlySpaced", true) !== false
 
-    function tabText(id) {
-        switch (id) {
-        case "limit":
-            return I18n.trFor("kotaBar", "Limit");
-        case "agent":
-            return I18n.trFor("kotaBar", "Agent");
-        case "usage":
-            return I18n.trFor("kotaBar", "Usage");
-        case "support":
-            return I18n.trFor("kotaBar", "Support");
-        default:
-            return I18n.trFor("kotaBar", "Dashboard");
-        }
-    }
-
-    // As the panel reads them (KotaWidget.readTabs): the saved order, then any tab it does not list;
-    // until "tabs" is first saved the old "supportTab" switch seeds the Support tab
     function readTabs() {
-        const v = loadValue("tabs", null);
-        const out = [];
-        if (Array.isArray(v)) {
-            for (const t of v)
-                if (t && KotaCards.TAB_IDS.indexOf(t.id) >= 0 && !out.some(o => o.id === t.id))
-                    out.push({ "id": t.id, "enabled": t.enabled !== false });
-        } else if (loadValue("supportTab", true) === false) {
-            out.push({ "id": "support", "enabled": false });
-        }
-        for (const id of KotaCards.TAB_IDS)
-            if (!out.some(o => o.id === id))
-                out.push({ "id": id, "enabled": true });
-        if (!Array.isArray(v))
-            out.sort((a, b) => KotaCards.TAB_IDS.indexOf(a.id) - KotaCards.TAB_IDS.indexOf(b.id));
-        return out.map(t => Object.assign({
-                "icon": KotaCards.TAB_ICONS[t.id],
-                "text": tabText(t.id)
-            }, t));
+        const list = KotaCards.normalizeTabs(loadValue("tabs", null));
+        return list.map((t, i) => Object.assign({}, t, {
+                "text": t.name !== "" ? t.name : I18n.trFor("kotaBar", "Tab %1").arg(i + 1)
+            }));
     }
     function readTabPosition() {
         const v = loadValue("tabPosition", "auto");
@@ -417,21 +383,25 @@ PluginSettings {
     function saveTabs(list) {
         saveValue("tabs", list.map(t => ({
                     "id": t.id,
-                    "enabled": t.enabled
+                    "name": t.name,
+                    "icon": t.icon
                 })));
     }
-    // As SettingsData.setDashTabOrder / setDashTabEnabled
     function setTabOrder(ids) {
         const ordered = ids.map(id => tabs.find(t => t.id === id)).filter(t => !!t);
         saveTabs(ordered.concat(tabs.filter(t => ids.indexOf(t.id) < 0)));
     }
-    function setTabEnabled(id, on) {
-        saveTabs(tabs.map(t => t.id === id ? Object.assign({}, t, {
-                "enabled": on
-            }) : t));
+    function removeTab(id) {
+        saveValue("layout." + id, null);
+        saveValue("panel." + id, null);
+        saveTabs(tabs.filter(t => t.id !== id));
     }
     function resetTabs() {
-        saveValue("tabs", tabDefaults);
+        for (const t of tabs) {
+            saveValue("layout." + t.id, null);
+            saveValue("panel." + t.id, null);
+        }
+        saveValue("tabs", []);
         saveValue("tabPosition", "auto");
         saveValue("tabsEvenlySpaced", true);
     }
@@ -462,6 +432,10 @@ PluginSettings {
             iconSize: Theme.iconSizeSmall
             tooltipText: I18n.trFor("kotaBar", "Reset to default")
             onClicked: root.resetTabs()
+        }
+
+        SettingsRow {
+            subtitle: I18n.trFor("kotaBar", "The Dashboard is always there. Add a tab with + while editing the panel.")
         }
 
         SettingsDropdownRow {
@@ -520,18 +494,44 @@ PluginSettings {
                 reorderList: tabList
 
                 iconName: modelData.icon
-                iconColor: modelData.enabled ? Theme.primary : Theme.onSurface_38
+                iconColor: Theme.primary
                 titleColor: Theme.surfaceText
                 title: modelData.text
-                clickable: true
-                onClicked: root.setTabEnabled(modelData.id, !modelData.enabled)
 
-                DToggle {
+                DActionButton {
                     anchors.verticalCenter: parent.verticalCenter
-                    hideText: true
-                    checked: tabRow.modelData.enabled
-                    onToggled: checked => root.setTabEnabled(tabRow.modelData.id, checked)
+                    iconName: "delete"
+                    iconSize: Theme.iconSizeSmall
+                    tooltipText: I18n.trFor("kotaBar", "Remove tab")
+                    onClicked: root.removeTab(tabRow.modelData.id)
                 }
+            }
+        }
+    }
+
+    // ---------- support ----------
+    // The project's page and its issue list (formerly the panel's Support tab)
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Support")
+
+        SettingsRow {
+            subtitle: I18n.trFor("kotaBar", "Free and open source. A star, a bug report or an idea on GitHub helps.")
+        }
+
+        Flow {
+            width: parent.width
+            spacing: Theme.spacingS
+
+            DButton {
+                text: I18n.trFor("kotaBar", "Open on GitHub")
+                iconName: "open_in_new"
+                onClicked: Qt.openUrlExternally(root.repoUrl)
+            }
+            DButton {
+                text: I18n.trFor("kotaBar", "Report a problem")
+                iconName: "bug_report"
+                variant: "outlined"
+                onClicked: Qt.openUrlExternally(root.repoUrl + "/issues")
             }
         }
     }
