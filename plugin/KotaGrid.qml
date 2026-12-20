@@ -446,10 +446,8 @@ Item {
             id: emptyState
             width: parent.width
             height: Theme.iconSizeLarge * 4
-            face: "(._.)"
             iconName: "widgets"
-            title: I18n.trFor("kotaBar", "No widgets")
-            subtitle: I18n.trFor("kotaBar", "Add widget")
+            title: I18n.trFor("kotaBar", "No cards")
         }
 
         MouseArea {

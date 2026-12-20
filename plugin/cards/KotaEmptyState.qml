@@ -2,9 +2,8 @@ import QtQuick
 import qs.Common
 import qs.DCommon.Widgets
 
-// One "nothing to show" look for every kotaBar card and canvas: a small ASCII face over a short line,
-// in Dux's muted ink (the mood of Dux's media tab, whose own cat is drawn and not reusable). The face
-// is plain ASCII on purpose: kaomoji glyphs live in fallback fonts that Dux has to draw by hand.
+// One "nothing to show" look for every kotaBar card and canvas: a small face over a short line,
+// in Dux's muted ink (the mood of Dux's media tab, whose own cat is drawn and not reusable).
 // The caller passes translated text; this item only lays it out for the room it is given:
 //   roomy   face, title and (when there is height) subtitle, centred
 //   short   face and title only
@@ -14,7 +13,7 @@ import qs.DCommon.Widgets
 Item {
     id: root
 
-    property string face: "(-_-)"
+    property string face: "₍^. .^₎⟆"
     property string iconName: "inbox"
     property string title: ""
     property string subtitle: ""
