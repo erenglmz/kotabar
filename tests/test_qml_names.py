@@ -1,5 +1,6 @@
 import glob
 import os
+import pathlib
 import re
 import unittest
 
@@ -55,7 +56,7 @@ class QmlTextTests(unittest.TestCase):
                 block = next(block for _, block in object_blocks(lines, "Logo") if f"id: {logo_id}" in block)
                 self.assertIn(f"root.accountBusy({group}.prov)", block)
                 percentage = next(block for block in percentages if f"steady: {logo_id}.busy" in block)
-                self.assertIn(f"baseColor: steady ? {logo_id}.colorOverride : root.levelColor({group}.prov, {cell}.win, Theme.widgetTextColor)", percentage)
+                self.assertIn(f"baseColor: root.levelColor({group}.prov, {cell}.win, steady ? {logo_id}.colorOverride : Theme.widgetTextColor)", percentage)
 
     def test_text_sized_by_its_own_implicit_width_never_wraps(self):
         # StyledText wraps at its width by default, and a wrapping text's implicitWidth follows its
@@ -115,7 +116,7 @@ class QmlTextTests(unittest.TestCase):
         with open(os.path.join(PLUGIN, "plugin.json"), encoding="utf-8") as fh:
             required = json.load(fh)["requires_dms"]
         version = tuple(int(part) for part in re.match(r">=\s*(\d+)\.(\d+)\.(\d+)$", required).groups())
-        uses_sysmon = any("import qs.Modules.Sysmon" in open(path, encoding="utf-8").read()
+        uses_sysmon = any("import qs.Modules.Sysmon" in pathlib.Path(path).read_text(encoding="utf-8")
                           for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True))
         if uses_sysmon:
             self.assertGreaterEqual(version, (2, 2, 0))

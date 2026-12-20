@@ -709,7 +709,8 @@ PluginComponent {
                                 value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
                                 estimated: !!cell.win?.reset_passed && !cell.win?.offline
                                 steady: groupLogo.busy
-                                baseColor: steady ? groupLogo.colorOverride : root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
+                                // The busy color replaces only the normal color: warning, critical and stale still show.
+                                baseColor: root.levelColor(group.prov, cell.win, steady ? groupLogo.colorOverride : Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -814,7 +815,8 @@ PluginComponent {
                                 value: vcell.win && vcell.win.percent !== null && vcell.win.percent !== undefined ? Math.round(vcell.win.percent) : -1
                                 estimated: !!vcell.win?.reset_passed && !vcell.win?.offline
                                 steady: verticalLogo.busy
-                                baseColor: steady ? verticalLogo.colorOverride : root.levelColor(vgroup.prov, vcell.win, Theme.widgetTextColor)
+                                // The busy color replaces only the normal color: warning, critical and stale still show.
+                                baseColor: root.levelColor(vgroup.prov, vcell.win, steady ? verticalLogo.colorOverride : Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.horizontalCenter: parent.horizontalCenter
                             }
