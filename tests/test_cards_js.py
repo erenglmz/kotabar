@@ -194,9 +194,7 @@ class CardsLayoutTest(unittest.TestCase):
         """)
         self.assertEqual(result, [[None, None], [None, None], [2, 3]])
 
-    def test_usage_grid_fills_every_allowed_card_size(self):
-        # The squares used to stop at 32 px, so larger cards were mostly empty. In every size the card
-        # type allows, the grid (with the figures beside or below it) reaches close to the edges.
+    def test_usage_grid_is_centered_at_its_existing_size(self):
         spec = next(t for t in card_types() if t["type"] == "usage")
         sizes = [(w, h) for w in range(spec["minW"], spec["maxW"] + 1) for h in range(spec["minH"], spec["maxH"] + 1)]
         self.assertEqual(sizes, [(2, 2), (2, 3), (3, 2), (3, 3)])
@@ -204,23 +202,22 @@ class CardsLayoutTest(unittest.TestCase):
             // Cells of 128×96 with gaps of 8; the card's padding (12) and its header (32 - 8) taken off
             console.log(JSON.stringify(%s.map(([w, h]) => {
                 const width = w * 136 - 8 - 24, height = h * 104 - 8 - 24 - 24;
-                return Object.assign(gridLayout(width, height, 4, 16, 96, 46), {width, height});
+                return Object.assign(gridLayout(width, height, 4), {width, height});
             })));
         """ % json.dumps(sizes), USAGE)
-        self.assertEqual([r["figures"] for r in result], ["", "bottom", "right", ""])
+        # Preserve the square sizes from before the period figures were removed.
+        self.assertEqual([r["side"] for r in result], [27, 30, 27, 48])
         for size, r in zip(sizes, result):
             with self.subTest(size=size):
-                self.assertLessEqual(r["x"] + r["gridWidth"], r["width"])
-                self.assertLessEqual(r["y"] + r["gridHeight"], r["height"])
-                if r["figures"] != "bottom":
-                    self.assertLess(r["height"] - r["gridHeight"], 10)
-                if r["figures"] != "right":
-                    self.assertGreater(r["gridWidth"] / r["width"], 0.8)
-        self.assertGreater(result[-1]["side"], 32)
+                self.assertEqual(r["gridWidth"], r["side"] * 7 + 24)
+                self.assertEqual(r["gridHeight"], r["side"] * 5 + 16)
+                self.assertLessEqual(abs(2 * r["x"] + r["gridWidth"] - r["width"]), 1)
+                self.assertLessEqual(abs(2 * r["y"] + r["gridHeight"] - r["height"]), 1)
+                self.assertNotIn("figures", r)
 
     def test_usage_grid_survives_a_card_without_room(self):
-        result = run_js("console.log(JSON.stringify(gridLayout(10, 0, 4, 16, 96, 46)));", USAGE)
-        self.assertEqual((result["side"], result["figures"]), (0, ""))
+        result = run_js("console.log(JSON.stringify(gridLayout(10, 0, 4)));", USAGE)
+        self.assertEqual((result["side"], result["x"], result["y"]), (0, 0, 0))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -941,18 +938,13 @@ class CardTextTest(unittest.TestCase):
         """)
         self.assertEqual(result, [26, 42])
 
-    def test_active_days_are_a_minimum_when_days_have_no_record(self):
-        expression = qml_expression(qml_source("cards", "KotaUsageCard.qml"), "daysUnrecorded")
-        result = run_js("""
-            const unrecorded = shownDays => %s;
-            console.log(JSON.stringify([
-                unrecorded([{state: "norecord"}, {state: "used"}]), unrecorded([null, {state: "idle"}]),
-                unrecorded([{state: "used"}, {state: "idle"}, {state: "empty"}]), unrecorded([])
-            ]));
-        """ % expression)
-        self.assertEqual(result, [True, True, False, False])
-        self.assertIn('card.grid?.complete === false || card.daysUnrecorded ? "≥" : ""',
-                      qml_source("cards", "KotaUsageCard.qml"))
+    def test_usage_grid_has_no_period_figures(self):
+        source = qml_source("cards", "KotaUsageCard.qml")
+        self.assertIn("UsageData.gridLayout(body.width, body.height, gap)", source)
+        self.assertNotIn("component Figure", source)
+        self.assertNotIn('I18n.trFor("kotaBar", "Tokens")', source)
+        self.assertNotIn('I18n.trFor("kotaBar", "Active days")', source)
+        self.assertNotIn("UsageData.totals", source)
 
     def test_the_streak_cards_active_days_are_a_minimum_when_days_have_no_record(self):
         source = qml_source("cards", "KotaUsageStreakCard.qml")

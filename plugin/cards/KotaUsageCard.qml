@@ -7,9 +7,8 @@ import "KotaUsageData.js" as UsageData
 
 // Usage card: the Claude Code usage grid, one billing period per page. A page is always 7 columns ×
 // 5 rows (35 days): the first row starts on the period's first day and the last squares are the next
-// period's first days (dimmed). The squares grow with the card; a wide or tall card shows the
-// period's figures in the room the grid leaves (UsageData.gridLayout). The arrows are Dux's calendar
-// month buttons.
+// period's first days (dimmed). The grid is centered in the available area. The arrows are Dux's
+// calendar month buttons.
 //
 // Pages and squares are built from counts: new data does not recreate squares, an open tooltip stays
 // open and color changes are animated.
@@ -24,19 +23,9 @@ Card {
     readonly property var grid: kota?.claudeGrid ?? null
     readonly property int pageCount: grid?.pages?.length ?? 0
     readonly property int currentPage: grid?.current_page ?? 0
-    readonly property var shownPage: grid?.pages?.[pager.currentIndex] ?? null
     readonly property int dayCount: 35
     readonly property real gap: Theme.spacingXS
-    readonly property var geometry: UsageData.gridLayout(body.width, body.height, gap, Theme.spacingL,
-        DashMetrics.gridRowUnit, tokenFigure.implicitHeight)
-
-    // The shown period's figures, up to today
-    readonly property var shownDays: kota ? UsageData.periodWindow(kota.usageDays, shownPage, kota.usageToday) : []
-    readonly property var total: UsageData.totals(shownDays)
-    // A day without a record may have been an active one: the count of active days is then a minimum
-    readonly property bool daysUnrecorded: shownDays.some(cell => !cell || cell.state === "norecord")
-    readonly property var periodDays: UsageData.dayCount(shownPage)
-    readonly property string unknown: "–"
+    readonly property var geometry: UsageData.gridLayout(body.width, body.height, gap)
     property bool ready: false
 
     // A used day's strength is proportional to its share of the period's busiest day: the accent
@@ -69,33 +58,6 @@ Card {
     onPageCountChanged: Qt.callLater(card.showCurrent)
 
     tone: widgetOptions.tone ?? ""
-
-    component Figure: Column {
-        id: figure
-
-        property string value
-        property string label
-
-        spacing: Theme.spacingXXS
-
-        StyledText {
-            width: figure.width
-            text: figure.value
-            font.pixelSize: DashMetrics.tileValueSizeCompact
-            font.weight: Theme.fontWeightMedium
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Theme.fontSizeSmall
-            wrapMode: Text.NoWrap
-            color: card.contentColor
-        }
-        StyledText {
-            width: figure.width
-            text: figure.label
-            font.pixelSize: Theme.fontSizeSmall
-            wrapMode: Text.NoWrap
-            color: card.mutedColor
-        }
-    }
 
     Item {
         id: header
@@ -239,37 +201,6 @@ Card {
                         }
                     }
                 }
-            }
-        }
-
-        // Beside the grid the two figures are stacked, below it they share the row
-        Grid {
-            id: figures
-            readonly property bool beside: card.geometry.figures === "right"
-            readonly property real figureWidth: beside ? width : (width - columnSpacing) / 2
-
-            visible: card.geometry.figures !== ""
-            x: beside ? card.geometry.gridWidth + Theme.spacingL : card.geometry.x
-            y: beside ? Math.round((body.height - height) / 2)
-                : Math.round((card.geometry.gridHeight + body.height - height) / 2)
-            width: beside ? Math.max(0, body.width - x) : card.geometry.gridWidth
-            columns: beside ? 1 : 2
-            columnSpacing: Theme.spacingM
-            rowSpacing: Theme.spacingM
-
-            Figure {
-                id: tokenFigure
-                width: figures.figureWidth
-                value: card.total.value === null ? card.unknown
-                    : (lowerBound ? "≥" : "") + card.kota.compactTokens(card.total.value, 1, lowerBound)
-                label: I18n.trFor("kotaBar", "Tokens")
-                readonly property bool lowerBound: card.total.partial || card.grid?.complete === false
-            }
-            Figure {
-                width: figures.figureWidth
-                value: UsageData.isCount(card.shownPage?.active_days) && card.periodDays !== null
-                    ? (card.grid?.complete === false || card.daysUnrecorded ? "≥" : "") + card.shownPage.active_days + " / " + card.periodDays : card.unknown
-                label: I18n.trFor("kotaBar", "Active days")
             }
         }
     }
