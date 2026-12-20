@@ -5,10 +5,15 @@ import qs.Modules.DDash
 import qs.Modules.DDash.Overview
 import "KotaUsageData.js" as UsageData
 
-// Usage card: the Claude Code usage grid, one billing period per page. A page is always 7 columns ×
-// 5 rows (35 days): the first row starts on the period's first day and the last squares are the next
-// period's first days (dimmed). The grid is centered in the available area. The arrows are Dux's
-// calendar month buttons.
+// Usage card: the Claude Code usage grid. Its squares keep one size (at most Dux's large icon size): a
+// bigger card shows more days, never bigger squares.
+//   pages     (up to 3 columns, up to 2 rows) one billing period per page, 7 columns × 5 rows (35
+//             days): the first row starts on the period's first day and the last squares are the
+//             next period's first days (dimmed). The arrows are Dux's calendar month buttons.
+//   calendar  (up to 3 columns, 3 rows) a calendar of whole weeks, weekdays across, the weeks down
+//             to today's week: as many weeks as fit
+//   strip     (4+ columns) as GitHub's contribution graph: weekdays down, the weeks across to
+//             today's week, periods running into each other: as many weeks as fit
 //
 // Pages and squares are built from counts: new data does not recreate squares, an open tooltip stays
 // open and color changes are animated.
@@ -25,7 +30,10 @@ Card {
     readonly property int currentPage: grid?.current_page ?? 0
     readonly property int dayCount: 35
     readonly property real gap: Theme.spacingXS
-    readonly property var geometry: UsageData.gridLayout(body.width, body.height, gap)
+    readonly property real cellCap: Theme.iconSizeLarge
+    readonly property var geometry: UsageData.gridLayout(body.width, body.height, gap, cellCap)
+    readonly property string view: (widgetOptions.w ?? 2) >= 4 ? "strip" : (widgetOptions.h ?? 2) >= 3 ? "calendar" : "pages"
+    readonly property bool paged: view === "pages"
     property bool ready: false
 
     // A used day's strength is proportional to its share of the period's busiest day: the accent
@@ -81,7 +89,11 @@ Card {
         visible: card.grid !== null
         readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
         readonly property bool estimated: card.grid?.renewal_source !== "resubscribed"
-        text: dates ? (estimated ? "~" : "") + card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : ""
+        text: {
+            if (!card.paged)
+                return calendar.firstDate ? card.kota.longDate(calendar.firstDate, "d MMM") + " – " + card.kota.longDate(calendar.lastDate, "d MMM") : "";
+            return dates ? (estimated ? "~" : "") + card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : "";
+        }
         font.pixelSize: Theme.fontSizeSmall
         fontSizeMode: Text.HorizontalFit
         minimumPixelSize: Theme.fontSizeSmall
@@ -91,7 +103,7 @@ Card {
 
     Row {
         id: nav
-        visible: card.grid !== null
+        visible: card.grid !== null && card.paged
         anchors.top: parent.top
         anchors.right: parent.right
         // The arrows' glyphs, not their round touch areas, line up with the card's edge
@@ -126,6 +138,7 @@ Card {
 
         DListView {
             id: pager
+            visible: card.paged
             // One gap larger than the grid on each side: a hovered square at the edge is not cut
             x: card.geometry.x - card.gap
             y: card.geometry.y - card.gap
@@ -169,7 +182,7 @@ Card {
 
                             width: card.geometry.side
                             height: width
-                            radius: Math.min(Theme.cornerRadiusS, width / 2)
+                            radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares
                             color: card.dayColor(cell)
                             // Today is outlined as in Dux's month grid
                             border.width: today ? Theme.outlineWidthFocused : 0
@@ -199,6 +212,62 @@ Card {
                                 tooltipSide: "top"
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- calendar and strip ----------
+    Item {
+        id: calendar
+        anchors.fill: body
+        visible: card.grid !== null && !card.paged
+        readonly property bool strip: card.view === "strip"
+        // The side follows the short way (seven weekdays), the long way takes as many weeks as fit
+        readonly property real side: UsageData.fitSide(strip ? height : width, 7, card.gap, card.cellCap)
+        readonly property int weeks: side > 0 ? Math.max(1, Math.floor(((strip ? width : height) + card.gap) / (side + card.gap))) : 0
+        readonly property var span: card.kota && visible ? UsageData.calendarDays(card.kota.usageToday, weeks, I18n.locale().firstDayOfWeek % 7) : {"start": null, "days": []}
+        readonly property string firstDate: span.start === null ? "" : isoOf(span.start)
+        readonly property string lastDate: card.kota && Number.isFinite(card.kota.usageToday) ? isoOf(card.kota.usageToday) : ""
+        readonly property real gridWidth: strip ? weeks * (side + card.gap) - card.gap : side * 7 + card.gap * 6
+        readonly property real gridHeight: strip ? side * 7 + card.gap * 6 : weeks * (side + card.gap) - card.gap
+
+        function isoOf(day) {
+            return new Date(day * 86400000).toISOString().slice(0, 10);
+        }
+
+        Grid {
+            x: Math.max(0, Math.round((calendar.width - calendar.gridWidth) / 2))
+            y: Math.max(0, Math.round((calendar.height - calendar.gridHeight) / 2))
+            flow: calendar.strip ? Grid.TopToBottom : Grid.LeftToRight
+            rows: calendar.strip ? 7 : 0
+            columns: calendar.strip ? 0 : 7
+            spacing: card.gap
+
+            Repeater {
+                model: calendar.span.days.length
+
+                StyledRect {
+                    id: day
+                    required property int index
+                    readonly property var number: calendar.span.days[index]
+                    readonly property var cell: number === null || !card.kota ? null : card.kota.usageDays.get(number) ?? null
+                    readonly property bool today: number !== null && number === card.kota?.usageToday
+
+                    width: calendar.side
+                    height: width
+                    radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares
+                    // A day without a record is a faint square, a day still to come is not drawn
+                    color: number === null ? "transparent" : cell ? card.dayColor(cell) : Theme.withAlpha(card.contentColor, Theme.stateLayerHover / 2)
+                    border.width: today ? Theme.outlineWidthFocused : 0
+                    border.color: card.accentColor
+
+                    StateLayer {
+                        visible: day.number !== null
+                        stateColor: card.contentColor
+                        tooltipText: card.kota && day.cell ? card.kota.gridTip(day.cell) : ""
+                        tooltipSide: "top"
                     }
                 }
             }

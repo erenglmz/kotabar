@@ -34,9 +34,9 @@ function periodWindow(cells, page, today) {
     return windowCells(cells, dayNumber(page?.start), Math.min(dayNumber(page?.end), today + 1));
 }
 
-// Center the usage card's 7×5 grid, keeping the existing square size for the available area.
-function gridLayout(width, height, gap) {
-    const side = Math.max(0, Math.floor(Math.min((width - gap * 6) / 7, (height - gap * 4) / 5)));
+// Center the usage card's 7×5 grid in the available area; its squares never grow past `cap`.
+function gridLayout(width, height, gap, cap = Infinity) {
+    const side = Math.max(0, Math.floor(Math.min(cap, (width - gap * 6) / 7, (height - gap * 4) / 5)));
     const gridWidth = side * 7 + gap * 6;
     const gridHeight = side * 5 + gap * 4;
     return {
@@ -70,4 +70,24 @@ function totals(cells) {
         partial: known.length < cells.length || cells.some(cell => cell?.partial),
         values: values
     };
+}
+
+// The continuous calendar views (wide strip, tall calendar): `weeks` whole weeks ending with the week
+// that holds `today`, each week starting on the locale's first day (0 = Sunday, as getUTCDay). →
+// { start, days }: day numbers in order, a week of seven at a time; days after today are null.
+function calendarDays(today, weeks, firstDay) {
+    if (!Number.isInteger(today) || !(weeks > 0))
+        return {start: null, days: []};
+    const weekday = new Date(today * millisecondsPerDay).getUTCDay();
+    const weekStart = today - ((weekday - firstDay + 7) % 7);
+    const start = weekStart - 7 * (weeks - 1);
+    return {
+        start: start,
+        days: Array.from({length: weeks * 7}, (_, i) => start + i <= today ? start + i : null)
+    };
+}
+
+// The square side for a view: what fits `count` squares across `room`, never above `cap`
+function fitSide(room, count, gap, cap) {
+    return Math.max(0, Math.floor(Math.min(cap, (room - gap * (count - 1)) / count)));
 }

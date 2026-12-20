@@ -48,6 +48,30 @@ class CardsLayoutTest(unittest.TestCase):
                          ["limit", "limit-chart", "agents", "agents-canvas",
                           "usage", "usage-total", "usage-streak"])
 
+    def test_usage_squares_never_grow_past_the_cap(self):
+        result = run_js("console.log(JSON.stringify([gridLayout(1000, 1000, 4, 32).side, gridLayout(1000, 1000, 4).side,"
+                        " fitSide(1000, 7, 4, 32), fitSide(100, 7, 4, 32)]));", USAGE)
+        self.assertEqual(result, [32, 139, 32, 10])
+
+    def test_calendar_days_are_whole_weeks_ending_with_todays_week(self):
+        # 2026-12-20 is a Sunday; with Monday first it is the last day of its week
+        result = run_js("""
+            const today = dayNumber("2026-12-20");
+            const monday = calendarDays(today, 2, 1), sunday = calendarDays(today, 1, 0);
+            const iso = d => d === null ? null : new Date(d * millisecondsPerDay).toISOString().slice(0, 10);
+            console.log(JSON.stringify({
+                monday: monday.days.map(iso), sunday: sunday.days.map(iso),
+                none: calendarDays(NaN, 3, 1), zero: calendarDays(today, 0, 1)
+            }));
+        """, USAGE)
+        self.assertEqual(len(result["monday"]), 14)
+        self.assertEqual(result["monday"][0], "2026-12-07")
+        self.assertEqual(result["monday"][-1], "2026-12-20")
+        # Sunday first: today opens its week, the six days after it are still to come
+        self.assertEqual(result["sunday"], ["2026-12-20"] + [None] * 6)
+        self.assertEqual(result["none"], {"start": None, "days": []})
+        self.assertEqual(result["zero"], {"start": None, "days": []})
+
     def test_account_choice_labels_select_their_own_ids(self):
         with open(TYPES, encoding="utf-8") as f:
             source = f.read()
@@ -209,17 +233,18 @@ class CardsLayoutTest(unittest.TestCase):
 
     def test_usage_grid_is_centered_at_its_existing_size(self):
         spec = next(t for t in card_types() if t["type"] == "usage")
-        sizes = [(w, h) for w in range(spec["minW"], spec["maxW"] + 1) for h in range(spec["minH"], spec["maxH"] + 1)]
-        self.assertEqual(sizes, [(2, 2), (2, 3), (3, 2), (3, 3)])
+        self.assertEqual((spec["minW"], spec["minH"], spec["maxW"], spec["maxH"]), (2, 2, 8, 3))
+        # The paged view is the card up to three columns and two rows
+        sizes = [(2, 2), (3, 2)]
         result = run_js("""
             // Cells of 128×96 with gaps of 8; the card's padding (12) and its header (32 - 8) taken off
             console.log(JSON.stringify(%s.map(([w, h]) => {
                 const width = w * 136 - 8 - 24, height = h * 104 - 8 - 24 - 24;
-                return Object.assign(gridLayout(width, height, 4), {width, height});
+                return Object.assign(gridLayout(width, height, 4, 32), {width, height});
             })));
         """ % json.dumps(sizes), USAGE)
         # Preserve the square sizes from before the period figures were removed.
-        self.assertEqual([r["side"] for r in result], [27, 30, 27, 48])
+        self.assertEqual([r["side"] for r in result], [27, 27])
         for size, r in zip(sizes, result):
             with self.subTest(size=size):
                 self.assertEqual(r["gridWidth"], r["side"] * 7 + 24)
@@ -936,7 +961,7 @@ class CardTextTest(unittest.TestCase):
 
     def test_usage_grid_has_no_period_figures(self):
         source = qml_source("cards", "KotaUsageCard.qml")
-        self.assertIn("UsageData.gridLayout(body.width, body.height, gap)", source)
+        self.assertIn("UsageData.gridLayout(body.width, body.height, gap, cellCap)", source)
         self.assertNotIn("component Figure", source)
         self.assertNotIn('I18n.trFor("kotaBar", "Tokens")', source)
         self.assertNotIn('I18n.trFor("kotaBar", "Active days")', source)
