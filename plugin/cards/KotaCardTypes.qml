@@ -24,9 +24,6 @@ QtObject {
     readonly property Component limitChartBody: Component {
         KotaLimitChartCard {}
     }
-    readonly property Component limitResetBody: Component {
-        KotaResetCard {}
-    }
     readonly property Component agentsBody: Component {
         KotaAgentsCard {}
     }
@@ -41,9 +38,6 @@ QtObject {
     }
     readonly property Component usageStreakBody: Component {
         KotaUsageStreakCard {}
-    }
-    readonly property Component usageModelsBody: Component {
-        KotaUsageModelsCard {}
     }
 
     // The account choice: "" follows the default account (the Claude login in the default folder).
@@ -163,31 +157,6 @@ QtObject {
             "tabs": ["limit"]
         },
         {
-            "type": "limit-reset",
-            "text": I18n.trFor("kotaBar", "Reset countdown"),
-            "icon": "timer",
-            "component": limitResetBody,
-            "w": 1,
-            "h": 1,
-            "minW": 1,
-            "minH": 1,
-            "maxW": 1,
-            "maxH": 2,
-            "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
-                    "dynamic": true
-                }), DashRegistry.choice("window", I18n.trFor("kotaBar", "Window"), "session", [
-                    {
-                        "value": "session",
-                        "text": I18n.trFor("kotaBar", "5-hour")
-                    },
-                    {
-                        "value": "weekly",
-                        "text": I18n.trFor("kotaBar", "Weekly")
-                    }
-                ]), DashRegistry.toneOption()],
-            "tabs": ["limit"]
-        },
-        {
             "type": "agents",
             "text": I18n.trFor("kotaBar", "Agents"),
             "icon": "smart_toy",
@@ -260,21 +229,6 @@ QtObject {
             "minH": 1,
             // Three columns show the two columns' content with an empty right half
             "maxW": 2,
-            "maxH": 2,
-            "options": [DashRegistry.toneOption()],
-            "tabs": ["usage"]
-        },
-        {
-            "type": "usage-models",
-            "text": I18n.trFor("kotaBar", "Model usage"),
-            "icon": "stacked_bar_chart",
-            "component": usageModelsBody,
-            "w": 2,
-            "h": 2,
-            "minW": 2,
-            "minH": 1,
-            // Taller than two rows the content floats in the middle of an empty card
-            "maxW": 4,
             "maxH": 2,
             "options": [DashRegistry.toneOption()],
             "tabs": ["usage"]

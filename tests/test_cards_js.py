@@ -45,8 +45,8 @@ def card_types():
 class CardsLayoutTest(unittest.TestCase):
     def test_every_card_type_is_read(self):
         self.assertEqual([t["type"] for t in card_types()],
-                         ["limit", "limit-chart", "limit-reset", "agents", "agents-canvas",
-                          "usage", "usage-total", "usage-streak", "usage-models"])
+                         ["limit", "limit-chart", "agents", "agents-canvas",
+                          "usage", "usage-total", "usage-streak"])
 
     def test_account_choice_labels_select_their_own_ids(self):
         with open(TYPES, encoding="utf-8") as f:
@@ -117,24 +117,36 @@ class CardsLayoutTest(unittest.TestCase):
     def test_sizes_that_only_leave_a_card_empty_or_unreadable_are_not_allowed(self):
         # Each bound below removed sizes that looked broken on screen: wider Limit cards show the same
         # rows with longer bars, a chart under three columns has no title or legend, a list of agents
-        # or the model bar floats in an empty card, and a streak in three columns fills half of it.
+        # floats in an empty card, and a streak in three columns fills half of it.
         bounds = {t["type"]: (t["minW"], t["minH"], t["maxW"], t["maxH"]) for t in card_types()}
         self.assertEqual(bounds["limit"], (1, 1, 3, 2))
         self.assertEqual(bounds["limit-chart"], (3, 2, 4, 3))
         self.assertEqual(bounds["agents"], (1, 1, 4, 4))
         self.assertEqual(bounds["usage-streak"], (1, 1, 2, 2))
-        self.assertEqual(bounds["usage-models"], (2, 1, 4, 2))
 
     def test_a_saved_card_larger_than_its_bounds_is_drawn_at_the_largest_allowed_size(self):
         result = run_js("""
             const defs = %s;
             const saved = [{id: "limit#1", w: 4, h: 2}, {id: "limit-chart#1", w: 2, h: 4},
-                           {id: "agents#1", w: 8, h: 8}, {id: "usage-streak#1", w: 3, h: 2},
-                           {id: "usage-models#1", w: 4, h: 3}];
+                           {id: "agents#1", w: 8, h: 8}, {id: "usage-streak#1", w: 3, h: 2}];
             console.log(JSON.stringify(resolve(defs, saved).map(c => [c.id, c.w, c.h])));
         """ % json.dumps(card_types()))
         self.assertEqual(result, [["limit#1", 3, 2], ["limit-chart#1", 3, 3], ["agents#1", 4, 4],
-                                  ["usage-streak#1", 2, 2], ["usage-models#1", 4, 2]])
+                                  ["usage-streak#1", 2, 2]])
+
+    def test_removed_and_unknown_saved_cards_are_skipped(self):
+        result = run_js("""
+            const defs = %s;
+            const removed = [{id: "limit-reset#1", w: 1, h: 2, col: 0, row: 0},
+                             {id: "usage-models", w: 3, h: 2},
+                             {id: "unknown#1", w: 8, h: 64}];
+            const known = {id: "limit#2", w: 2, h: 2, col: 1, row: 0};
+            console.log(JSON.stringify([
+                resolve(defs, removed.concat([known])),
+                resolve(defs, removed)
+            ]));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result, [[{"id": "limit#2", "w": 2, "h": 2, "col": 1, "row": 0}], []])
 
     def test_mixed_cards_never_overlap(self):
         result = run_js("""
@@ -181,16 +193,6 @@ class CardsLayoutTest(unittest.TestCase):
             console.log(JSON.stringify(out.map(c => [c.col ?? null, c.row ?? null])));
         """)
         self.assertEqual(result, [[None, None], [None, None], [2, 3]])
-
-    def test_a_day_whose_models_do_not_add_up_counts_as_unknown(self):
-        # 1000 tokens, only 10 of them from a reply with a model id: Opus must not get 100%.
-        result = run_js("""
-            const days = [{state: "used", tokens: 1000, by_model: {"claude-opus-5-5": 10}},
-                          {state: "used", tokens: 50, by_model: {"claude-sonnet-5-5": 50}}];
-            console.log(JSON.stringify({coverage: modelCoverage(days), totals: modelTotals(days)}));
-        """, USAGE)
-        self.assertEqual(result["coverage"], {"used": 2, "known": 1})
-        self.assertEqual(result["totals"], [{"id": "claude-sonnet-5-5", "tokens": 50}])
 
     def test_usage_grid_fills_every_allowed_card_size(self):
         # The squares used to stop at 32 px, so larger cards were mostly empty. In every size the card
@@ -886,31 +888,6 @@ class CardTextTest(unittest.TestCase):
         self.assertIn('daysAtLeast: atLeast || (daysUnrecorded ? "≥" : "")', source)
         self.assertIn(".arg(card.daysAtLeast + card.activeDays)", source)
         self.assertIn('cell.state === "norecord"', qml_expression(source, "daysUnrecorded"))
-
-    def test_a_countdown_past_a_day_reads_in_days(self):
-        left = qml_binding(qml_source("cards", "KotaResetCard.qml"), "leftText")
-        result = run_js(TR_STUB + left + """
-            const kota = {state: {}}, provider = {}, win = {}, passed = false, accountMissing = false, nowMs = 0;
-            let resetAt = 0;
-            console.log(JSON.stringify([3600, 86400, 86401, 143 * 3600 + 20 * 60 + 11].map(s => {
-                resetAt = s * 1000;
-                return leftText();
-            })));
-        """)
-        self.assertEqual(result, ["01:00:00", "24:00:00", "1 d 00:00:01", "5 d 23:20:11"])
-
-    def test_the_elapsed_bar_needs_a_running_window(self):
-        elapsed = qml_binding(qml_source("cards", "KotaResetCard.qml"), "elapsed")
-        result = run_js(elapsed + """
-            let win, passed;
-            const resetAt = 100000, nowMs = 50000;
-            const share = (w, p) => { win = w; passed = p; return elapsed(); };
-            console.log(JSON.stringify([
-                share({window_seconds: 100}, false), share({window_seconds: 100}, true),
-                share({window_seconds: 100, not_started: true}, false)
-            ]));
-        """)
-        self.assertEqual(result, [0.5, -1, -1])
 
     def side(self, windows, rings_shown):
         card = qml_source("cards", "KotaLimitCard.qml")

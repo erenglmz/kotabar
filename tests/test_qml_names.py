@@ -104,9 +104,9 @@ class QmlTextTests(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_cards_with_a_title_share_one_title_row(self):
-        # The icon and title of the token, streak, model, agent and chart cards are one component, so
+        # The icon and title of the token, streak, agent and chart cards are one component, so
         # the same element looks the same on every card
-        for name in ("KotaUsageTotalCard", "KotaUsageStreakCard", "KotaUsageModelsCard", "KotaAgentsCard",
+        for name in ("KotaUsageTotalCard", "KotaUsageStreakCard", "KotaAgentsCard",
                      "KotaLimitChartCard"):
             with open(os.path.join(PLUGIN, "cards", name + ".qml"), encoding="utf-8") as fh:
                 self.assertIn("KotaCardHead {", fh.read(), name)

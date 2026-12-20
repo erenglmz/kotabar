@@ -63,7 +63,6 @@ class LabelTests(unittest.TestCase):
 
     def test_dated_snapshot_keeps_the_display_name(self):
         # A dated model id names the same model; the date is not part of its version
-        # (the usage cards' modelLabel in KotaUsageData.js drops it the same way).
         self.assertEqual(agents.model_label("claude-haiku-4-5-20251001"), "Haiku 4.5")
         self.assertEqual(agents.model_label("claude-sonnet-4-20250514"), "Sonnet 4")
 

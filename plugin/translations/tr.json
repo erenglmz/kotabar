@@ -38,9 +38,6 @@
     "%1 d %2 h": {
         "%1 d %2 h": "%1 g %2 sa"
     },
-    "%1 d %2": {
-        "%1 d %2": "%1 g %2"
-    },
     "%1d": {
         "%1d": "%1g"
     },
@@ -431,15 +428,6 @@
     "Reset": {
         "Reset": "Sıfırlandı"
     },
-    "Not started": {
-        "Not started": "Başlamadı"
-    },
-    "No 5-hour window": {
-        "No 5-hour window": "5 saatlik pencere yok"
-    },
-    "No weekly window": {
-        "No weekly window": "Haftalık pencere yok"
-    },
     "Login invalid": {
         "Login invalid": "Giriş geçersiz"
     },
@@ -467,14 +455,8 @@
     "Limit chart": {
         "Limit chart": "Limit grafiği"
     },
-    "Reset countdown": {
-        "Reset countdown": "Sıfırlanma sayacı"
-    },
     "Range": {
         "Range": "Aralık"
-    },
-    "Window": {
-        "Window": "Pencere"
     },
     "No measurements yet": {
         "No measurements yet": "Henüz ölçüm yok"
@@ -530,20 +512,8 @@
     "Last 14 days: %1": {
         "Last 14 days: %1": "Son 14 gün: %1"
     },
-    "Model usage": {
-        "Model usage": "Model kullanımı"
-    },
-    "Other models": {
-        "Other models": "Diğer modeller"
-    },
     "%1%": {
         "%1%": "%%1"
-    },
-    "%1 · %2": {
-        "%1 · %2": "%1 · %2"
-    },
-    "Model usage: %1": {
-        "Model usage: %1": "Model kullanımı: %1"
     },
     "Account not found": {
         "Account not found": "Hesap bulunamadı"
@@ -556,8 +526,5 @@
     },
     "History could not be read": {
         "History could not be read": "Geçmiş okunamadı"
-    },
-    "from %1 of %2 days": {
-        "from %1 of %2 days": "%1/%2 günden"
     }
 }

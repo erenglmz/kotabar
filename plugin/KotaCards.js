@@ -79,22 +79,19 @@ function optionSpecs(spec) {
 }
 
 // Saved items (null: the definitions' default layout, one instance of each) made whole: sizes clamped
-// to the type's bounds, every option resolved. An item whose type the tab does not allow is kept as
-// it is (and not drawn), as Dux keeps a widget whose definition is gone.
+// to the type's bounds, every option resolved. Items whose types are unavailable are skipped.
 function resolve(definitions, saved) {
     const source = Array.isArray(saved) ? saved : (definitions || []).filter(d => d.enabled !== false).map(d => ({
                 "id": d.type + "#1"
             }));
     const seen = Object.create(null);
     return source.filter(item => {
-        if (!item || typeof item.id !== "string" || seen[item.id] || typeOf(item.id) === "support")
+        if (!item || typeof item.id !== "string" || seen[item.id] || typeOf(item.id) === "support" || !specFor(definitions, item.id))
             return false;
         seen[item.id] = true;
         return true;
     }).map(item => {
         const spec = specFor(definitions, item.id);
-        if (!spec)
-            return item;
         const widget = {
             "id": item.id,
             "w": dimension(item.w, spec.minW, spec.maxW, spec.w),
@@ -161,7 +158,7 @@ function limitDefaultLayout(accounts) {
     return items;
 }
 
-// Usage: the grid at the left; the streak and the token total at the right. No model card.
+// Usage: the grid at the left; the streak and the token total at the right.
 function usageDefaultLayout() {
     return [
         {"id": "usage#1", "w": 3, "h": 3, "col": 0, "row": 0},
