@@ -155,7 +155,9 @@ class QmlTextTests(unittest.TestCase):
                 _, header = headers[0]
                 # A caption or button may reserve width but cannot resize or move the title row.
                 self.assertNotRegex(header, r"(?m)^\s*(?:height|implicitHeight|y|anchors\.topMargin|anchors\.verticalCenter)\s*:")
-                self.assertNotIn("visible:", header)
+                # The one exception: the 1×1 limit card is a ring alone, its title in the tooltip.
+                allowed = "visible: !single.visible" if name == "KotaLimitCard.qml" else None
+                self.assertNotIn("visible:", header.replace(allowed, "") if allowed else header)
                 self.assertNotIn("showTitle:", header)
 
     def test_card_title_height_and_baseline_use_only_shared_theme_metrics(self):
@@ -217,7 +219,7 @@ class QmlTextTests(unittest.TestCase):
                 source = "\n".join(self.lines_of(components[component]))
                 if kind == "limit":
                     self.assertIn(f'property string cardTitle: I18n.trFor("kotaBar", "{name}")', source)
-                    self.assertIn("title: single.visible && card.accountName ? card.accountName : card.cardTitle", source)
+                    self.assertIn("title: card.cardTitle", source)
                 else:
                     self.assertIn(f'title: I18n.trFor("kotaBar", "{name}")', source)
         with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:

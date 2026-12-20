@@ -9,7 +9,8 @@ import qs.Modules.Sysmon
 // Limit card: one account's limit windows, the account picked in the card's options (else the default
 // account). Its steps follow the size as Dux's MetricCard does (wide = two row units across, tall = two
 // row units high), with a third step at three columns:
-//   1×1          one ring: the 5-hour % (the weekly one on a weekly-only plan), the account's name above
+//   1×1          one ring and nothing else: its short top arc is the 5-hour window, its long bottom arc
+//                the weekly one, the 5-hour % inside; the account and the values are in the tooltip
 //   2×1 / 1×2    a second ring (weekly); 2×1 also lists compact reset times
 //   2×2          each ring also shows its reset ("2 h 10 min → 14:30") under it
 //   3+ wide      bars instead of rings: one row per window (name, %, bar, reset), extra windows
@@ -137,12 +138,13 @@ Card {
     // Every size and the empty state start with the same title row.
     KotaCardHead {
         id: head
+        visible: !single.visible
         anchors.left: parent.left
         anchors.top: parent.top
         width: pairWide.visible ? sideHead.width : caption.visible ? parent.width / 2 : parent.width
         iconName: "speed"
         iconSource: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
-        title: single.visible && card.accountName ? card.accountName : card.cardTitle
+        title: card.cardTitle
         accentColor: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
         contentColor: card.contentColor
     }
@@ -235,22 +237,61 @@ Card {
 
     // ---------- rings: 1×1, 2×1 / 1×2, 2×2 ----------
 
-    // 1×1: the ring under the account's header
+    // 1×1: one ring split in two arcs, filling clockwise. With only one of the two windows (a
+    // weekly-only plan) that window takes the whole ring.
     Item {
         id: single
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: head.bottom
-        anchors.topMargin: Theme.spacingXS
-        anchors.bottom: parent.bottom
+        anchors.fill: parent
         visible: card.hasWindows && !card.twoRings && !card.barsShown
         readonly property real ringSize: Math.max(0, Math.min(width, height))
+        readonly property var session: card.windows.find(w => w.id === "session") ?? null
+        readonly property var weekly: card.windows.find(w => w.id === "weekly") ?? null
+        readonly property var lead: session ?? weekly ?? card.ringWindows[0] ?? null
+        readonly property bool split: session !== null && weekly !== null
+        readonly property real stroke: Math.max(Theme.spacingXS + Theme.spacingXXS, ringSize * MonitorMetrics.ringStrokeSmall / MonitorMetrics.ringSizeSmall)
+        // The gap between the arcs: a stroke's width plus Dux's track gap, as an angle on the ring
+        readonly property real radius: Math.max(1, ringSize / 2 - stroke / 2)
+        readonly property real gapAngle: (stroke + Theme.spacingXS) / radius * 180 / Math.PI
+        // The 5-hour arc spans 140° over the top, the weekly one the other 220°
+        readonly property real topSpan: 140
 
-        RingCell {
-            anchors.horizontalCenter: parent.horizontalCenter
-            win: card.ringWindows[0] ?? null
-            ringSize: single.ringSize
-            showLabel: false
+        component Arc: DRingGauge {
+            property var win: null
+            anchors.centerIn: parent
+            width: single.ringSize
+            height: single.ringSize
+            value: card.known(win) ? Math.max(0, Math.min(100, win.percent)) / 100 : 0
+            strokeWidth: single.stroke
+            ringColor: card.levelOf(win, card.accentColor)
+            trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
+        }
+
+        Arc {
+            id: topArc
+            win: single.split ? single.session : single.lead
+            startAngle: single.split ? -90 - single.topSpan / 2 + single.gapAngle / 2 : -90
+            spanAngle: single.split ? single.topSpan - single.gapAngle : 360
+        }
+        Arc {
+            visible: single.split
+            win: single.weekly
+            startAngle: -90 + single.topSpan / 2 + single.gapAngle / 2
+            spanAngle: 360 - single.topSpan - single.gapAngle
+        }
+        StyledText {
+            // The text box is the space inside the ring stroke, so "100%" shrinks to fit it
+            anchors.centerIn: parent
+            width: topArc.innerSize
+            height: topArc.innerSize
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.NoWrap
+            fontSizeMode: Text.Fit
+            minimumPixelSize: Theme.fontSizeSmall
+            text: card.known(single.lead) ? card.kota.pctText(single.lead.percent) : "—"
+            font.pixelSize: Theme.fontSizeXLarge
+            font.weight: Theme.fontWeightMedium
+            color: card.levelOf(single.lead, card.contentColor)
         }
     }
 
