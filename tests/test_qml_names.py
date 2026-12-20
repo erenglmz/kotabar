@@ -390,3 +390,19 @@ class AgentDetailTests(unittest.TestCase):
         # No hand-drawn geometry: no perfect circle or sharp triangle
         self.assertNotIn("Math.sqrt(3)", node)
         self.assertNotIn("width / 2", node)
+
+    def test_the_empty_canvas_stays_quiet_beside_the_agents_list(self):
+        canvas = pathlib.Path(PLUGIN, "cards", "KotaAgentsCanvasCard.qml").read_text(encoding="utf-8")
+        grid = pathlib.Path(PLUGIN, "KotaGrid.qml").read_text(encoding="utf-8")
+        self.assertIn('item.tabTypes = Qt.binding(() => root.widgets.map(w => KotaCards.typeOf(w.id)))', grid)
+        self.assertIn('tabTypes.indexOf("agents") >= 0', canvas)
+        self.assertIn("&& !card.listBeside", canvas)
+
+    def test_a_limit_rows_texts_never_size_themselves_by_their_own_text(self):
+        card = pathlib.Path(PLUGIN, "cards", "KotaLimitCard.qml").read_text(encoding="utf-8")
+        reset = card[card.index("id: rowReset"):]
+        reset = reset[:reset.index("text:")]
+        self.assertIn("width: bars.twoLines ? parent.width : bars.resetWidth", reset)
+        pct = card[card.index("id: rowPct"):]
+        pct = pct[:pct.index("text:")]
+        self.assertIn("width: bars.pctWidth", pct)

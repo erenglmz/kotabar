@@ -505,6 +505,9 @@ Item {
                             item.live = Qt.binding(() => root.live);
                         if ("widgetId" in item)
                             item.widgetId = slot.widget.id;
+                        // The card types on the same tab, for cards that defer to a neighbour
+                        if ("tabTypes" in item)
+                            item.tabTypes = Qt.binding(() => root.widgets.map(w => KotaCards.typeOf(w.id)));
                         if ("widgetOptions" in item)
                             item.widgetOptions = Qt.binding(() => {
                                 const cell = slot.slot;

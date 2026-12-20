@@ -515,7 +515,8 @@ Card {
                         anchors.right: parent.right
                         anchors.rightMargin: bars.moreWidth
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
-                        width: bars.twoLines ? implicitWidth : bars.pctWidth
+                        // The widest a percentage reads ("%100"), never its own implicitWidth (a loop)
+                        width: bars.pctWidth
                         horizontalAlignment: Text.AlignRight
                         wrapMode: Text.NoWrap
                         text: row.known ? card.kota.pctText(row.win.percent) : "—"
@@ -550,7 +551,9 @@ Card {
                         anchors.rightMargin: bars.twoLines ? 0 : Theme.spacingS
                         anchors.bottom: bars.twoLines ? parent.bottom : undefined
                         anchors.verticalCenter: bars.twoLines ? undefined : parent.verticalCenter
-                        width: bars.twoLines ? implicitWidth : bars.resetWidth
+                        // Two lines: the row's width through its anchors. Never the text's own
+                        // implicitWidth: an eliding text then loops on its width.
+                        width: bars.twoLines ? parent.width : bars.resetWidth
                         horizontalAlignment: bars.twoLines ? Text.AlignLeft : Text.AlignRight
                         text: {
                             if (!card.kota || !row.win)
