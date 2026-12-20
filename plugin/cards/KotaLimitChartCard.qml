@@ -26,7 +26,7 @@ Card {
 
     readonly property bool wide: (widgetOptions.w ?? 2) >= 3
     readonly property int rangeIndex: Math.max(0, ["5h", "1w", "1m"].indexOf(widgetOptions.range ?? "5h"))
-    readonly property var rangeNames: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
+    readonly property var rangeNames: [I18n.trFor("kotaBar", "5 hours"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
     readonly property string windowId: rangeIndex === 0 ? "session" : "weekly"
     readonly property bool allAccounts: (widgetOptions.account ?? "all") === "all"
     readonly property var accounts: !kota ? [] : allAccounts ? kota.providers : [kota.limitProviderFor(widgetOptions.account)].filter(p => !!p)

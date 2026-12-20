@@ -947,14 +947,14 @@ class ChartCurrentWindowTest(unittest.TestCase):
                 header({range: "5h", account: "other"})
             ]));
         """ % bindings)
-        self.assertEqual(result, [[0, "session", "5h · All accounts"],
-                                  [0, "session", "5h · Claude"],
+        self.assertEqual(result, [[0, "session", "5 hours · All accounts"],
+                                  [0, "session", "5 hours · Claude"],
                                   [1, "weekly", "1 week · Codex"],
                                   [2, "weekly", "1 month · Claude"],
                                   [1, "weekly", "1 week · All accounts"],
-                                  [0, "session", "5h · Claude"],
+                                  [0, "session", "5 hours · Claude"],
                                   [2, "weekly", "1 month"],
-                                  [0, "session", "5h · Claude (2)"]])
+                                  [0, "session", "5 hours · Claude (2)"]])
         self.assertIn("accountChoices: registry.chartAccountChoices", qml_source("cards", "KotaCardTypes.qml"))
 
 

@@ -972,6 +972,9 @@ PluginComponent {
     // Show as many agents as fit (running first, then recently finished), and count the rest.
     component AgentCard: StyledRect {
         id: agc
+        // The agents card passes its tone, so the header keeps one color when agents start or stop.
+        property color headAccent: Theme.primary
+        property color headContent: Theme.surfaceText
         readonly property var runRows: root.flatten(root.agTree, 0)
         readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
         readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
@@ -1009,6 +1012,8 @@ PluginComponent {
                 width: parent.width
                 iconName: "smart_toy"
                 title: I18n.trFor("kotaBar", "Agents")
+                accentColor: agc.headAccent
+                contentColor: agc.headContent
             }
 
             // Not loaded yet: a dash; nothing running: the title alone

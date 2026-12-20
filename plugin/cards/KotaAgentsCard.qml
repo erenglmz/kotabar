@@ -55,6 +55,18 @@ Card {
     }
     Binding {
         target: body.item
+        property: "headAccent"
+        value: card.accentColor
+        when: body.item !== null
+    }
+    Binding {
+        target: body.item
+        property: "headContent"
+        value: card.contentColor
+        when: body.item !== null
+    }
+    Binding {
+        target: body.item
         property: "color"
         value: "transparent"
         when: body.item !== null
