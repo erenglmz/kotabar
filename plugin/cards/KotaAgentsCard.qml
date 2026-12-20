@@ -27,6 +27,7 @@ Card {
 
         KotaCardHead {
             id: head
+            anchors.top: parent.top
             width: parent.width
             iconName: "smart_toy"
             title: I18n.trFor("kotaBar", "Agents")

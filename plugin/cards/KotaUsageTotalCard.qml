@@ -49,11 +49,13 @@ Card {
     }
 
     tone: widgetOptions.tone ?? ""
+    pad: Theme.spacingM
     clipContent: true
 
     // Give the title the full width on single-column cards.
     KotaCardHead {
         id: head
+        anchors.top: parent.top
         width: parent.width
         iconName: "functions"
         title: I18n.trFor("kotaBar", "Token total")

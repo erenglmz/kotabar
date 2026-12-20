@@ -16,31 +16,26 @@ Item {
         id: card
 
         anchors.centerIn: parent
-        width: Math.min(parent.width - DashMetrics.contentPadding * 2, Math.max(buttons.implicitRowWidth, DashMetrics.preferredColumnWidth * 3) + Theme.spacingL * 2)
-        height: details.implicitHeight + Theme.spacingL * 2
+        width: Math.min(parent.width - DashMetrics.contentPadding * 2, Math.max(buttons.implicitRowWidth, DashMetrics.preferredColumnWidth * 3) + Theme.spacingM * 2)
+        height: details.implicitHeight + Theme.spacingM * 2
         radius: Theme.cornerRadius
         color: Theme.chipSurface
 
         Column {
             id: details
 
-            anchors.centerIn: parent
-            width: parent.width - Theme.spacingL * 2
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Theme.spacingM
             spacing: Theme.spacingM
 
-            DSVGIcon {
-                anchors.horizontalCenter: parent.horizontalCenter
-                source: page.kota ? page.kota.iconDir + "github.svg" : ""
-                size: Theme.iconSizeLarge * 2
-                colorOverride: Theme.surfaceText
-                asynchronous: false
-            }
-            StyledText {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: page.kota?.pluginVersion ? I18n.trFor("kotaBar", "kotabar %1").arg(page.kota.pluginVersion) : I18n.trFor("kotaBar", "kotabar")
-                font.pixelSize: Theme.fontSizeLarge
-                font.weight: Theme.fontWeightMedium
-                color: Theme.surfaceText
+            KotaCardHead {
+                width: parent.width
+                iconSource: page.kota ? page.kota.iconDir + "github.svg" : ""
+                showIcon: iconSource !== ""
+                title: page.kota?.pluginVersion ? I18n.trFor("kotaBar", "kotabar %1").arg(page.kota.pluginVersion) : I18n.trFor("kotaBar", "kotabar")
+                accentColor: Theme.surfaceText
             }
             StyledText {
                 width: parent.width

@@ -11,8 +11,8 @@ import "../KotaCards.js" as KotaCards
 // is kotaBar's own log (helper `history --since`), read while a chart card is on screen and every 60 s
 // (KotaWidget.wantHistory). Hover names the values and their measurement times, dragging pans, the wheel zooms, a
 // double click goes back to the range's own view, a click on a line brings it to the front.
-// Steps: under three row units wide only the lines and a short time axis; wider, the % labels and
-// a title with the selected range and account.
+// The title shows the selected range and account. Under three row units wide, the plot uses a short
+// time axis; wider, it also shows the percentage labels.
 // The views: 5 hours shows each account's current 5-hour window only (no earlier window's line); 1 week
 // the current weekly window; 1 month from the first measurement kept (at most 30 days back) to now.
 Card {
@@ -147,11 +147,9 @@ Card {
 
     KotaCardHead {
         id: header
-        visible: card.wide
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        height: visible ? implicitHeight : 0
         iconName: "show_chart"
         title: I18n.trFor("kotaBar", "Limit chart")
         detail: card.headerDetail
@@ -165,7 +163,7 @@ Card {
         anchors.right: parent.right
         anchors.top: header.bottom
         // The title's room: the 100% line must not touch it
-        anchors.topMargin: header.visible ? Theme.spacingS : 0
+        anchors.topMargin: Theme.spacingS
         anchors.bottom: parent.bottom
         visible: card.hasPoints && !card.kota?.limitHistoryFailed
         kota: card.kota

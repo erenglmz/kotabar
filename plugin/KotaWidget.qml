@@ -10,6 +10,7 @@ import qs.Services
 import "KotaCards.js" as KotaCards
 import "KotaBar.js" as KotaBar
 import "cards/KotaUsageData.js" as UsageData
+import "cards"
 
 // Kota bar widget: display only. Data comes from the daemon (KotaDaemon.qml) via a global var;
 // no refresh button, values update on their own. All visual values come from the Dux theme.
@@ -1003,22 +1004,11 @@ PluginComponent {
             anchors.margins: Theme.spacingM
             spacing: Theme.spacingS
 
-            Row {
+            KotaCardHead {
                 id: head
-                spacing: Theme.spacingS
-                DIcon {
-                    name: "smart_toy"
-                    size: Theme.iconSizeMedium
-                    color: Theme.primary
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                StyledText {
-                    text: I18n.trFor("kotaBar", "Agents")
-                    font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Theme.fontWeightMedium
-                    color: Theme.surfaceText
-                    anchors.verticalCenter: parent.verticalCenter
-                }
+                width: parent.width
+                iconName: "smart_toy"
+                title: I18n.trFor("kotaBar", "Agents")
             }
 
             // Not loaded yet: a dash; nothing running: the title alone

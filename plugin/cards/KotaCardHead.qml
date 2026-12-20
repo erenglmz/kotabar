@@ -5,52 +5,64 @@ import qs.DCommon.Widgets
 // The title row the cards share, drawn as Dux's overview cards draw theirs (WellbeingOverviewCard):
 // a medium icon in the accent color, then the title in the medium size and weight. Where the card is too
 // narrow for both elements, the card can give the title the full width (showIcon: false).
+// The height and baseline depend only on the theme's icon and title font metrics.
 // An optional detail follows the title on the same row. The row's width comes from the card.
 Row {
     id: head
 
     property string iconName: ""
+    property string iconSource: ""
     property string title: ""
     property string detail: ""
     property bool showTitle: true
     property bool showIcon: true
     property color accentColor: Theme.primary
     property color contentColor: Theme.surfaceText
-    readonly property real textWidth: Math.max(0, width - (showIcon ? glyph.width + spacing : 0))
+    readonly property real textWidth: Math.max(0, width - (showIcon ? Theme.iconSizeMedium + spacing : 0))
 
     spacing: Theme.spacingS
+    height: Math.max(Theme.iconSizeMedium, Math.ceil(titleFont.height))
 
+    FontMetrics {
+        id: titleFont
+        font: titleLabel.font
+    }
     TextMetrics {
         id: titleMetrics
         font: titleLabel.font
         text: head.title
     }
     DIcon {
-        id: glyph
-        visible: head.showIcon
+        visible: head.showIcon && head.iconSource === ""
         anchors.verticalCenter: parent.verticalCenter
         name: head.iconName
         size: Theme.iconSizeMedium
         color: head.accentColor
     }
+    DSVGIcon {
+        visible: head.showIcon && head.iconSource !== ""
+        anchors.verticalCenter: parent.verticalCenter
+        source: head.iconSource
+        size: Theme.iconSizeMedium
+        colorOverride: head.accentColor
+        asynchronous: false
+    }
     StyledText {
         id: titleLabel
         visible: head.showTitle
-        anchors.verticalCenter: parent.verticalCenter
+        y: (head.height - titleFont.height) / 2 + titleFont.ascent - baselineOffset
         width: detailLabel.visible ? Math.min(Math.ceil(titleMetrics.advanceWidth), Math.max(0, head.textWidth - head.spacing)) : head.textWidth
         text: head.title
         font.pixelSize: Theme.fontSizeMedium
         font.weight: Theme.fontWeightMedium
         color: head.contentColor
         wrapMode: Text.NoWrap
-        fontSizeMode: Text.HorizontalFit
-        minimumPixelSize: Theme.fontSizeSmall
-        elide: head.showIcon ? Text.ElideRight : Text.ElideNone
+        elide: Text.ElideRight
     }
     StyledText {
         id: detailLabel
         visible: head.showTitle && head.detail !== ""
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.baseline: titleLabel.baseline
         width: Math.max(0, head.textWidth - titleLabel.width - head.spacing)
         text: "· " + head.detail
         font.pixelSize: Theme.fontSizeSmall

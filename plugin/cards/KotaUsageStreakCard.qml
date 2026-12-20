@@ -33,10 +33,12 @@ Card {
     readonly property string daysAtLeast: atLeast || (daysUnrecorded ? "≥" : "")
 
     tone: widgetOptions.tone ?? ""
+    pad: Theme.spacingM
     clipContent: true
 
     // The icon and, where there is room, the title; the figure sits at the bottom left as in Dux's MetricCard
     KotaCardHead {
+        anchors.top: parent.top
         width: parent.width
         iconName: "local_fire_department"
         title: I18n.trFor("kotaBar", "Usage streak")

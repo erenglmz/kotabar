@@ -9,7 +9,7 @@ import qs.Modules.Sysmon
 // Limit card: one account's limit windows, the account picked in the card's options (else the default
 // account). Its steps follow the size as Dux's MetricCard does (wide = two row units across, tall = two
 // row units high), with a third step at three columns:
-//   1×1          one ring: the 5-hour % (the weekly one on a weekly-only plan), the account's name below
+//   1×1          one ring: the 5-hour % (the weekly one on a weekly-only plan), the account's name above
 //   2×1 / 1×2    a second ring (weekly); 2×1 also lists compact reset times
 //   2×2          each ring also shows its reset ("2 h 10 min → 14:30") under it
 //   3+ wide      bars instead of rings: one row per window (name, %, bar, reset), extra windows
@@ -109,36 +109,6 @@ Card {
 
     // ---------- pieces ----------
 
-    // The account's logo (in the account's color with several accounts) and its name
-    // As the other cards' title row (KotaCardHead): the logo is the icon. The header form is the
-    // medium icon and text with Dux's gap; the small form sits under or beside a ring.
-    component AccountLine: Row {
-        id: line
-        property real maxWidth: 0
-        property bool header: false
-        readonly property real fontSize: header ? Theme.fontSizeMedium : Theme.fontSizeSmall
-        spacing: header ? Theme.spacingS : Theme.spacingXS
-
-        DSVGIcon {
-            id: lineLogo
-            anchors.verticalCenter: parent.verticalCenter
-            source: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
-            size: line.header ? Theme.iconSizeMedium : Theme.iconSizeSmall
-            colorOverride: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
-            asynchronous: false
-        }
-        StyledText {
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, Math.max(0, line.maxWidth - lineLogo.width - line.spacing))
-            text: line.header ? card.cardTitle : card.accountName
-            font.pixelSize: line.fontSize
-            font.weight: Theme.fontWeightMedium
-            color: card.contentColor
-            wrapMode: Text.NoWrap
-            elide: Text.ElideRight
-        }
-    }
-
     component AccountCaption: Row {
         id: caption
         spacing: Theme.spacingXS
@@ -162,6 +132,26 @@ Card {
             elide: Text.ElideLeft
             anchors.verticalCenter: parent.verticalCenter
         }
+    }
+
+    // Every size and the empty state start with the same title row.
+    KotaCardHead {
+        id: head
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: pairWide.visible ? sideHead.width : caption.visible ? parent.width / 2 : parent.width
+        iconName: "speed"
+        iconSource: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
+        title: single.visible && card.accountName ? card.accountName : card.cardTitle
+        accentColor: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
+        contentColor: card.contentColor
+    }
+    AccountCaption {
+        id: caption
+        visible: card.hasWindows && (card.resetsShown || card.barsShown)
+        anchors.right: parent.right
+        anchors.verticalCenter: head.verticalCenter
+        width: Math.max(0, parent.width / 2 - Theme.spacingS)
     }
 
     // One ring (Dux's DRingGauge) with the percentage inside, its short name and, on the 2×2 step,
@@ -245,24 +235,22 @@ Card {
 
     // ---------- rings: 1×1, 2×1 / 1×2, 2×2 ----------
 
-    // 1×1: the ring, the account under it
+    // 1×1: the ring under the account's header
     Item {
         id: single
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingXS
+        anchors.bottom: parent.bottom
         visible: card.hasWindows && !card.twoRings && !card.barsShown
-        readonly property real ringSize: Math.max(0, Math.min(width, height - nameLine.height - Theme.spacingXS))
+        readonly property real ringSize: Math.max(0, Math.min(width, height))
 
         RingCell {
             anchors.horizontalCenter: parent.horizontalCenter
             win: card.ringWindows[0] ?? null
             ringSize: single.ringSize
             showLabel: false
-        }
-        AccountLine {
-            id: nameLine
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            maxWidth: single.width
         }
     }
 
@@ -284,14 +272,11 @@ Card {
         Column {
             id: sideHead
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
+            // The rings use the full height at the right; the text starts below the shared title.
+            y: head.height + Theme.spacingXXS
             width: pairWide.ringSize > 0 ? pairWide.width - pairWide.ringsWidth - Theme.spacingM : pairWide.width
             spacing: Theme.spacingXXS
 
-            AccountLine {
-                maxWidth: sideHead.width
-                header: true
-            }
             StyledText {
                 width: parent.width
                 text: card.accountName
@@ -335,29 +320,24 @@ Card {
     // 1×2: the account on top, the rings stacked with their names
     Item {
         id: pairTall
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingXXS
+        anchors.bottom: parent.bottom
         visible: card.hasWindows && card.tall && !card.wide && !card.barsShown
         readonly property int count: Math.max(1, card.ringWindows.length)
         readonly property real cellRoom: (height - tallName.height - Theme.spacingS - Theme.spacingS * (count - 1)) / count
         readonly property real ringSize: Math.max(0, Math.min(width, cellRoom - smallProbe.implicitHeight - Theme.spacingXXS))
 
-        Column {
+        StyledText {
             id: tallName
             width: parent.width
-            spacing: Theme.spacingXXS
-
-            AccountLine {
-                maxWidth: parent.width
-                header: true
-            }
-            StyledText {
-                width: parent.width
-                text: card.accountName
-                font.pixelSize: Theme.fontSizeSmall
-                color: card.contentColor
-                wrapMode: Text.NoWrap
-                elide: Text.ElideRight
-            }
+            text: card.accountName
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.contentColor
+            wrapMode: Text.NoWrap
+            elide: Text.ElideRight
         }
         Column {
             anchors.top: tallName.bottom
@@ -379,35 +359,19 @@ Card {
     // 2×2: the account and the reading's age on top, the rings side by side, each with its reset
     Item {
         id: pairBig
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
         visible: card.hasWindows && card.resetsShown && !card.barsShown
         readonly property int count: Math.max(1, card.ringWindows.length)
         readonly property real cellWidth: (width - Theme.spacingM * (count - 1)) / count
         readonly property real detailHeight: card.ringWindows.some(w => card.detailFor(w) !== "") ? smallProbe.implicitHeight * 2 + Theme.spacingXXS : 0
-        readonly property real ringSize: Math.max(0, Math.min(cellWidth, height - bigHead.height - Theme.spacingS - smallProbe.implicitHeight - detailHeight - Theme.spacingXXS))
+        readonly property real ringSize: Math.max(0, Math.min(cellWidth, height - smallProbe.implicitHeight - detailHeight - Theme.spacingXXS))
 
-        Item {
-            id: bigHead
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeMedium)
-
-            AccountLine {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                maxWidth: parent.width / 2
-                header: true
-            }
-            AccountCaption {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width / 2 - Theme.spacingS
-            }
-        }
         Row {
-            anchors.top: bigHead.bottom
-            anchors.topMargin: Theme.spacingS
+            anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.spacingM
             Repeater {
@@ -429,11 +393,14 @@ Card {
     // one-line meters (name, bar, %) sharing the height, as many windows as fit.
     Item {
         id: bars
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
         visible: card.hasWindows && card.barsShown
         readonly property int count: card.windows.length
-        readonly property real rowsTop: barsHead.height + Theme.spacingS
-        readonly property real room: height - rowsTop
+        readonly property real room: height
         readonly property real twoLineTotalHeight: card.windows.reduce((sum, w) => sum + card.meterRowHeight(w), 0)
         readonly property real oneLineHeight: Math.max(mediumProbe.implicitHeight, DashMetrics.meterBarThickness)
         readonly property bool twoLines: card.tall && twoLineTotalHeight + (count - 1) * Theme.spacingS <= room
@@ -470,30 +437,9 @@ Card {
             font.pixelSize: Theme.fontSizeSmall
         }
 
-        Item {
-            id: barsHead
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: Math.max(mediumProbe.implicitHeight, Theme.iconSizeMedium)
-
-            AccountLine {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                maxWidth: parent.width / 2
-                header: true
-            }
-            AccountCaption {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width / 2 - Theme.spacingS
-            }
-        }
-
         Column {
             anchors.left: parent.left
             anchors.right: parent.right
-            y: bars.rowsTop
             spacing: bars.twoLines ? bars.twoLineGap : Theme.spacingXS
 
             // Count model: rows and their bars update in place on new data
@@ -590,7 +536,7 @@ Card {
             visible: bars.hiddenCount > 0
             anchors.right: parent.right
             // Beside the last row
-            y: bars.rowsTop + (bars.shown - 1) * (bars.rowHeight + Theme.spacingXS) + (bars.rowHeight - height) / 2
+            y: (bars.shown - 1) * (bars.rowHeight + Theme.spacingXS) + (bars.rowHeight - height) / 2
             text: I18n.trFor("kotaBar", "+%1").arg(bars.hiddenCount)
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
@@ -607,7 +553,11 @@ Card {
     KotaEmptyState {
         id: empty
         wrapTitle: true
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
         visible: !card.hasWindows
         face: card.provider ? "(;_;)" : "(-_-)"
         iconName: card.provider ? "cloud_off" : "person_off"

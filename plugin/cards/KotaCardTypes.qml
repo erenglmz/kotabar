@@ -134,7 +134,7 @@ QtObject {
             "component": limitChartBody,
             "w": 4,
             "h": 2,
-            // Narrower than three columns the chart has no title or percentage labels;
+            // Narrower than three columns the chart has no percentage labels;
             // taller than three rows it only gets more empty space
             "minW": 3,
             "minH": 2,

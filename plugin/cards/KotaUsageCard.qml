@@ -58,68 +58,68 @@ Card {
     onPageCountChanged: Qt.callLater(card.showCurrent)
 
     tone: widgetOptions.tone ?? ""
+    pad: Theme.spacingM
 
-    Item {
+    KotaCardHead {
         id: header
-        width: parent.width
-        height: Math.max(headerText.implicitHeight, DashMetrics.monthNavSize)
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.right: nav.visible ? nav.left : parent.right
+        anchors.rightMargin: nav.visible ? Theme.spacingS : 0
+        iconName: "calendar_view_month"
+        title: I18n.trFor("kotaBar", "Usage")
+        accentColor: card.accentColor
+        contentColor: card.contentColor
+    }
+
+    StyledText {
+        id: dateLabel
+        anchors.left: parent.left
+        anchors.top: header.bottom
+        anchors.topMargin: Theme.spacingXXS
+        width: header.width
         visible: card.grid !== null
+        readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
+        readonly property bool estimated: card.grid?.renewal_source !== "resubscribed"
+        text: dates ? (estimated ? "~" : "") + card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : ""
+        font.pixelSize: Theme.fontSizeSmall
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: Theme.fontSizeSmall
+        wrapMode: Text.WordWrap
+        color: card.mutedColor
+    }
 
-        Column {
-            id: headerText
-            anchors.left: parent.left
-            anchors.right: nav.left
-            anchors.rightMargin: Theme.spacingS
-            spacing: Theme.spacingXXS
+    Row {
+        id: nav
+        visible: card.grid !== null
+        anchors.top: parent.top
+        anchors.right: parent.right
+        // The arrows' glyphs, not their round touch areas, line up with the card's edge
+        anchors.rightMargin: -(DashMetrics.monthNavSize - DashMetrics.monthNavIconSize) / 2
 
-            KotaCardHead {
-                width: parent.width
-                iconName: "calendar_view_month"
-                title: I18n.trFor("kotaBar", "Usage")
-                accentColor: card.accentColor
-                contentColor: card.contentColor
-            }
-            StyledText {
-                width: parent.width
-                readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
-                readonly property bool estimated: card.grid?.renewal_source !== "resubscribed"
-                text: dates ? (estimated ? "~" : "") + card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : ""
-                font.pixelSize: Theme.fontSizeSmall
-                fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: Theme.fontSizeSmall
-                wrapMode: Text.WordWrap
-                color: card.mutedColor
-            }
+        DActionButton {
+            buttonSize: DashMetrics.monthNavSize
+            iconSize: DashMetrics.monthNavIconSize
+            iconName: "chevron_left"
+            iconColor: card.mutedColor
+            enabled: pager.currentIndex > 0
+            onClicked: pager.decrementCurrentIndex()
         }
-
-        Row {
-            id: nav
-            anchors.right: parent.right
-            // The arrows' glyphs, not their round touch areas, line up with the card's edge
-            anchors.rightMargin: -(DashMetrics.monthNavSize - DashMetrics.monthNavIconSize) / 2
-
-            DActionButton {
-                buttonSize: DashMetrics.monthNavSize
-                iconSize: DashMetrics.monthNavIconSize
-                iconName: "chevron_left"
-                iconColor: card.mutedColor
-                enabled: pager.currentIndex > 0
-                onClicked: pager.decrementCurrentIndex()
-            }
-            DActionButton {
-                buttonSize: DashMetrics.monthNavSize
-                iconSize: DashMetrics.monthNavIconSize
-                iconName: "chevron_right"
-                iconColor: card.mutedColor
-                enabled: pager.currentIndex < card.pageCount - 1
-                onClicked: pager.incrementCurrentIndex()
-            }
+        DActionButton {
+            buttonSize: DashMetrics.monthNavSize
+            iconSize: DashMetrics.monthNavIconSize
+            iconName: "chevron_right"
+            iconColor: card.mutedColor
+            enabled: pager.currentIndex < card.pageCount - 1
+            onClicked: pager.incrementCurrentIndex()
         }
     }
 
     Item {
         id: body
-        anchors.top: header.bottom
+        anchors.top: dateLabel.bottom
+        // Reserve room for the navigation touch areas independently of the title row.
+        anchors.topMargin: Math.max(0, nav.y + nav.height - dateLabel.y - dateLabel.height)
         anchors.bottom: parent.bottom
         width: parent.width
         visible: card.grid !== null
@@ -206,7 +206,11 @@ Card {
     }
 
     KotaEmptyState {
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: header.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
         visible: card.grid === null
         face: "(._.)"
         iconName: "calendar_view_month"

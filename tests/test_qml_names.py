@@ -140,16 +140,73 @@ class QmlTextTests(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_cards_with_a_title_share_one_title_row(self):
-        # The icon and title of the token, streak, agent and chart cards are one component, so
-        # the same element looks the same on every card
-        for name in ("KotaUsageTotalCard", "KotaUsageStreakCard", "KotaAgentsCard",
-                     "KotaLimitChartCard"):
-            with open(os.path.join(PLUGIN, "cards", name + ".qml"), encoding="utf-8") as fh:
-                self.assertIn("KotaCardHead {", fh.read(), name)
-        with open(os.path.join(PLUGIN, "cards", "KotaCardHead.qml"), encoding="utf-8") as fh:
-            head = fh.read()
-        self.assertIn("size: Theme.iconSizeMedium", head)
-        self.assertIn("font.weight: Theme.fontWeightMedium", head)
+        # Include all dashboard cards, the support page, and the loaded agent list.
+        cards = {
+            os.path.basename(path): pathlib.Path(path).read_text(encoding="utf-8").splitlines()
+            for path in glob.glob(os.path.join(PLUGIN, "cards", "*Card.qml"))
+        }
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        _, agents = next(object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
+        cards["AgentCard"] = agents.splitlines()
+        for name, lines in cards.items():
+            with self.subTest(card=name):
+                headers = list(object_blocks(lines, "KotaCardHead"))
+                self.assertEqual(len(headers), 1)
+                _, header = headers[0]
+                # A caption or button may reserve width but cannot resize or move the title row.
+                self.assertNotRegex(header, r"(?m)^\s*(?:height|implicitHeight|y|anchors\.topMargin|anchors\.verticalCenter)\s*:")
+                self.assertNotIn("visible:", header)
+                self.assertNotIn("showTitle:", header)
+
+    def test_card_title_height_and_baseline_use_only_shared_theme_metrics(self):
+        lines = self.lines_of("KotaCardHead")
+        head = "\n".join(lines)
+        self.assertIn("height: Math.max(Theme.iconSizeMedium, Math.ceil(titleFont.height))", head)
+        _, font = next(object_blocks(lines, "FontMetrics"))
+        self.assertIn("font: titleLabel.font", font)
+        title = next(block for _, block in object_blocks(lines, "StyledText") if "id: titleLabel" in block)
+        self.assertIn("font.pixelSize: Theme.fontSizeMedium", title)
+        self.assertIn("font.weight: Theme.fontWeightMedium", title)
+        self.assertIn("y: (head.height - titleFont.height) / 2 + titleFont.ascent - baselineOffset", title)
+        self.assertNotIn("fontSizeMode:", title)
+        self.assertIn("wrapMode: Text.NoWrap", title)
+        detail = next(block for _, block in object_blocks(lines, "StyledText") if "id: detailLabel" in block)
+        self.assertIn("anchors.baseline: titleLabel.baseline", detail)
+        for icon_type in ("DIcon", "DSVGIcon"):
+            _, icon = next(object_blocks(lines, icon_type))
+            self.assertIn("size: Theme.iconSizeMedium", icon)
+            self.assertIn("anchors.verticalCenter: parent.verticalCenter", icon)
+
+    def test_card_titles_start_at_the_same_top_inset(self):
+        for name in ("KotaLimitCard", "KotaLimitChartCard", "KotaUsageCard",
+                     "KotaUsageTotalCard", "KotaUsageStreakCard"):
+            with self.subTest(card=name):
+                lines = self.lines_of(name)
+                self.assertIn("pad: Theme.spacingM", "\n".join(lines))
+                _, header = next(object_blocks(lines, "KotaCardHead"))
+                self.assertIn("anchors.top: parent.top", header)
+        # Full-bleed cards and the standalone support page give their header the same inset.
+        for name in ("KotaAgentsCard", "KotaAgentsCanvasCard", "KotaSupportCard"):
+            with self.subTest(card=name):
+                lines = self.lines_of(name)
+                self.assertIn("anchors.margins: Theme.spacingM", "\n".join(lines))
+                if name != "KotaSupportCard":
+                    _, header = next(object_blocks(lines, "KotaCardHead"))
+                    self.assertIn("anchors.top: parent.top", header)
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        _, agents = next(object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
+        self.assertIn("anchors.margins: Theme.spacingM", agents)
+
+    def test_limit_and_usage_controls_do_not_determine_title_height(self):
+        limit = self.lines_of("KotaLimitCard")
+        _, caption = next(object_blocks(limit, "AccountCaption"))
+        self.assertIn("anchors.verticalCenter: head.verticalCenter", caption)
+        self.assertNotIn("component AccountLine:", "\n".join(limit))
+        usage = self.lines_of("KotaUsageCard")
+        nav = next(block for _, block in object_blocks(usage, "Row") if "id: nav" in block)
+        self.assertIn("anchors.top: parent.top", nav)
+        _, header = next(object_blocks(usage, "KotaCardHead"))
+        self.assertNotIn("nav.height", header)
 
     def test_card_titles_match_the_add_menu(self):
         registry = "\n".join(self.lines_of("KotaCardTypes"))
@@ -161,13 +218,13 @@ class QmlTextTests(unittest.TestCase):
                 source = "\n".join(self.lines_of(components[component]))
                 if kind == "limit":
                     self.assertIn(f'property string cardTitle: I18n.trFor("kotaBar", "{name}")', source)
-                    self.assertIn("text: line.header ? card.cardTitle : card.accountName", source)
+                    self.assertIn("title: single.visible && card.accountName ? card.accountName : card.cardTitle", source)
                 else:
                     self.assertIn(f'title: I18n.trFor("kotaBar", "{name}")', source)
         with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
             widget = fh.read()
         agent_card = next(block for _, block in object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
-        self.assertRegex(agent_card, r'text: I18n\.trFor\("kotaBar", "Agents"\)\s*\n')
+        self.assertRegex(agent_card, r'title: I18n\.trFor\("kotaBar", "Agents"\)\s*\n')
 
     def test_limit_chart_uses_the_header_row_and_the_full_plot_area(self):
         lines = self.lines_of("KotaLimitChartCard")
@@ -176,7 +233,7 @@ class QmlTextTests(unittest.TestCase):
             self.assertNotIn(removed, source)
         _, header = next(object_blocks(lines, "KotaCardHead"))
         self.assertIn("anchors.top: parent.top", header)
-        self.assertIn("height: visible ? implicitHeight : 0", header)
+        self.assertNotIn("height:", header)
         self.assertIn("detail: card.headerDetail", header)
         _, plot = next(object_blocks(lines, "KotaLimitChartView"))
         self.assertIn("anchors.top: header.bottom", plot)
