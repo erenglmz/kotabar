@@ -260,7 +260,7 @@ class QmlTextTests(unittest.TestCase):
         value = next(block for _, block in texts if "text: card.total.value" in block)
         self.assertIn("wrapMode: Text.WordWrap", period)
         self.assertIn("elide: Text.ElideNone", period)
-        self.assertIn("head.height - periodText.implicitHeight", value)
+        self.assertIn("summary.height - periodText.implicitHeight", value)
         self.assertIn("Text.Fit", value)
         self.assertIn("elide: Text.ElideNone", value)
         registry = "\n".join(self.lines_of("KotaCardTypes"))
@@ -357,3 +357,12 @@ class DockedEditTests(unittest.TestCase):
             self.assertRegex(grid, r"readonly property \w+ %s:" % name)
         for name in ("canPlace", "addEntry", "hoverNew", "dropNew", "clearExternal", "hasItem", "optionsTarget", "specFor"):
             self.assertIn("function %s(" % name, grid)
+
+
+class UsageTotalTests(unittest.TestCase):
+    def test_token_total_draws_daily_columns_not_a_line(self):
+        source = pathlib.Path(PLUGIN, "cards", "KotaUsageTotalCard.qml").read_text(encoding="utf-8")
+        self.assertNotIn("DSparkline", source)
+        self.assertIn("columns.height * value / columns.peak", source)
+        # a fitted text sized by its own implicit height loops; the tall value uses font metrics
+        self.assertIn("height: card.tall ? Math.ceil(valueMetrics.height)", source)

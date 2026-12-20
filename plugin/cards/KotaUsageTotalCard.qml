@@ -5,7 +5,6 @@ import qs.Common
 import qs.DCommon.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
-import qs.Modules.Sysmon
 import "KotaUsageData.js" as UsageData
 
 Card {
@@ -64,16 +63,21 @@ Card {
         contentColor: card.contentColor
     }
 
+    // One row: the summary fills the room under the title; taller cards keep it at the bottom,
+    // under the columns.
     Column {
         id: summary
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        height: card.tall ? implicitHeight : Math.max(0, parent.height - head.height - Theme.spacingXXS)
         spacing: Theme.spacingXXS
 
         StyledText {
+            id: valueText
             width: parent.width
-            height: card.tall ? implicitHeight : Math.max(0, parent.parent.height - head.height - periodText.implicitHeight - Theme.spacingXXS * 2)
+            // Tall: one line of the set font (a fitted text's own implicit height follows its height)
+            height: card.tall ? Math.ceil(valueMetrics.height) : Math.max(0, summary.height - periodText.implicitHeight - summary.spacing)
             text: card.total.value === null ? I18n.trFor("kotaBar", "No data")
                 : (card.lowerBound ? "≥" : "") + card.kota.compactTokens(card.total.value, 1, card.lowerBound)
             font.pixelSize: card.total.value === null ? Theme.fontSizeMedium
@@ -84,6 +88,10 @@ Card {
             wrapMode: Text.NoWrap
             elide: Text.ElideNone
             color: card.total.value === null ? card.mutedColor : card.contentColor
+        }
+        FontMetrics {
+            id: valueMetrics
+            font: valueText.font
         }
         // Period information is separate from the card name at every size.
         StyledText {
@@ -111,22 +119,70 @@ Card {
         }
     }
 
-    DSparkline {
+    // One column per day, its height the day's tokens against the period's busiest day; a day with
+    // no reading is an empty slot. Hovering a column names its day and its tokens.
+    Item {
+        id: columns
         anchors.left: parent.left
-        anchors.leftMargin: Theme.outlineWidthFocused
         anchors.right: parent.right
-        anchors.rightMargin: Theme.outlineWidthFocused
         anchors.top: head.bottom
         anchors.topMargin: Theme.spacingS
         anchors.bottom: summary.top
         anchors.bottomMargin: Theme.spacingS
         visible: card.showTrend && height > 0
-        values: visible ? card.total.values : []
-        curved: false
-        showDots: values.filter(value => value !== null).length === 1
-        dotRadius: Theme.outlineWidthFocused
-        lineColor: card.accentColor
-        lineWidth: Theme.outlineWidthFocused
-        fillOpacity: MonitorMetrics.tileTrendFillAlpha
+        readonly property var values: card.total.values
+        readonly property real peak: Math.max(1, ...values.map(v => v ?? 0))
+        readonly property int count: Math.max(1, values.length)
+        readonly property real gap: count > 14 ? Theme.spacingXXS : Theme.spacingXS
+        readonly property real barWidth: Math.max(1, (width - gap * (count - 1)) / count)
+        property int hovered: -1
+
+        function dayText(index) {
+            if (!Number.isFinite(card.start))
+                return "";
+            const iso = new Date((card.start + index) * 86400000).toISOString().slice(0, 10);
+            return card.kota ? card.kota.longDate(iso, "d MMM") : iso;
+        }
+
+        Repeater {
+            model: columns.visible ? columns.values.length : 0
+
+            Rectangle {
+                required property int index
+                readonly property var value: columns.values[index]
+                x: index * (columns.barWidth + columns.gap)
+                width: columns.barWidth
+                // A known day of zero still shows a hairline, so it reads as measured
+                height: value === null ? 0 : Math.max(Theme.outlineWidthFocused, columns.height * value / columns.peak)
+                anchors.bottom: parent.bottom
+                topLeftRadius: Math.min(width / 2, Theme.cornerRadiusXS)
+                topRightRadius: topLeftRadius
+                color: columns.hovered === index ? card.contentColor : card.accentColor
+            }
+        }
+
+        MouseArea {
+            id: columnHover
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            onPositionChanged: mouse => {
+                const i = Math.floor(mouse.x / (columns.barWidth + columns.gap));
+                columns.hovered = i >= 0 && i < columns.values.length ? i : -1;
+            }
+            onExited: columns.hovered = -1
+        }
+
+        DTooltipHost {
+            target: columns
+            hoverArea: columnHover
+            text: {
+                const i = columns.hovered;
+                if (i < 0)
+                    return "";
+                const v = columns.values[i];
+                return columns.dayText(i) + " · " + (v === null ? I18n.trFor("kotaBar", "No data") : card.kota.compactTokens(v, 1));
+            }
+        }
     }
 }
