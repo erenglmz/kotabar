@@ -39,6 +39,24 @@ def object_blocks(lines, opener):
 
 
 class QmlTextTests(unittest.TestCase):
+    def test_busy_bar_logo_and_percentages_share_a_steady_color(self):
+        with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        _, logo = next(object_blocks(lines, "component Logo: DSVGIcon"))
+        self.assertNotIn("Animation", logo)
+        self.assertIn("tint ? tint : (busy && accentWhenBusy ? Theme.primary : Theme.widgetIconColor)", logo)
+        _, pct = next(object_blocks(lines, "component Pct: NumericText"))
+        self.assertIn("if (!steady && _prev >= 0 && value > _prev)", pct)
+        self.assertRegex(pct, r"onSteadyChanged: \{\s*if \(steady\) \{\s*flashAnim.stop\(\);\s*glow.opacity = 0;")
+        percentages = [block for _, block in object_blocks(lines, "Pct")]
+        self.assertEqual(len(percentages), 2)
+        for logo_id, group, cell in (("groupLogo", "group", "cell"), ("verticalLogo", "vgroup", "vcell")):
+            with self.subTest(group=group):
+                block = next(block for _, block in object_blocks(lines, "Logo") if f"id: {logo_id}" in block)
+                self.assertIn(f"root.accountBusy({group}.prov)", block)
+                percentage = next(block for block in percentages if f"steady: {logo_id}.busy" in block)
+                self.assertIn(f"baseColor: steady ? {logo_id}.colorOverride : root.levelColor({group}.prov, {cell}.win, Theme.widgetTextColor)", percentage)
+
     def test_text_sized_by_its_own_implicit_width_never_wraps(self):
         # StyledText wraps at its width by default, and a wrapping text's implicitWidth follows its
         # width: `width: Math.min(implicitWidth, ...)` is then a binding loop (KotaLimitCard.qml:467)

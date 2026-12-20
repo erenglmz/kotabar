@@ -238,7 +238,7 @@ PluginComponent {
         const p = providers.find(x => accountId(x) === nodeAccount(n));
         return provTint(p);
     }
-    // Does this account have a running agent: its bar logo pulses
+    // Does this account have a running agent: its bar logo is highlighted
     function accountBusy(p) {
         const id = accountId(p);
         return runningNodes().some(n => nodeAccount(n) === id);
@@ -327,11 +327,11 @@ PluginComponent {
         return session.concat(weekly.filter(w => !w.offline && w.percent >= critAt));
     }
 
-    // Settings → Bar (the plugin's data): accounts switched off, unused accounts hidden, the busy logo's
+    // Settings → Bar (the plugin's data): accounts switched off, unused accounts hidden, the busy logo and percentage's
     // color, the account marks. All default to the bar as it always was.
     //   "barHidden"      [account id]: accounts not shown on the bar
     //   "barHideUnused"  bool: hide an account whose 5-hour and weekly use are 0% or unknown
-    //   "barBusyColor"   bool: the logo of an account with a running agent takes the theme color
+    //   "barBusyColor"   bool: the logo and percentages of a busy account take the theme color
     //   "barAccountMark" bool: with several accounts of a provider, each shows its mark beside the logo
     property var barHiddenIds: KotaBar.cleanHiddenIds(loadData("barHidden", []))
     property bool barHideUnused: loadData("barHideUnused", false) === true
@@ -569,6 +569,7 @@ PluginComponent {
         property int value: -1
         property bool estimated: false
         property color baseColor: Theme.widgetTextColor
+        property bool steady: false
         property int _prev: -1
 
         text: value < 0 ? "—" : (estimated ? "~" : "") + root.pctText(value)
@@ -607,42 +608,29 @@ PluginComponent {
             }
         }
 
+        onSteadyChanged: {
+            if (steady) {
+                flashAnim.stop();
+                glow.opacity = 0;
+            }
+        }
+
         onValueChanged: {
-            if (_prev >= 0 && value > _prev)
+            if (!steady && _prev >= 0 && value > _prev)
                 flashAnim.restart();
             _prev = value;
         }
     }
 
     component Logo: DSVGIcon {
-        id: logo
         property string which
-        // While that account's agent runs, the logo gently pulses, and (Settings → Bar) takes the
-        // theme's accent color
-        property bool pulsing: false
+        // A running agent keeps the logo steadily lit in the selected color.
+        property bool busy: false
         property bool accentWhenBusy: root.barBusyColor
         property var tint: null            // the account's color when a provider has several accounts
         source: root.logoFor(which)
-        colorOverride: tint ? tint : (pulsing && accentWhenBusy ? Theme.primary : Theme.widgetIconColor)
+        colorOverride: tint ? tint : (busy && accentWhenBusy ? Theme.primary : Theme.widgetIconColor)
         asynchronous: false
-
-        SequentialAnimation on opacity {
-            running: logo.pulsing
-            loops: Animation.Infinite
-            onRunningChanged: if (!running) logo.opacity = 1
-            NumberAnimation {
-                to: 0.45
-                duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-            }
-            NumberAnimation {
-                to: 1
-                duration: Theme.expressiveDurations["expressiveSlowSpatial"] * 2
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.expressiveCurves.expressiveSlowEffects
-            }
-        }
     }
 
     component Dot: StyledText {
@@ -666,8 +654,7 @@ PluginComponent {
             }
 
             // The model is a count and data is read by index: with an array model every new state (a
-            // percentage change) would destroy and rebuild the delegates, resetting the glow and the logo
-            // pulse (measured 2026-12-01: over 5 updates the array model created 6 times, the count model once).
+            // percentage change) would destroy and rebuild the delegates, resetting the glow (measured 2026-12-01: over 5 updates the array model created 6 times, the count model once).
             Repeater {
                 model: root.shownProviders().length
 
@@ -686,8 +673,9 @@ PluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
 
                         Logo {
+                            id: groupLogo
                             which: group.prov ? group.prov.id : ""
-                            pulsing: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
+                            busy: root.agRunning > 0 && !!group.prov && root.accountBusy(group.prov)
                             size: root.iconSize
                             anchors.verticalCenter: parent.verticalCenter
                         }
@@ -720,7 +708,8 @@ PluginComponent {
                                 visible: !cell.countdown
                                 value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
                                 estimated: !!cell.win?.reset_passed && !cell.win?.offline
-                                baseColor: root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
+                                steady: groupLogo.busy
+                                baseColor: steady ? groupLogo.colorOverride : root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -747,8 +736,8 @@ PluginComponent {
                 }
             }
 
-            // Running agents show only as a pulsing logo, without text. An account on the bar pulses its
-            // own logo; one that is not on the bar (e.g. no reading yet) gets a pulsing logo here.
+            // Running agents without readings show only as a steady logo, without text. An account
+            // already on the bar highlights its own logo.
             // The chip is hidden when it has nothing to show, so it leaves no spacing behind.
             Row {
                 id: agentChip
@@ -762,7 +751,7 @@ PluginComponent {
                     Logo {
                         required property string modelData
                         which: modelData
-                        pulsing: true
+                        busy: true
                         size: root.iconSize
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -796,8 +785,9 @@ PluginComponent {
                     anchors.horizontalCenter: parent.horizontalCenter
 
                     Logo {
+                        id: verticalLogo
                         which: vgroup.prov ? vgroup.prov.id : ""
-                        pulsing: root.agRunning > 0 && !!vgroup.prov && root.accountBusy(vgroup.prov)
+                        busy: root.agRunning > 0 && !!vgroup.prov && root.accountBusy(vgroup.prov)
                         size: root.iconSize
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
@@ -823,7 +813,8 @@ PluginComponent {
                                 visible: !vcell.countdown
                                 value: vcell.win && vcell.win.percent !== null && vcell.win.percent !== undefined ? Math.round(vcell.win.percent) : -1
                                 estimated: !!vcell.win?.reset_passed && !vcell.win?.offline
-                                baseColor: root.levelColor(vgroup.prov, vcell.win, Theme.widgetTextColor)
+                                steady: verticalLogo.busy
+                                baseColor: steady ? verticalLogo.colorOverride : root.levelColor(vgroup.prov, vcell.win, Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.horizontalCenter: parent.horizontalCenter
                             }

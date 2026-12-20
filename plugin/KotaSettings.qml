@@ -323,8 +323,8 @@ PluginSettings {
         }
 
         SettingsToggleRow {
-            text: I18n.trFor("kotaBar", "Color the logo while an agent runs")
-            description: I18n.trFor("kotaBar", "The logo of an account with a running agent takes the theme color")
+            text: I18n.trFor("kotaBar", "Color the logo and percentages while an agent runs")
+            description: I18n.trFor("kotaBar", "The logo and percentages of an account with a running agent take the theme color")
             checked: root.barBusyColor
             onToggled: checked => root.saveValue("barBusyColor", checked)
         }

@@ -215,11 +215,11 @@
     "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": {
         "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": "5 saatlik ve haftalık kullanımı sıfır olan ya da bilinmeyen hesabı gizle; çalışan agent'ı varsa gizlenmez"
     },
-    "Color the logo while an agent runs": {
-        "Color the logo while an agent runs": "Agent çalışırken logoyu renklendir"
+    "Color the logo and percentages while an agent runs": {
+        "Color the logo and percentages while an agent runs": "Agent çalışırken logoyu ve yüzdeleri renklendir"
     },
-    "The logo of an account with a running agent takes the theme color": {
-        "The logo of an account with a running agent takes the theme color": "Çalışan agent'ı olan hesabın logosu tema rengini alır"
+    "The logo and percentages of an account with a running agent take the theme color": {
+        "The logo and percentages of an account with a running agent take the theme color": "Çalışan agent'ı olan hesabın logosu ve yüzdeleri tema rengini alır"
     },
     "Tell accounts apart": {
         "Tell accounts apart": "Hesapları ayırt et"
