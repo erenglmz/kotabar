@@ -174,8 +174,8 @@ Card {
             height: cell.ringSize
             // An unknown window keeps the empty track (a negative value would hide the whole ring).
             value: card.known(cell.win) ? Math.max(0, Math.min(100, cell.win.percent)) / 100 : 0
-            // Match the thicker gauge in Dux's BatteryPopoutContent.
-            strokeWidth: Theme.spacingXS + Theme.spacingXXS
+            // Scale with Dux's small ring proportions while keeping the existing minimum stroke.
+            strokeWidth: Math.max(Theme.spacingXS + Theme.spacingXXS, cell.ringSize * MonitorMetrics.ringStrokeSmall / MonitorMetrics.ringSizeSmall)
             ringColor: card.levelOf(cell.win, card.accentColor)
             trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
 

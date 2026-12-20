@@ -69,6 +69,15 @@ class QmlTextTests(unittest.TestCase):
         text = next(block for _, block in object_blocks(lines, "StyledText") if "pctText(cell.win.percent)" in block)
         self.assertIn("width: gauge.innerSize", text)
         self.assertIn("height: gauge.innerSize", text)
+        self.assertIn("fontSizeMode: Text.Fit", text)
+
+    def test_ring_stroke_scales_with_diameter_using_dux_metrics(self):
+        lines = self.lines_of("KotaLimitCard")
+        _, gauge = next(object_blocks(lines, "DRingGauge"))
+        self.assertIn("width: cell.ringSize", gauge)
+        self.assertIn("height: cell.ringSize", gauge)
+        self.assertRegex(gauge, r"strokeWidth: Math\.max\(Theme\.spacingXS \+ Theme\.spacingXXS,\s*"
+                               r"cell\.ringSize \* MonitorMetrics\.ringStrokeSmall / MonitorMetrics\.ringSizeSmall\)")
 
     def test_the_ring_uses_the_gauge_dux_still_ships(self):
         # Dux 2.2 removed MetricGauge; a card that names it fails to load and takes the whole widget with it
