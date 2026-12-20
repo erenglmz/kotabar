@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
 
 import codex  # noqa: E402
+import common  # noqa: E402
 import kotabar  # noqa: E402
 from common import iso, parse_iso  # noqa: E402
 
@@ -368,6 +369,23 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(v["offline"])
         self.assertTrue(all(w["offline"] and w["percent"] is None for w in v["windows"]))
         self.assertFalse(v["limit_reached"])
+
+    def test_empty_primary_never_replaces_a_window_still_running(self):
+        # A window cannot reset before its reset time: a later response that leaves the primary
+        # slot out keeps the old 100% session, aging as the old measurement it is.
+        full = load("wham_full.json")
+        empty = load("wham_not_started.json")
+        empty["rate_limit"]["primary_window"] = None
+        f = Fake(responses=[(200, {}, full), (200, {}, empty)], cli=None)
+        s = codex.collect({}, f.deps())
+        first = f.t
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        session = codex.view(s, f.t)["windows"][0]
+        self.assertEqual(session["percent"], full["rate_limit"]["primary_window"]["used_percent"])
+        self.assertEqual(session["measured_at"], common.iso(first))
+        f.t = first + codex.STALE_AFTER + 1
+        self.assertTrue(codex.view(s, f.t)["windows"][0]["stale"])
 
     def test_reset_window_and_empty_primary_remain_a_session_offline(self):
         full = load("wham_full.json")

@@ -310,6 +310,24 @@ def _with_empty_primary(windows, primary, now):
     return _sorted(windows)
 
 
+def _keep_unfinished(old_reading, reading, now):
+    """A window cannot reset before its reset time. When a new reading calls a window unused
+    (an empty or missing slot) while the old reading still had it running, the old window is kept
+    with its own source and measurement time, so it ages as the old value it is."""
+    if not old_reading:
+        return
+    old = {w["id"]: w for w in old_reading.get("windows") or []
+           if not w.get("not_started") and (w.get("resets_at") or 0) > now}
+    for i, w in enumerate(reading.get("windows") or []):
+        prev = old.get(w["id"])
+        if prev is None or not w.get("not_started"):
+            continue
+        kept = dict(prev)
+        kept.setdefault("source", old_reading.get("source"))
+        kept.setdefault("measured_at", old_reading.get("measured_at"))
+        reading["windows"][i] = kept
+
+
 def parse_wham(body, now):
     """wham/usage response → (windows, plan, limit_reached)."""
     if not isinstance(body, dict):
@@ -518,6 +536,7 @@ def collect(store, deps=None, force=False):
             remote = _fetch_remote(store, deps, auth, now)
             if remote:
                 _settle_not_started(store, remote)
+                _keep_unfinished(store.get("reading"), remote, now)
                 store["reading"] = remote
                 store["error"] = None
                 store["remote_ok_at"] = now
@@ -601,7 +620,10 @@ def view(store, now=None):
         elif (out.get("percent") or 0) >= LIMIT_FULL:
             full_window_open = True
         out["resets_at"] = iso(reset)
-        out.update(source=reading.get("source"), measured_at=iso(measured), stale=stale)
+        # A window kept from an older reading (_keep_unfinished) carries its own measurement.
+        w_measured = w.get("measured_at", measured)
+        w_stale = stale if w_measured is measured else (w_measured is None or now - w_measured > STALE_AFTER)
+        out.update(source=w.get("source", reading.get("source")), measured_at=iso(w_measured), stale=w_stale)
         windows.append(out)
     err = store.get("last_error") or store.get("error")
     error = None

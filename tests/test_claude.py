@@ -269,6 +269,17 @@ class CollectTests(unittest.TestCase):
         claude.collect(s, f.deps())
         self.assertTrue(all(w["offline"] and w["percent"] is None for w in claude.view(s, f.t)["windows"]))
 
+    def test_response_with_only_an_empty_session_keeps_the_old_reading(self):
+        # Nothing measured in it: a bad response, never a reading that drops the weekly windows.
+        self.assertEqual(claude.parse_usage({"five_hour": None}), [])
+        f = Fake(responses=[ok(), (200, {}, {"five_hour": None})])
+        s = claude.collect({}, f.deps())
+        before = [w["id"] for w in claude.view(s, f.t)["windows"]]
+        f.t += claude.MIN_FETCH
+        claude.collect(s, f.deps())
+        self.assertEqual([w["id"] for w in claude.view(s, f.t)["windows"]], before)
+        self.assertIn("weekly", before)
+
     def test_partial_response_keeps_previous_session_identity(self):
         body = fixture("usage_legacy.json")
         del body["five_hour"]

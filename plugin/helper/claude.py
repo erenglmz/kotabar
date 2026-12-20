@@ -198,9 +198,11 @@ def parse_usage(body):
             continue
         windows.append({"id": wid, "label": label, "percent": pct,
                         "resets_at": parse_iso(block.get("resets_at")), "window_seconds": dur})
-    if not any(w["id"] == "session" for w in windows):
+    if windows and not any(w["id"] == "session" for w in windows):
         # An empty session slot still describes a five-hour window. Prefer a measured
         # value from either response format over the empty slot in the other format.
+        # A response with no measured window at all stays a bad response, so it never
+        # replaces a good reading.
         empty = [item for item in (limits if isinstance(limits, list) else [])
                  if isinstance(item, dict) and item.get("kind") == "session" and item.get("percent") is None]
         block = body.get("five_hour")
