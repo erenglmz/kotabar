@@ -464,14 +464,20 @@ def _finish_turn(sid, old, info, finished_at, until=None):
     tokens = turn_tokens(info, old["started_at"], until=until)
     if tokens == 0:
         return None
-    for ts, _ in info.get("turn_ends") or []:
+    ends = info.get("turn_ends") or []
+    if finished_at <= old["started_at"]:
+        # The session file can still name the busy moment after the transcript logged the end.
+        finished_at = next((ts for ts, _ in ends if ts >= old["started_at"]), finished_at)
+    for ts, _ in ends:
         if old["started_at"] <= ts <= finished_at:
             finished_at = ts
             break
     fin = {k: v for k, v in old.items() if k not in ("since_raw", "transcript", "pid")}
+    # The row keeps the model it showed while running; the transcript's latest model may already
+    # be the next turn's.
     fin.update(id=f"claude-turn:{sid}:{int(old['started_at'])}", status="done", finished_at=finished_at,
-               tokens=tokens, model=info.get("model") or old.get("model"),
-               effort=info.get("effort") or old.get("effort"))
+               tokens=tokens, model=old.get("model") or info.get("model"),
+               effort=old.get("effort") or info.get("effort"))
     fin["model_label"] = model_label(fin.get("model"))
     return fin
 

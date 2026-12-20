@@ -659,6 +659,39 @@ class CollectTests(Tmp):
         self.assertEqual((v["tree"][0]["tokens"], v["tree"][0]["started_at"]), (0, agents.iso(next_start)))
         self.assertEqual([d["tokens"] for d in v["fresh_done"]], [261])
 
+    def test_missed_idle_keeps_the_finished_turns_own_model(self):
+        # The next turn has already named its model when the missed idle is noticed.
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.root_t = self.file("picker.jsonl", jl(*rows[:3]))
+        self.f.transcripts["S1"] = self.root_t
+        self.store = {}
+        start = agents.parse_iso(rows[0]["timestamp"])
+        v = self.turn("waiting", start, start + 2)
+        first_model = v["tree"][0]["model_label"]
+        self.assertNotEqual(first_model, "Haiku 4.5")
+        self.append(*rows[3:11])
+        next_start = agents.parse_iso(rows[7]["timestamp"])
+        v = self.turn("busy", next_start, next_start + 6)
+        self.assertEqual(v["tree"][0]["model_label"], "Haiku 4.5")
+        self.assertEqual([(d["tokens"], d["model_label"]) for d in v["fresh_done"]], [(261, first_model)])
+
+    def test_turn_closed_while_session_still_says_busy_keeps_its_duration(self):
+        # The transcript logs the turn's end before the session file leaves "busy": the finished row
+        # ends at the logged end, not at the busy moment it started from.
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.root_t = self.file("picker.jsonl", jl(*rows[:3]))
+        self.f.transcripts["S1"] = self.root_t
+        self.store = {}
+        start = agents.parse_iso(rows[0]["timestamp"])
+        end = agents.parse_iso(rows[3]["timestamp"])
+        self.turn("busy", start, start + 1)
+        self.append(rows[3])
+        v = self.turn("busy", start, end + 1)
+        self.assertEqual([(d["tokens"], d["finished_at"]) for d in v["fresh_done"]], [(261, agents.iso(end))])
+        self.assertGreater(v["fresh_done"][0]["duration_seconds"], 0)
+
     def test_local_system_command_does_not_finish_as_agent(self):
         self.store = {}
         self.root_t = self.file("local.jsonl", "")
