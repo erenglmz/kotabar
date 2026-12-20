@@ -925,6 +925,12 @@ def collect(store, deps=None, force=False):
     return store
 
 
+def _active_turn_id(n):
+    if n["kind"] == "claude" and n["status"] in ("running", "waiting") and n.get("started_at"):
+        return f"claude-turn:{n['id'].split(':', 1)[1]}:{int(n['started_at'])}"
+    return None
+
+
 def _settle(store, live, deps, now, turns_done=()):
     """Move those that ran in the previous round but no longer run to finished."""
     prev = store.get("running", {})
@@ -990,6 +996,10 @@ def _settle(store, live, deps, now, turns_done=()):
             del missing[aid]  # seen again
         elif aid not in prev:
             del missing[aid]
+    # A session can reappear after several failed reads, continuing the very turn
+    # provisionally marked finished. Remove that row so its real end can be recorded.
+    active_turns = {_active_turn_id(n) for n in live.values()}
+    done[:] = [d for d in done if d["id"] not in active_turns]
     done.sort(key=lambda d: d.get("finished_at") or 0)
     del done[:-DONE_KEEP]
     store["running"] = {aid: n for aid, n in live.items() if n["status"] != "done"}
@@ -1046,7 +1056,8 @@ def _public(n, now):
     dur = int(end - start) if start and end else None
     out = {k: n.get(k) for k in ("id", "kind", "name", "model", "model_label", "effort", "status",
                                   "tokens", "parent", "agent_type", "account")}
-    out.update(started_at=iso(start), finished_at=iso(end), duration_seconds=dur)
+    out.update(started_at=iso(start), finished_at=iso(end), duration_seconds=dur,
+               active_turn_id=_active_turn_id(n))
     return out
 
 
@@ -1098,8 +1109,12 @@ def view(store, now=None):
     roots += [n for n in tops if n["kind"] == "claude" and shown(n)]
 
     today = time.localtime(now)[:3]
-    done = [d for d in store.get("done", []) if d.get("finished_at")
-            and time.localtime(d["finished_at"])[:3] == today]
-    fresh = [_public(d, now) for d in done if d["finished_at"] > seen_at]   # seen ones are not shown
+    active_ids = set(running) | {_active_turn_id(n) for n in running.values()}
+    done = {}
+    for d in sorted(store.get("done", []), key=lambda d: d.get("finished_at") or 0):
+        if (d["id"] not in active_ids and d.get("finished_at") and d["finished_at"] > seen_at
+                and time.localtime(d["finished_at"])[:3] == today):
+            done[d["id"]] = d
+    fresh = [_public(d, now) for d in sorted(done.values(), key=lambda d: d["finished_at"])]
     running_count = sum(1 for n in nodes.values() if n["kind"] != "claude" or n["status"] in ("running", "waiting"))
     return {"running_count": running_count, "tree": roots, "fresh_done": list(reversed(fresh))[:FRESH_SHOW]}

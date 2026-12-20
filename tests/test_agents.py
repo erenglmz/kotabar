@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -712,6 +713,32 @@ class CollectTests(Tmp):
         # End: the last reply in the log (15:55:05), not now
         self.assertEqual((turn["tokens"], turn["finished_at"]), (220, agents.iso(NOW - 295)))
 
+    def test_reappearing_session_removes_provisional_finished_turn(self):
+        self.store = {}
+        self.turn("busy", NOW - 600, NOW)
+        self.f.sessions = []
+        self.f.t = NOW + 2
+        self.collect()
+        self.f.t = NOW + 4
+        provisional = self.collect()["fresh_done"][0]
+        v = self.turn("busy", NOW - 600, NOW + 6)
+        self.assertEqual(v["tree"][0]["active_turn_id"], provisional["id"])
+        self.assertEqual(v["fresh_done"], [])
+        self.assertEqual(self.store["done"], [])
+        v = self.turn("idle", NOW + 8, NOW + 8)
+        self.assertEqual([d["id"] for d in v["fresh_done"]], [provisional["id"]])
+
+    def test_view_filters_duplicate_and_running_finished_records(self):
+        running = agents._node("claude", "claude:S1", started_at=NOW - 60)
+        turn = agents._node("claude", f"claude-turn:S1:{int(NOW - 60)}",
+                            status="done", finished_at=NOW - 10)
+        previous = agents._node("claude", f"claude-turn:S1:{int(NOW - 120)}",
+                                status="done", finished_at=NOW - 70)
+        newer = dict(previous, finished_at=NOW - 65)
+        self.store = {"running": {running["id"]: running}, "done": [newer, turn, previous]}
+        self.assertEqual([(d["id"], d["finished_at"]) for d in self.view()["fresh_done"]],
+                         [(previous["id"], agents.iso(NOW - 65))])
+
     def test_read_caches_are_not_persisted(self):
         self.store = {"transcripts": {"/eski": {"offset": 1}}, "rollouts": {}}
         self.session("busy")
@@ -1123,6 +1150,41 @@ class SessionRegistryTests(Tmp):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+class FinishedPanelTests(unittest.TestCase):
+    def test_finished_rows_are_bottom_anchored(self):
+        with open(os.path.join(HERE, "..", "plugin", "KotaWidget.qml"), encoding="utf-8") as fh:
+            source = fh.read()
+        column = source.split("id: finishedRows", 1)[1].split("id: more", 1)[0]
+        self.assertIn("anchors.bottom: agc.hidden > 0 ? more.top : parent.bottom", column)
+        self.assertIn("Recently finished", column)
+        self.assertIn("root.agFresh.slice(0, agc.doneShown)", column)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_open_panel_retains_only_recent_unique_inactive_rows(self):
+        with open(os.path.join(HERE, "..", "plugin", "KotaWidget.qml"), encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index("function syncFresh()")
+        function = source[start:source.index("\n    }", start) + 6]
+        script = function + """
+        const freshDay = new Date(2026, 10, 17, 12).toDateString();
+        const row = (id, hour, day = 17) =>
+            ({id, finished_at: new Date(2026, 10, day, hour).toISOString()});
+        const flatten = nodes => nodes.map(node => ({node}));
+        let panelShown = true;
+        let agTree = [{id: "session", active_turn_id: "resumed"}, {id: "worker"}];
+        let agFresh = [row("old", 12, 16), row("resumed", 11), row("worker", 11),
+                       row("seen", 8), row("older", 7), row("duplicate", 9), row("duplicate", 9)];
+        let agFreshLive = [row("new", 11), row("duplicate", 10)];
+        syncFresh();
+        const kept = agFresh.map(n => n.id);
+        panelShown = false;
+        syncFresh();
+        console.log(JSON.stringify([kept, agFresh.map(n => n.id)]));
+        """
+        result = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+        self.assertEqual(json.loads(result.stdout), [["new", "duplicate", "seen"], ["new", "duplicate"]])
 
 
 if __name__ == "__main__":

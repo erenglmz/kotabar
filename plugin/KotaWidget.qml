@@ -34,7 +34,7 @@ PluginComponent {
     readonly property var ag: state && state.agents ? state.agents : null
     readonly property var agTree: ag && ag.tree ? ag.tree : []
     readonly property var agFreshLive: ag && ag.fresh_done ? ag.fresh_done : []
-    // Recently finished agents the panel lists. While the panel is on screen the list only grows:
+    // Recently finished agents the panel lists. While the panel is on screen, seen rows may be retained:
     // opening the panel on another monitor closes this one's twin, which marks these agents seen, and
     // the helper drops them a moment later. Applied at once, the agent column collapsed in the panel
     // just opened and it blinked. The panel keeps them until it is off screen, then catches up.
@@ -47,19 +47,26 @@ PluginComponent {
             loadAccountOrder();
     }
     onAgTreeChanged: syncFresh()
+    readonly property string freshDay: new Date(now).toDateString()
+    onFreshDayChanged: syncFresh()
 
     // An agent running again is in the live tree: its finished copy is not listed beside it (one node
     // per id, so a picked id opens one node's details)
     function syncFresh() {
-        const running = new Set(flatten(agTree, 0).map(r => r.node.id));
-        const fresh = agFreshLive.filter(n => !running.has(n.id));
-        if (!panelShown) {
-            agFresh = fresh;
-            return;
+        const running = new Set();
+        for (const row of flatten(agTree, 0)) {
+            running.add(row.node.id);
+            if (row.node.active_turn_id)
+                running.add(row.node.active_turn_id);
         }
-        const live = agFreshLive.map(n => n.id);
-        const kept = agFresh.filter(n => live.indexOf(n.id) < 0 && !running.has(n.id));
-        agFresh = kept.length ? fresh.concat(kept) : fresh;
+        const candidates = new Map();
+        for (const n of (panelShown ? agFresh.concat(agFreshLive) : agFreshLive)) {
+            if (!running.has(n.id) && new Date(n.finished_at).toDateString() === freshDay)
+                candidates.set(n.id, n);
+        }
+        agFresh = Array.from(candidates.values())
+            .sort((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at))
+            .slice(0, 3);
     }
     readonly property int agRunning: ag ? (ag.running_count || 0) : 0
     readonly property string helperPath: decodeURIComponent(Qt.resolvedUrl("helper/kotabar.py").toString().replace(/^file:\/\//, ""))
@@ -1046,6 +1053,17 @@ PluginComponent {
                     depth: modelData.depth
                 }
             }
+        }
+
+        Column {
+            id: finishedRows
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: agc.hidden > 0 ? more.top : parent.bottom
+            anchors.margins: Theme.spacingM
+            anchors.bottomMargin: agc.hidden > 0 ? Theme.spacingS : Theme.spacingM
+            spacing: Theme.spacingS
+            visible: agc.doneShown > 0
 
             SectionLabel {
                 visible: agc.doneShown > 0
