@@ -121,7 +121,7 @@ class CardsLayoutTest(unittest.TestCase):
         bounds = {t["type"]: (t["minW"], t["minH"], t["maxW"], t["maxH"]) for t in card_types()}
         self.assertEqual(bounds["limit"], (1, 1, 3, 2))
         self.assertEqual(bounds["limit-chart"], (3, 2, 4, 3))
-        self.assertEqual(bounds["agents"], (1, 1, 4, 4))
+        self.assertEqual(bounds["agents"], (2, 2, 4, 4))
         self.assertEqual(bounds["usage-streak"], (1, 1, 2, 2))
 
     def test_a_saved_card_larger_than_its_bounds_is_drawn_at_the_largest_allowed_size(self):
@@ -133,6 +133,19 @@ class CardsLayoutTest(unittest.TestCase):
         """ % json.dumps(card_types()))
         self.assertEqual(result, [["limit#1", 3, 2], ["limit-chart#1", 3, 3], ["agents#1", 4, 4],
                                   ["usage-streak#1", 2, 2]])
+
+    def test_saved_undersized_agent_cards_are_expanded_before_packing(self):
+        result = run_js("""
+            const defs = %s;
+            const sizes = [[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [4, 1]];
+            console.log(JSON.stringify(sizes.map(([w, h]) => {
+                const cards = resolve(defs, [{id: "agents#1", w, h, col: 2, row: 0}]);
+                const slot = packCards(cards, [0], 3, 600, 8, 96, false).slots[0];
+                return [cards[0].w, cards[0].h, slot.cols, slot.rows];
+            })));
+        """ % json.dumps(card_types()))
+        self.assertEqual(result, [[2, 2, 2, 2], [2, 2, 2, 2], [2, 3, 2, 3],
+                                  [2, 4, 2, 4], [2, 2, 2, 2], [4, 2, 3, 2]])
 
     def test_removed_and_unknown_saved_cards_are_skipped(self):
         result = run_js("""
@@ -546,25 +559,6 @@ class WidgetTextTest(unittest.TestCase):
             ]));
         """)
         self.assertEqual(result, ["10.0M", "9.9M", "10M", "10M", "99M"])
-
-    def test_agent_summary_never_counts_zero_workers(self):
-        result = run_widget(["shortModel", "agentLeads", "agentSummary"], """
-            const lead = label => ({kind: "claude", model_label: label});
-            const worker = {kind: "claude", parent: "x", model_label: "Haiku 4.5"};
-            const codex = {kind: "codex", model_label: "GPT-6.2 Sol"};
-            console.log(JSON.stringify([
-                agentSummary([]),
-                agentSummary([codex]),
-                agentSummary([codex, worker]),
-                agentSummary([lead("Opus 5.5")]),
-                agentSummary([lead("Opus 5.5"), worker, worker]),
-                agentSummary([lead("Opus 5.5"), lead("Sonnet 5.5")]),
-                agentSummary([lead("A"), lead("B"), lead("C")]),
-                agentSummary([lead("A"), lead("B"), lead("C"), worker])
-            ]));
-        """)
-        self.assertEqual(result, ["", "1 agent", "2 agents", "Opus 5.5", "Opus 5.5 + 2",
-                                  "Opus 5.5 + Sonnet 5.5", "3 sessions", "3 sessions + 1"])
 
     def test_time_left_in_the_panel_rounds_up_as_on_the_bar(self):
         result = run_widget(["untilText"], """

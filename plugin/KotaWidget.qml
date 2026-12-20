@@ -261,38 +261,6 @@ PluginComponent {
         }));
     }
 
-    // Agent counter (agents card): single agent → "Opus · 7 min"; orchestrator + workers → "1+4"; workers only → "4".
-    // A Claude session under another session (an orchestration worker) is a worker, not a lead.
-    function agentLeads(running) {
-        return running.filter(n => n.kind === "claude" && !n.parent);
-    }
-
-    function agentCountText(running) {
-        if (running.length === 1)
-            return shortModel(running[0]) + " · " + agentDur(running[0]);
-        const leads = agentLeads(running).length;
-        const workers = running.length - leads;
-        return leads > 0 && workers > 0 ? leads + "+" + workers : String(running.length);
-    }
-
-    // Agents card summary: no leads → "3 agents"; one or two leads by model, their workers counted
-    // ("Opus 5.5 + 2"); more leads by number ("3 sessions + 2", or "3 sessions" without workers).
-    // "" when nothing runs.
-    function agentSummary(running) {
-        if (!running.length)
-            return "";
-        const leads = agentLeads(running);
-        if (!leads.length)
-            return (running.length === 1 ? I18n.trFor("kotaBar", "%1 agent") : I18n.trFor("kotaBar", "%1 agents")).arg(running.length);
-        const workers = running.length - leads.length;
-        if (leads.length > 2)
-            return workers > 0 ? I18n.trFor("kotaBar", "%1 sessions + %2").arg(leads.length).arg(workers)
-                : I18n.trFor("kotaBar", "%1 sessions").arg(leads.length);
-        const models = leads.map(lead => lead.model_label || shortModel(lead));
-        const label = models.length === 2 ? I18n.trFor("kotaBar", "%1 + %2").arg(models[0]).arg(models[1]) : models[0];
-        return workers > 0 ? I18n.trFor("kotaBar", "%1 + %2").arg(label).arg(workers) : label;
-    }
-
     // Column and Row place their children lazily, just before the next frame. Dux reads the popout's
     // height as it opens, so on a first open the panel started short and grew a moment later: Dux
     // then hides the shadow while resizing and the panel blinked. Laying out every positioner at once
@@ -941,7 +909,7 @@ PluginComponent {
                         StyledText {
                             // The model elides before it reaches the time and tokens on the right
                             width: Math.min(implicitWidth, Math.max(0, arHeadLine.width - meta.implicitWidth - Theme.spacingS
-                                - Theme.iconSizeSmall - head.spacing - (ar.waiting ? Theme.iconSizeSmall + head.spacing : 0)))
+                                - Theme.iconSizeSmall - head.spacing))
                             // One line: wrapping would break "Opus 5.5 · medium" in two on a narrow card
                             wrapMode: Text.NoWrap
                             elide: Text.ElideRight
@@ -950,13 +918,6 @@ PluginComponent {
                             font.pixelSize: Theme.fontSizeMedium
                             font.weight: Theme.fontWeightMedium
                             color: ar.done ? Theme.surfaceVariantText : Theme.surfaceText
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        DIcon {
-                            visible: ar.waiting
-                            name: "pending"
-                            size: Theme.iconSizeSmall
-                            color: Theme.warning
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -1216,9 +1177,6 @@ PluginComponent {
     }
     readonly property Component agentSpaceComponent: Component {
         AgentSpace {}
-    }
-    readonly property Component logoComponent: Component {
-        Logo {}
     }
 
     // How long ago a reading was taken, to the minute ("just now" under a minute); "" without a time

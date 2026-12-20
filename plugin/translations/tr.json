@@ -143,15 +143,6 @@
     "Agent canvas": {
         "Agent canvas": "Agent alanı"
     },
-    "%1 agent": {
-        "%1 agent": "%1 agent"
-    },
-    "%1 agents": {
-        "%1 agents": "%1 agent"
-    },
-    "%1 + %2": {
-        "%1 + %2": "%1 + %2"
-    },
     "Recently finished": {
         "Recently finished": "Yeni bitenler"
     },
@@ -475,12 +466,6 @@
     },
     "Account not found": {
         "Account not found": "Hesap bulunamadı"
-    },
-    "%1 sessions + %2": {
-        "%1 sessions + %2": "%1 oturum + %2"
-    },
-    "%1 sessions": {
-        "%1 sessions": "%1 oturum"
     },
     "History could not be read": {
         "History could not be read": "Geçmiş okunamadı"

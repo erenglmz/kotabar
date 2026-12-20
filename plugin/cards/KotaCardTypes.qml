@@ -165,9 +165,9 @@ QtObject {
             "component": agentsBody,
             "w": 2,
             "h": 3,
-            "minW": 1,
-            "minH": 1,
-            // The list is a few short rows: a larger card is mostly empty
+            "minW": 2,
+            "minH": 2,
+            // Two rows leave room for the title and list; above four rows the card is mostly empty
             "maxW": 4,
             "maxH": 4,
             "options": [DashRegistry.toneOption()],

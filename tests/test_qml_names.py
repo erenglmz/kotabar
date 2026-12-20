@@ -81,6 +81,14 @@ class QmlTextTests(unittest.TestCase):
         self.assertGreaterEqual(len(blocks), 4)
         self.assertEqual([n for n, block in blocks if "wrapMode: Text.NoWrap" not in block and "text: \"└\"" not in block], [])
 
+    def test_waiting_agent_row_shows_approval_status_only_once(self):
+        with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        _, row = next(object_blocks(lines, "component AgentRow: Item"))
+        self.assertIn('ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval")', row)
+        self.assertNotIn('name: "pending"', row)
+        self.assertNotIn("ar.waiting ? Theme.iconSizeSmall", row)
+
     def test_the_ring_percentage_fits_inside_the_ring(self):
         # The text box is the space inside the ring stroke: a three-digit value would otherwise run into the ring
         with open(os.path.join(PLUGIN, "cards", "KotaLimitCard.qml"), encoding="utf-8") as fh:
