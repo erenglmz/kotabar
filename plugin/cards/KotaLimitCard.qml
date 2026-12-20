@@ -80,6 +80,15 @@ Card {
         return kota ? kota.levelColor(provider, w, normal) : mutedColor;
     }
 
+    function detailFor(w) {
+        return kota && w ? kota.windowDetail(w, provider) : "";
+    }
+
+    function meterRowHeight(w) {
+        return mediumProbe.implicitHeight + Theme.spacingXS + DashMetrics.meterBarThickness
+            + (detailFor(w) ? Theme.spacingXS + smallProbe.implicitHeight : 0);
+    }
+
     // A window's line beside the 2×1 rings: the time left, "Offline" or "Reset". Without rings (no
     // room for them) the line carries the percentage too.
     function sideText(win, ringsShown) {
@@ -214,7 +223,7 @@ Card {
             wrapMode: Text.WordWrap
             maximumLineCount: 2
             elide: Text.ElideRight
-            text: card.kota && cell.win ? card.kota.windowDetail(cell.win, card.provider) : ""
+            text: card.detailFor(cell.win)
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
         }
@@ -374,8 +383,8 @@ Card {
         visible: card.hasWindows && card.resetsShown && !card.barsShown
         readonly property int count: Math.max(1, card.ringWindows.length)
         readonly property real cellWidth: (width - Theme.spacingM * (count - 1)) / count
-        readonly property real detailHeight: smallProbe.implicitHeight * 2 + Theme.spacingXXS
-        readonly property real ringSize: Math.max(0, Math.min(cellWidth, height - bigHead.height - Theme.spacingS - smallProbe.implicitHeight - detailHeight - Theme.spacingXXS * 2))
+        readonly property real detailHeight: card.ringWindows.some(w => card.detailFor(w) !== "") ? smallProbe.implicitHeight * 2 + Theme.spacingXXS : 0
+        readonly property real ringSize: Math.max(0, Math.min(cellWidth, height - bigHead.height - Theme.spacingS - smallProbe.implicitHeight - detailHeight - Theme.spacingXXS))
 
         Item {
             id: bigHead
@@ -425,15 +434,15 @@ Card {
         readonly property int count: card.windows.length
         readonly property real rowsTop: barsHead.height + Theme.spacingS
         readonly property real room: height - rowsTop
-        readonly property real twoLineHeight: mediumProbe.implicitHeight + Theme.spacingXS + DashMetrics.meterBarThickness + Theme.spacingXS + smallProbe.implicitHeight
+        readonly property real twoLineTotalHeight: card.windows.reduce((sum, w) => sum + card.meterRowHeight(w), 0)
         readonly property real oneLineHeight: Math.max(mediumProbe.implicitHeight, DashMetrics.meterBarThickness)
-        readonly property bool twoLines: card.tall && count * twoLineHeight + (count - 1) * Theme.spacingS <= room
+        readonly property bool twoLines: card.tall && twoLineTotalHeight + (count - 1) * Theme.spacingS <= room
         readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
         // Windows with no row are counted ("+2") after the last one; every row leaves the count's room,
         // so the bars still end at the same place
         readonly property int hiddenCount: Math.max(0, count - shown)
         readonly property real moreWidth: hiddenCount > 0 ? moreText.implicitWidth + Theme.spacingS : 0
-        readonly property real rowHeight: twoLines ? twoLineHeight : (room - Theme.spacingXS * (shown - 1)) / shown
+        readonly property real rowHeight: (room - Theme.spacingXS * (shown - 1)) / shown
         readonly property real labelWidth: width / 3
         // One-line rows: every row's reset column is as wide as the widest a reset reads ("Tue 12:00"), so
         // the bars end at the same place whatever each row's text
@@ -441,7 +450,7 @@ Card {
         // Two-line rows share the room left over: the gap grows (up to a step of the spacing scale) so
         // the rows do not leave the bottom of a tall card empty
         readonly property real twoLineGap: count > 1 && twoLines
-            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - count * twoLineHeight) / (count - 1)))
+            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - twoLineTotalHeight) / (count - 1)))
             : Theme.spacingS
 
         // The percentage column likewise: "9%" and "67%" must not move the bar's end
@@ -498,7 +507,7 @@ Card {
                     readonly property bool known: card.known(win)
                     readonly property color level: card.levelOf(win, card.accentColor)
                     width: parent.width
-                    height: bars.rowHeight
+                    height: bars.twoLines ? card.meterRowHeight(win) : bars.rowHeight
 
                     StyledText {
                         id: rowLabel
@@ -560,7 +569,7 @@ Card {
                             if (!card.kota || !row.win)
                                 return "";
                             if (bars.twoLines)
-                                return card.kota.windowDetail(row.win, card.provider);
+                                return card.detailFor(row.win);
                             if (row.win.offline)
                                 return I18n.trFor("kotaBar", "Offline");
                             if (row.win.reset_passed)

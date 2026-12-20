@@ -446,7 +446,8 @@ PluginComponent {
             const age = measuredAgo(w.measured_at || p?.measured_at);
             const stale = windowStale(w, p);
             const pct = typeof w.percent === "number" ? pctText(w.percent) : "—";
-            value = [pct, stale ? I18n.trFor("kotaBar", "stale") : "", age].filter(Boolean).join(" · ");
+            const start = w.not_started ? I18n.trFor("kotaBar", "The %1 window starts on first use").arg(spanName(w)) : "";
+            value = [pct, start, stale ? I18n.trFor("kotaBar", "stale") : "", age].filter(Boolean).join(" · ");
         }
         return windowLabel(w) + ": " + value;
     }
@@ -495,9 +496,7 @@ PluginComponent {
         // API returns), the age is shown on the window itself
         const own = windowStale(w, p) && !p?.stale ? agoText(w.measured_at, true) : "";
         let s;
-        if (w.not_started)
-            s = I18n.trFor("kotaBar", "Not used · the %1 window starts on first use").arg(spanName(w));
-        else if (w.resets_at)
+        if (!w.not_started && w.resets_at)
             s = untilText(w.resets_at) + "  →  " + clockText(w.resets_at);  // time left → reset time
         else
             s = "";

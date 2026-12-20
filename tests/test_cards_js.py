@@ -710,6 +710,28 @@ class WidgetTextTest(unittest.TestCase):
         self.assertEqual(result, [fresh] * 5 + [stale, stale, "5-hour: Offline",
                          "5-hour: Reset · waiting for a new value", "5-hour: 4% · stale"])
 
+    def test_unused_windows_show_zero_and_explain_first_use_only_in_tooltips(self):
+        result = run_widget(["windowDetail", "windowTip", "windowLabel", "spanName", "windowStale",
+                             "pctText", "measuredAgo", "agoText"], """
+            const now = Date.parse("2026-12-20T10:02:00Z"), ageShowMinutes = 10;
+            const untilText = () => "2 h", clockText = () => "12:00";
+            const windows = [
+                {id: "session", window_seconds: 18000, percent: 0, not_started: true},
+                {id: "weekly", window_seconds: 604800, percent: 0, not_started: true},
+                {id: "session", percent: 0, resets_at: "x"},
+                {id: "session", percent: null, offline: true},
+                {id: "session", percent: null, reset_passed: true}
+            ];
+            console.log(JSON.stringify(["codex", "claude"].map(id => windows.map(w =>
+                [windowDetail(w, {id}), windowTip(w, {id})]))));
+        """)
+        expected = [["", "5-hour: 0% · The 5-hour window starts on first use"],
+                    ["", "Weekly: 0% · The 7-day window starts on first use"],
+                    ["2 h  →  12:00", "5-hour: 0%"],
+                    ["Offline · no current value", "5-hour: Offline"],
+                    ["Reset · waiting for a new value", "5-hour: Reset · waiting for a new value"]]
+        self.assertEqual(result, [expected, expected])
+
     def test_stale_age_is_never_hidden_even_for_a_recent_or_missing_timestamp(self):
         result = run_widget(["agoText", "measuredAgo"], """
             const now = Date.parse("2026-12-20T10:02:00Z"), ageShowMinutes = 10;
@@ -907,6 +929,18 @@ class ChartCurrentWindowTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CardTextTest(unittest.TestCase):
+    def test_meter_rows_reserve_detail_height_only_when_present(self):
+        card = qml_source("cards", "KotaLimitCard.qml")
+        functions = "".join(qml_function(card, name) for name in ("detailFor", "meterRowHeight"))
+        result = run_js(functions + """
+            const mediumProbe = {implicitHeight: 16}, smallProbe = {implicitHeight: 12};
+            const Theme = {spacingXS: 4}, DashMetrics = {meterBarThickness: 6};
+            const provider = {}, kota = {windowDetail: w => w.detail};
+            const windows = [{detail: ""}, {detail: "2 h"}];
+            console.log(JSON.stringify(windows.map(meterRowHeight)));
+        """)
+        self.assertEqual(result, [26, 42])
+
     def test_active_days_are_a_minimum_when_days_have_no_record(self):
         expression = qml_expression(qml_source("cards", "KotaUsageCard.qml"), "daysUnrecorded")
         result = run_js("""

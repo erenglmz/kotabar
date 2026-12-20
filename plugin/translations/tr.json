@@ -80,8 +80,8 @@
     "Reset · waiting for a new value": {
         "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
     },
-    "Not used · the %1 window starts on first use": {
-        "Not used · the %1 window starts on first use": "Kullanılmadı · %1 pencere ilk kullanımda başlar"
+    "The %1 window starts on first use": {
+        "The %1 window starts on first use": "%1 pencere ilk kullanımda başlar"
     },
     "Claude login is invalid. Run `claude` in a terminal and log in once.": {
         "Claude login is invalid. Run `claude` in a terminal and log in once.": "Claude girişi geçersiz. Terminalde `claude` ile bir kez giriş yap."
