@@ -1424,43 +1424,41 @@ PluginComponent {
         readonly property int tier: root.modelTier(node)
         readonly property color tint: root.nodeColor(node)
         readonly property real stroke: selected ? Theme.outlineWidthFocused : Theme.outlineWidth
-        readonly property real triangleInset: Theme.outlineWidthFocused
-        readonly property real triangleWidth: size - triangleInset * 2
-        readonly property real triangleHeight: triangleWidth * Math.sqrt(3) / 2
+        // Material 3 shapes from Dux's catalog, their corners soft: triangle, square, cookie
+        readonly property string shapeName: tier === 0 ? "triangle" : tier === 1 ? "square" : "cookie4"
         width: size
         height: size
 
+        // Only its outline path is used, drawn inside the stroke so the edge is not cut
+        DMaterialShape {
+            id: outline
+            width: an.size - an.stroke
+            height: width
+            shape: an.shapeName
+            visible: false
+        }
         Shape {
-            anchors.fill: parent
-            visible: an.tier === 0
+            x: an.stroke / 2
+            y: an.stroke / 2
+            width: outline.width
+            height: outline.height
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: an.tint
                 strokeWidth: an.stroke
                 fillColor: Theme.withAlpha(an.tint, 0.22)
+                joinStyle: ShapePath.RoundJoin
                 PathSvg {
-                    path: {
-                        const top = (an.size - an.triangleHeight) / 2;
-                        const bottom = top + an.triangleHeight;
-                        return "M " + an.size / 2 + " " + top + " L " + (an.size - an.triangleInset) + " " + bottom
-                            + " L " + an.triangleInset + " " + bottom + " Z";
-                    }
+                    path: outline.pathData
                 }
             }
         }
-        Rectangle {
-            anchors.fill: parent
-            visible: an.tier !== 0
-            radius: an.tier === 1 ? Theme.cornerRadiusSmall : width / 2
-            color: Theme.withAlpha(an.tint, 0.22)
-            border.width: an.stroke
-            border.color: an.tint
-        }
         DSVGIcon {
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: an.tier === 0 ? an.triangleHeight / 6 : 0
+            // A triangle's middle sits low
+            anchors.verticalCenterOffset: an.tier === 0 ? an.size / 8 : 0
             source: root.agentLogo(an.node)
-            size: an.tier === 0 ? Math.min(Theme.iconSizeSmall, an.triangleHeight * 0.4) : Theme.iconSizeSmall
+            size: an.tier === 0 ? Math.min(Theme.iconSizeSmall, an.size * 0.35) : Theme.iconSizeSmall
             colorOverride: an.tint
             asynchronous: false
         }

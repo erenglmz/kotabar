@@ -380,3 +380,13 @@ class AgentDetailTests(unittest.TestCase):
         # No side panel with labelled rows or a start time
         self.assertNotIn("component StatLine", widget)
         self.assertNotIn("started_at).toLocaleTimeString", widget)
+
+    def test_agent_shapes_come_from_duxs_material_catalog(self):
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        node = widget[widget.index("component AgentNode: Item {"):]
+        node = node[:node.index("\n    }\n")]
+        self.assertIn('tier === 0 ? "triangle" : tier === 1 ? "square" : "cookie4"', node)
+        self.assertIn("path: outline.pathData", node)
+        # No hand-drawn geometry: no perfect circle or sharp triangle
+        self.assertNotIn("Math.sqrt(3)", node)
+        self.assertNotIn("width / 2", node)
