@@ -60,6 +60,23 @@ class Base(unittest.TestCase):
 
 
 class ParseTest(Base):
+    def test_model_picker_has_no_daily_usage(self):
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.write("picker.jsonl", rows[:4])
+        store = self.collect()
+        self.assertEqual((store["days"]["2026-12-20"]["tokens"], store["days"]["2026-12-20"]["responses"]),
+                         (261, 1))
+        self.write("picker.jsonl", rows[4:7], mode="a")
+        self.collect(store)
+        self.assertEqual((store["days"]["2026-12-20"]["tokens"], store["days"]["2026-12-20"]["responses"]),
+                         (261, 1))
+        self.write("picker.jsonl", rows[7:], mode="a")
+        self.collect(store)
+        day = store["days"]["2026-12-20"]
+        self.assertEqual((day["tokens"], day["responses"], day["by_model"]),
+                         (55216, 2, {"claude-opus-5-5": 261, "claude-haiku-4-5-20251001": 54955}))
+
     def test_dedupe_same_message_split_over_lines(self):
         """Claude splits a reply into one line per content block; the same id once, with the largest value."""
         self.write("s1.jsonl", [

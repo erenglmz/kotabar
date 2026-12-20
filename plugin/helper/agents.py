@@ -45,7 +45,7 @@ CHUNK = 1 << 20              # log read chunk
 ROUND_BUDGET = 32 << 20      # max bytes read from one log per round; the rest in the next round
 MAX_LINE = 8 << 20           # longer lines (huge tool output) are skipped without loading them into memory
 ANCESTOR_DEPTH = 32
-TRANSCRIPT_CACHE_V = 4       # logs are reread when the cache format changes (2: prompt markers, 3: title, 4: task ends)
+TRANSCRIPT_CACHE_V = 5       # logs are reread when the cache format changes (5: Claude turn boundaries)
 PROMPT_MARKS = 30            # last prompt markers kept (per-turn token counter)
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -243,9 +243,24 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _local_command(x):
+    """Local command rows, including the older transcripts without rowSource."""
+    if x.get("type") == "system":
+        return x.get("subtype") == "local_command"
+    if x.get("type") != "user" or x.get("turnPosition"):
+        return False
+    c = _dict(x.get("message")).get("content")
+    return isinstance(c, str) and (c.startswith("<local-command-") or
+           (x.get("rowSource") == "local" and c.startswith("<command-")) or
+           re.match(r"^<command-name>/(?:model|config|effort|rename|clear)</command-name>", c) is not None)
+
+
 def _is_prompt(x):
-    """A prompt typed by the user (not a tool result)."""
+    """A model-bound prompt, including explicitly identified scheduled and SDK turns."""
     if x.get("type") != "user":
+        return False
+    if not x.get("turnPosition") and (x.get("isMeta") is True or
+            x.get("rowSource") in ("local", "harness", "hook") or _local_command(x)):
         return False
     c = _dict(x.get("message")).get("content")
     if isinstance(c, str):
@@ -258,11 +273,26 @@ def _claude_line(x, cache):
     if ts is not None:
         cache.setdefault("first_ts", ts)
         cache["last_ts"] = ts
-    if ts is not None and _is_prompt(x):
+    typ = x.get("type")
+    prompt = _is_prompt(x)
+    if ts is not None and (prompt or (typ == "api-request" and
+            (not cache.get("prompts") or cache.get("turn_open") is False or
+             cache.get("local_command_ts") is not None))):
         # Total at prompt time: turn tokens = current total − total at the start of the turn
         marks = cache.setdefault("prompts", [])
         marks.append([ts, cache.get("tokens", 0)])
         del marks[:-PROMPT_MARKS]
+        cache["turn_open"] = True
+        cache.pop("local_command_ts", None)
+    elif ts is not None and typ == "system" and x.get("subtype") == "turn_duration":
+        # Claude can report busy/waiting for a local picker without logging anything until it closes.
+        # A completed turn cannot still be running while waiting for a new model-bound prompt.
+        ends = cache.setdefault("turn_ends", [])
+        ends.append([ts, cache.get("tokens", 0)])
+        del ends[:-PROMPT_MARKS]
+        cache["turn_open"] = False
+    elif ts is not None and _local_command(x):
+        cache["local_command_ts"] = ts
     # Session title: one set with /rename (custom-title) wins over the automatic one (ai-title)
     if x.get("type") == "custom-title" and isinstance(x.get("customTitle"), str):
         cache["custom_title"] = x["customTitle"]
@@ -274,7 +304,7 @@ def _claude_line(x, cache):
         if isinstance(model, str) and model and not model.startswith("<"):
             cache["model"] = model
         u = msg.get("usage")
-        if isinstance(u, dict):
+        if isinstance(u, dict) and not (isinstance(model, str) and model.startswith("<")):
             new = sum(int(num(u.get(k)) or 0) for k in
                       ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
             mid = msg.get("id") if isinstance(msg.get("id"), str) else None
@@ -311,7 +341,7 @@ def _task_ends(line, cache):
 
 def scan_claude_transcript(path, cache):
     """Read from where it left off. cache: offset, tokens, last_id, last_tok, model, effort, first_ts, last_ts,
-    prompts ([time, total at that moment], latest prompts)."""
+    prompts and turn_ends ([time, total at that moment]), turn_open, local_command_ts."""
     if cache.get("v") != TRANSCRIPT_CACHE_V:
         cache.clear()
         cache["v"] = TRANSCRIPT_CACHE_V
@@ -322,7 +352,8 @@ def scan_claude_transcript(path, cache):
         _task_ends(line, cache)
         hot = ('"usage"' in line) or ('"effort"' in line) or ("first_ts" not in cache and '"timestamp"' in line) \
             or (('"type":"user"' in line or '"type": "user"' in line) and '"tool_result"' not in line) \
-            or '"aiTitle"' in line or '"customTitle"' in line
+            or '"aiTitle"' in line or '"customTitle"' in line \
+            or '"turn_duration"' in line or '"local_command"' in line or '"api-request"' in line
         if not hot:
             continue
         try:
@@ -393,15 +424,29 @@ def turn_tokens(cache, since, slack=5, until=None):
     the next turn starting at that moment (that turn's tokens are not counted)."""
     if since is None:
         return None
-    base = top = None
-    for ts, cum in cache.get("prompts") or []:
-        if ts <= since + slack:
-            base = cum
+    local = cache.get("local_command_ts")
+    prompts = cache.get("prompts") or []
+    if local is not None and (not prompts or
+            (abs(local - since) <= slack and prompts[-1][0] < since - slack)):
+        return 0
+    ends = cache.get("turn_ends") or []
+    # Even a prompt within the clock slack belongs to the next turn if it follows this turn's end.
+    limit = next((min(since + slack, ts) for ts, _ in ends if ts >= since), since + slack)
+    base = base_ts = top = None
+    for ts, cum in prompts:
+        if ts <= limit:
+            base, base_ts = cum, ts
         if until is not None and ts <= until + slack:
             top = cum
     if base is None:
         return None
     end = top if top is not None else cache.get("tokens", 0)
+    for ts, cum in ends:
+        if ts >= base_ts:
+            if ts < since:
+                return 0  # this prompt belonged to an already completed turn
+            end = min(end, cum)
+            break
     return max(0, end - base)
 
 
@@ -415,11 +460,14 @@ def _new_turn_prompt(info, start, since, slack=5):
 
 
 def _finish_turn(sid, old, info, finished_at, until=None):
-    """Finished turn → finished row; None if no model was called (commands like /effort or /model
-    make the session "running" for a few seconds). Seen live 2026-12-01: a "4 s · 0 tokens" row."""
+    """Finished turn → finished row; None if no model was called."""
     tokens = turn_tokens(info, old["started_at"], until=until)
     if tokens == 0:
         return None
+    for ts, _ in info.get("turn_ends") or []:
+        if old["started_at"] <= ts <= finished_at:
+            finished_at = ts
+            break
     fin = {k: v for k, v in old.items() if k not in ("since_raw", "transcript", "pid")}
     fin.update(id=f"claude-turn:{sid}:{int(old['started_at'])}", status="done", finished_at=finished_at,
                tokens=tokens, model=info.get("model") or old.get("model"),
@@ -708,13 +756,31 @@ def collect(store, deps=None, force=False):
         label = " · ".join(x for x in (name, title) if x) or None  # "kotabar-6f · Hello there"
         since = s.get("status_since")
         old_root = prev.get(f"claude:{sid}")
+        local = info.get("local_command_ts")
+        # A new interactive session can open a picker before its very first prompt.
+        # Keep sessions with a missing transcript, SDK workers and already tracked turns visible.
+        unconfirmed = (path is not None and not _is_worker(s) and not info.get("prompts") and "tokens" not in info and
+                       (not old_root or old_root.get("status") == "idle"))
+        if status in ("running", "waiting") and s.get("status") != "shell" and (
+                unconfirmed or info.get("turn_open") is False or
+                (local is not None and (since is None or abs(local - since) <= 5 or not info.get("prompts")))):
+            status = "idle"
         start = since
         if (status != "idle" and old_root and old_root.get("status") in ("running", "waiting")
                 and old_root.get("started_at")):
             # The "started working" time can change during a turn (awaiting approval → running). A turn is
             # counted from when it first started until the session goes idle. A new prompt close to this
             # moment means the idle moment was missed (2 s between rounds): the previous turn ends, a new one starts.
-            if (since == old_root.get("since_raw") or "waiting" in (status, old_root.get("status"))
+            ends = info.get("turn_ends") or []
+            end = ends[-1][0] if ends else None
+            if info.get("turn_open") is True and end is not None and old_root["started_at"] <= end:
+                # The watcher may miss both the idle moment and the picker before the next real turn.
+                # A recorded end takes precedence over the waiting-to-running continuity heuristic.
+                start = next((ts for ts, _ in info.get("prompts") or [] if ts > end), since)
+                fin = _finish_turn(sid, old_root, info, end, until=start)
+                if fin:
+                    turns_done.append(fin)
+            elif (since == old_root.get("since_raw") or "waiting" in (status, old_root.get("status"))
                     or not _new_turn_prompt(info, old_root["started_at"], since)):
                 start = old_root["started_at"]
             else:

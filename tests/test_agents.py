@@ -91,8 +91,9 @@ class TranscriptTests(Tmp):
 
     def test_synthetic_model_ignored(self):
         p = self.file("s.jsonl", jl(assistant("a", "claude-haiku-5-5", 1, 0, 1),
-                                    assistant("b", "<synthetic>", 0, 0, 0)))
-        self.assertEqual(agents.scan_claude_transcript(p, {})["model"], "claude-haiku-5-5")
+                                    assistant("b", "<synthetic>", 5, 6, 7)))
+        cache = agents.scan_claude_transcript(p, {})
+        self.assertEqual((cache["model"], cache["tokens"]), ("claude-haiku-5-5", 2))
 
 
 class RolloutTests(Tmp):
@@ -587,9 +588,87 @@ class CollectTests(Tmp):
         self.turn("idle", NOW - 60, NOW)
         self.append({"type": "user", "timestamp": "2026-11-17T16:00:10Z",
                      "message": {"role": "user", "content": "<command-name>/effort</command-name>"}})
-        self.turn("busy", NOW + 10, NOW + 11)
+        v = self.turn("busy", NOW + 10, NOW + 11)
+        self.assertEqual((v["running_count"], v["tree"]), (0, []))
         v = self.turn("idle", NOW + 14, NOW + 15)
         self.assertEqual(v["fresh_done"], [])
+
+    def test_model_picker_does_not_reuse_previous_turn(self):
+        # Real transcript: the picker records its local rows only when it closes.
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.root_t = self.file("picker.jsonl", jl(*rows[:3]))
+        self.f.transcripts["S1"] = self.root_t
+        self.store = {}
+        start = agents.parse_iso(rows[0]["timestamp"])
+        end = agents.parse_iso(rows[3]["timestamp"])
+        v = self.turn("busy", start, end)
+        self.assertEqual(v["tree"][0]["tokens"], 261)
+        self.append(rows[3])
+        picker_start = agents.parse_iso("2026-12-20T00:05:35Z")
+        v = self.turn("waiting", picker_start, picker_start + 35)
+        self.assertEqual((v["running_count"], v["tree"]), (0, []))
+        self.assertEqual([(d["tokens"], d["finished_at"]) for d in v["fresh_done"]],
+                         [(261, agents.iso(end))])
+        # A collector started while the picker is open has the same evidence.
+        self.store = {}
+        agents.reset()
+        v = self.turn("waiting", picker_start, picker_start + 35)
+        self.assertEqual((v["running_count"], v["tree"], v["fresh_done"]), (0, [], []))
+        # A ghost row left in the persisted store by the old collector must not become a finished turn.
+        self.store["running"]["claude:S1"].update(status="waiting", started_at=picker_start, tokens=261)
+        v = self.turn("waiting", picker_start, picker_start + 36)
+        self.assertEqual((v["running_count"], v["tree"], v["fresh_done"]), (0, [], []))
+        self.append(*rows[4:7])
+        after_picker = agents.parse_iso(rows[6]["timestamp"])
+        v = self.turn("busy", after_picker, after_picker + 1)
+        self.assertEqual((v["running_count"], v["tree"]), (0, []))
+        info = agents.scan_claude_transcript(self.root_t, {})
+        self.assertEqual((len(info["prompts"]), info["tokens"]), (1, 261))
+        self.append(rows[7])
+        next_start = agents.parse_iso(rows[7]["timestamp"])
+        v = self.turn("busy", next_start, next_start + 1)
+        self.assertEqual((v["running_count"], v["tree"][0]["tokens"]), (1, 0))
+        self.append(*rows[8:11])
+        v = self.turn("waiting", next_start + 5, next_start + 6)
+        self.assertEqual((v["tree"][0]["model_label"], v["tree"][0]["tokens"]), ("Haiku 4.5", 54955))
+        self.append(rows[11])
+        v = self.turn("idle", next_start + 7, next_start + 8)
+        self.assertEqual([d["tokens"] for d in v["fresh_done"]], [54955])
+
+    def test_scheduled_meta_prompt_starts_real_turn(self):
+        self.store = {}
+        self.append({"type": "system", "subtype": "turn_duration", "timestamp": "2026-11-17T16:00:00Z"},
+                    {"type": "user", "isMeta": True, "rowSource": "recorded",
+                     "turnOrigin": "scheduled", "turnPosition": {"promptIndex": 4, "turnIndex": 4},
+                     "timestamp": "2026-11-17T16:01:00Z", "message": {"role": "user", "content": "x"}})
+        v = self.turn("busy", NOW + 60, NOW + 61)
+        self.assertEqual((v["running_count"], v["tree"][0]["tokens"]), (1, 0))
+
+    def test_waiting_after_missed_picker_starts_new_turn(self):
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.root_t = self.file("picker.jsonl", jl(*rows[:3]))
+        self.f.transcripts["S1"] = self.root_t
+        self.store = {}
+        start = agents.parse_iso(rows[0]["timestamp"])
+        self.turn("waiting", start, start + 2)
+        self.append(*rows[3:8])
+        next_start = agents.parse_iso(rows[7]["timestamp"])
+        v = self.turn("busy", next_start, next_start + 1)
+        self.assertEqual((v["tree"][0]["tokens"], v["tree"][0]["started_at"]), (0, agents.iso(next_start)))
+        self.assertEqual([d["tokens"] for d in v["fresh_done"]], [261])
+
+    def test_local_system_command_does_not_finish_as_agent(self):
+        self.store = {}
+        self.root_t = self.file("local.jsonl", "")
+        self.f.transcripts["S1"] = self.root_t
+        v = self.turn("waiting", NOW, NOW + 1)
+        self.assertEqual((v["running_count"], v["tree"], v["fresh_done"]), (0, [], []))
+        self.append({"type": "system", "subtype": "local_command", "isMeta": False,
+                     "timestamp": "2026-11-17T16:00:02Z", "content": "<local-command-stdout></local-command-stdout>"})
+        v = self.turn("waiting", NOW, NOW + 3)
+        self.assertEqual((v["running_count"], v["tree"], v["fresh_done"]), (0, [], []))
 
     def test_waiting_keeps_turn_start(self):
         # Awaiting approval resets the "started working" time; the turn is still counted from when it first started
