@@ -325,12 +325,15 @@ PluginComponent {
     function barWindows(p) {
         if (!p || !p.windows)
             return [];
-        const known = p.windows.filter(w => (w.percent !== null && w.percent !== undefined) || w.offline);
-        const session = known.filter(w => w.id === "session");
-        const weekly = known.filter(w => w.id === "weekly");
+        // A reset is a new, unused window on the bar. Keep the helper's original reading
+        // for the panel and measurement history, and never expose a percentage offline.
+        const session = p.windows.filter(w => w.id === "session").map(w =>
+            w.reset_passed && !w.offline ? Object.assign({}, w, {percent: 0}) : w);
+        const weekly = p.windows.filter(w => w.id === "weekly"
+            && (typeof w.percent === "number" || w.offline));
         if (session.length === 0)
             return weekly;
-        return session.concat(weekly.filter(w => w.percent >= critAt));
+        return session.concat(weekly.filter(w => !w.offline && w.percent >= critAt));
     }
 
     // Settings → Bar (the plugin's data): accounts switched off, unused accounts hidden, the busy logo's
@@ -398,8 +401,8 @@ PluginComponent {
         return I18n.trFor("kotaBar", "%1 min").arg(m);
     }
 
-    // Bar: once a weekly window is past the critical threshold, the provider shows the time left
-    // until it resets instead of its percentages (KotaBar.criticalWeekly decides when).
+    // Bar: a critical weekly window shows the time left until it resets in place of its
+    // percentage (KotaBar.criticalWeekly decides when).
     function criticalLeft(p) {
         const c = KotaBar.criticalWeekly(p, now, critAt);
         return c ? KotaBar.leftParts(c.t, now).map(leftPartText) : [];
@@ -684,21 +687,14 @@ PluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
-                    // Weekly limit critical: the time left until it resets, in place of the percentages
-                    StyledText {
-                        visible: group.timeLeft.length > 0
-                        text: group.timeLeft.join(" ")
-                        color: Theme.error
-                        font.pixelSize: root.textSize
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
                     Repeater {
-                        model: group.timeLeft.length > 0 ? 0 : group.wins.length
+                        model: group.wins.length
 
                         Row {
                             id: cell
                             required property int index
                             readonly property var win: group.wins[index] || null
+                            readonly property bool countdown: win?.id === "weekly" && group.timeLeft.length > 0
                             spacing: Theme.spacingXS
                             anchors.verticalCenter: parent.verticalCenter
 
@@ -708,8 +704,16 @@ PluginComponent {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Pct {
+                                visible: !cell.countdown
                                 value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
                                 baseColor: root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
+                                font.pixelSize: root.textSize
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            StyledText {
+                                visible: cell.countdown
+                                text: group.timeLeft.join(" ")
+                                color: Theme.error
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -781,27 +785,33 @@ PluginComponent {
                         font.weight: Theme.fontWeightMedium
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
-                    // Weekly limit critical: the time left, one unit per line to stay narrow
+                    // As in the horizontal bar: 5-hour + weekly if critical, stacked
                     Repeater {
-                        model: vgroup.timeLeft
-                        StyledText {
-                            required property string modelData
-                            text: modelData
-                            color: Theme.error
-                            font.pixelSize: root.textSize
-                            anchors.horizontalCenter: parent.horizontalCenter
-                        }
-                    }
-                    // Otherwise as in the horizontal bar: 5-hour + weekly if critical, stacked
-                    Repeater {
-                        model: vgroup.timeLeft.length > 0 ? 0 : vgroup.wins.length
-                        Pct {
+                        model: vgroup.wins.length
+                        Column {
+                            id: vcell
                             required property int index
                             readonly property var win: vgroup.wins[index] || null
-                            value: win && win.percent !== null && win.percent !== undefined ? Math.round(win.percent) : -1
-                            baseColor: root.levelColor(vgroup.prov, win, Theme.widgetTextColor)
-                            font.pixelSize: root.textSize
+                            readonly property bool countdown: win?.id === "weekly" && vgroup.timeLeft.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
+                            Pct {
+                                visible: !vcell.countdown
+                                value: vcell.win && vcell.win.percent !== null && vcell.win.percent !== undefined ? Math.round(vcell.win.percent) : -1
+                                baseColor: root.levelColor(vgroup.prov, vcell.win, Theme.widgetTextColor)
+                                font.pixelSize: root.textSize
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                            // Weekly reset, one unit per line to stay narrow.
+                            Repeater {
+                                model: vcell.countdown ? vgroup.timeLeft : []
+                                StyledText {
+                                    required property string modelData
+                                    text: modelData
+                                    color: Theme.error
+                                    font.pixelSize: root.textSize
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                }
+                            }
                         }
                     }
                 }

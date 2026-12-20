@@ -198,6 +198,23 @@ def parse_usage(body):
             continue
         windows.append({"id": wid, "label": label, "percent": pct,
                         "resets_at": parse_iso(block.get("resets_at")), "window_seconds": dur})
+    if not any(w["id"] == "session" for w in windows):
+        # An empty session slot still describes a five-hour window. Prefer a measured
+        # value from either response format over the empty slot in the other format.
+        empty = [item for item in (limits if isinstance(limits, list) else [])
+                 if isinstance(item, dict) and item.get("kind") == "session" and item.get("percent") is None]
+        block = body.get("five_hour")
+        if isinstance(block, dict) and block.get("utilization") is None:
+            empty.append(block)
+        elif "five_hour" in body and block is None:
+            empty.append({})
+        if empty:
+            reset = next((item["resets_at"] for item in empty if item.get("resets_at") is not None), None)
+            window = {"id": "session", "label": "5h", "percent": 0 if reset is None else None,
+                      "resets_at": parse_iso(reset), "window_seconds": FIVE_HOURS}
+            if reset is None:
+                window["not_started"] = True
+            windows.append(window)
     order = {"session": 0, "weekly": 1}
     windows.sort(key=lambda w: (order.get(w["id"], 2), w["id"]))
     return windows
@@ -341,7 +358,7 @@ def _verdict(old, new_pct, new_reset, *, observation_now=None):
     if o_r is None:
         return "newer"
     if new_reset is None or abs(o_r - new_reset) <= RESET_MATCH:
-        return "same_up" if new_pct >= old["percent"] else "stale"
+        return "same_up" if new_pct is not None and new_pct >= old["percent"] else "stale"
     if new_reset > o_r and (observation_now is None or observation_now >= o_r):
         return "newer"
     return "stale"
@@ -355,14 +372,30 @@ def _monotonic_api(old_reading, windows, now):
     for w in windows:
         previous = old.get(w["id"])
         reset = w["resets_at"]
-        if _verdict(previous, w["percent"], reset) != "stale":
+        previous_reset = epoch(previous.get("resets_at")) if previous else None
+        unused = w["id"] == "session" and w["percent"] == 0 and reset is None
+        if unused and previous_reset is not None:
+            # The server can leave the reset empty until the next window starts. A
+            # known active window still takes precedence until its own reset passes.
+            verdict = "newer" if previous_reset <= now else "stale"
+        else:
+            verdict = _verdict(previous, w["percent"], reset)
+        if verdict != "stale":
             w["source"], w["measured_at"] = "api", now
             continue
         if reset is None or previous["resets_at"] - reset > RESET_MATCH:
+            w.pop("not_started", None)
             w.update(previous)
         w["percent"] = previous["percent"]
         w["source"] = previous.get("source", old_reading.get("source"))
         w["measured_at"] = previous.get("measured_at", old_reading.get("measured_at"))
+    # A partial response can omit a previously known session entirely. Keep its original
+    # measurement so the interface can distinguish that case from a weekly-only account.
+    if "session" in old and not any(w["id"] == "session" for w in windows):
+        session = dict(old["session"])
+        session.setdefault("source", old_reading.get("source"))
+        session.setdefault("measured_at", old_reading.get("measured_at"))
+        windows.insert(0, session)
     return windows
 
 

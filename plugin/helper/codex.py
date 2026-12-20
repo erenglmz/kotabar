@@ -236,7 +236,7 @@ class Deps:
 
 # ---------------------------------------------------------------- windows
 
-def _window(seconds, pct, resets_at, now):
+def _window(seconds, pct, resets_at, now, *, empty=False):
     if seconds == 5 * 3600:
         wid, label = "session", "5h"
     elif seconds == 7 * 86400:
@@ -245,6 +245,8 @@ def _window(seconds, pct, resets_at, now):
         hours = round(seconds / 3600)
         wid, label = f"w{int(seconds)}", (f"{hours // 24}d" if hours % 24 == 0 else f"{hours}h")
     w = {"id": wid, "label": label, "percent": pct, "resets_at": resets_at, "window_seconds": seconds}
+    if empty:
+        w.update(percent=0, not_started=True)
     if pct == 0 and resets_at is not None and resets_at - now >= seconds - NOT_STARTED_SLACK:
         w["resets_at"] = None
         w["not_started"] = True
@@ -297,6 +299,17 @@ def _sorted(windows):
     return sorted(windows, key=lambda w: (order.get(w["id"], 2), w["window_seconds"]))
 
 
+def _with_empty_primary(windows, primary, now):
+    """A weekly secondary window can outlive an empty five-hour primary slot.
+
+    A weekly window in the primary slot itself is a weekly-only plan.
+    """
+    if ((primary is None or (isinstance(primary, dict) and all(v is None for v in primary.values())))
+            and any(w["id"] == "weekly" for w in windows)):
+        windows.append(_window(5 * 3600, None, None, now, empty=True))
+    return _sorted(windows)
+
+
 def parse_wham(body, now):
     """wham/usage response → (windows, plan, limit_reached)."""
     if not isinstance(body, dict):
@@ -308,15 +321,18 @@ def parse_wham(body, now):
         if not isinstance(w, dict):
             continue
         pct, secs = num(w.get("used_percent")), num(w.get("limit_window_seconds"))
-        if pct is None or not secs or secs <= 0:
+        if not secs or secs <= 0:
+            continue
+        if pct is None and (secs != 5 * 3600 or w.get("used_percent") is not None):
             continue
         reset = epoch(w.get("reset_at"))         # an implausible reset time counts as unknown
         if reset is None and num(w.get("reset_after_seconds")) is not None:
             reset = epoch(now + num(w.get("reset_after_seconds")))
-        windows.append(_window(secs, pct, reset, now))
+        empty = pct is None and w.get("reset_at") is None and w.get("reset_after_seconds") is None
+        windows.append(_window(secs, pct, reset, now, empty=empty))
     plan = body.get("plan_type") if isinstance(body.get("plan_type"), str) else None
     reached = rl.get("limit_reached") is True or bool(body.get("rate_limit_reached_type"))
-    return _sorted(windows), plan, reached
+    return _with_empty_primary(windows, rl.get("primary_window"), now), plan, reached
 
 
 def reset_credits_wham(body):
@@ -339,10 +355,13 @@ def _parse_rl_block(rl, now, pct_key, mins_key, reset_key):
         if not isinstance(w, dict):
             continue
         pct, mins = num(w.get(pct_key)), num(w.get(mins_key))
-        if pct is None or not mins or mins <= 0:
+        if not mins or mins <= 0:
             continue
-        windows.append(_window(mins * 60, pct, epoch(w.get(reset_key)), now))
-    return _sorted(windows)
+        if pct is None and (mins != 300 or w.get(pct_key) is not None):
+            continue
+        empty = pct is None and w.get(reset_key) is None
+        windows.append(_window(mins * 60, pct, epoch(w.get(reset_key)), now, empty=empty))
+    return _with_empty_primary(windows, rl.get("primary"), now)
 
 
 def parse_app_server(result, now):

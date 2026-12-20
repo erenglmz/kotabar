@@ -75,6 +75,31 @@ class ParseTests(unittest.TestCase):
         w = claude.parse_usage(fixture("usage_session_rolled.json"))
         self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 3.0), ("weekly", 16)])
 
+    def test_empty_session_slots_are_unused_not_weekly_only(self):
+        for block in ({}, None, {"utilization": None, "resets_at": None},
+                      {"utilization": 0, "resets_at": None}):
+            with self.subTest(block=block):
+                body = fixture("usage_legacy.json")
+                body["five_hour"] = block
+                body["seven_day"]["utilization"] = 33
+                windows = claude.parse_usage(body)
+                self.assertEqual([(w["id"], w["percent"]) for w in windows], [("session", 0), ("weekly", 33)])
+
+    def test_empty_modern_session_uses_the_legacy_measurement_if_available(self):
+        body = fixture("usage_ok.json")
+        body["limits"][0].update(percent=None, resets_at=None)
+        self.assertEqual(claude.parse_usage(body)[0]["percent"], 54)
+        del body["five_hour"]
+        self.assertEqual(claude.parse_usage(body)[0]["percent"], 0)
+        body["limits"][0]["resets_at"] = "2026-11-17T02:50:00Z"
+        self.assertEqual(claude.parse_usage(body)[0]["id"], "session")
+        self.assertIsNone(claude.parse_usage(body)[0]["percent"])
+
+    def test_weekly_only_response_has_no_session(self):
+        body = fixture("usage_legacy.json")
+        del body["five_hour"]
+        self.assertEqual([w["id"] for w in claude.parse_usage(body)], ["weekly"])
+
     def test_garbage(self):
         self.assertEqual(claude.parse_usage(None), [])
         self.assertEqual(claude.parse_usage({"limits": [{"kind": "session", "percent": "54"}]}), [])
@@ -227,6 +252,48 @@ class CollectTests(unittest.TestCase):
         self.assertIsNone(session["percent"])
         self.assertTrue(session["reset_passed"])
         self.assertEqual(v["windows"][1]["percent"], 16)
+
+    def test_empty_session_after_reset_replaces_old_measurement(self):
+        body = fixture("usage_legacy.json")
+        body["five_hour"] = {"utilization": None, "resets_at": None}
+        body["seven_day"]["utilization"] = 33
+        f = Fake(responses=[ok(), (200, {}, body), (None, {}, None)])
+        s = claude.collect({}, f.deps())
+        f.t = parse_iso("2026-11-17T03:00:00Z")
+        claude.collect(s, f.deps())
+        session, weekly = claude.view(s, f.t)["windows"]
+        self.assertEqual((session["percent"], weekly["percent"]), (0, 33))
+        self.assertTrue(session["not_started"])
+        self.assertEqual(session["measured_at"], common.iso(f.t))
+        f.t += claude.MIN_FETCH
+        claude.collect(s, f.deps())
+        self.assertTrue(all(w["offline"] and w["percent"] is None for w in claude.view(s, f.t)["windows"]))
+
+    def test_partial_response_keeps_previous_session_identity(self):
+        body = fixture("usage_legacy.json")
+        del body["five_hour"]
+        f = Fake(responses=[ok(), (200, {}, body)])
+        s = claude.collect({}, f.deps())
+        f.t = parse_iso("2026-11-17T03:00:00Z")
+        claude.collect(s, f.deps())
+        session, weekly = claude.view(s, f.t)["windows"]
+        self.assertEqual(session["id"], "session")
+        self.assertTrue(session["reset_passed"])
+        self.assertEqual(session["measured_at"], common.iso(NOW))
+
+    def test_numeric_zero_without_reset_is_accepted_after_the_previous_reset(self):
+        body = fixture("usage_legacy.json")
+        body["five_hour"] = {"utilization": 0, "resets_at": None}
+        f = Fake(responses=[ok(), (200, {}, body), (200, {}, body)])
+        s = claude.collect({}, f.deps())
+        f.t += claude.MIN_FETCH
+        claude.collect(s, f.deps())
+        self.assertEqual(claude.view(s, f.t)["windows"][0]["percent"], 54)
+        f.t = parse_iso("2026-11-17T03:00:00Z")
+        claude.collect(s, f.deps())
+        session = claude.view(s, f.t)["windows"][0]
+        self.assertEqual(session["percent"], 0)
+        self.assertIsNone(session["resets_at"])
 
     def test_store_never_contains_token(self):
         f = Fake(creds={"token": "SECRET-old", "expires_at": NOW - HOUR},

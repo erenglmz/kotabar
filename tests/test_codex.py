@@ -71,10 +71,49 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(reached)
         self.assertEqual(w[0]["percent"], 100)
 
+    def test_wham_empty_primary_keeps_session(self):
+        for block in ({}, None, {"used_percent": None, "limit_window_seconds": 18000, "reset_at": None}):
+            with self.subTest(block=block):
+                body = load("wham_not_started.json")
+                body["rate_limit"]["primary_window"] = block
+                body["rate_limit"]["secondary_window"]["used_percent"] = 33
+                windows, _, _ = codex.parse_wham(body, NOW)
+                self.assertEqual([(w["id"], w["percent"]) for w in windows], [("session", 0), ("weekly", 33)])
+
+    def test_wham_weekly_only_primary_is_not_a_session(self):
+        body = load("wham_not_started.json")
+        limits = body["rate_limit"]
+        limits["primary_window"] = limits.pop("secondary_window")
+        windows, _, _ = codex.parse_wham(body, NOW)
+        self.assertEqual([(w["id"], w["percent"]) for w in windows], [("weekly", 16)])
+
+    def test_wham_unknown_percentage_with_active_reset_keeps_session(self):
+        body = load("wham_not_started.json")
+        body["rate_limit"]["primary_window"]["used_percent"] = None
+        windows, _, _ = codex.parse_wham(body, NOW)
+        self.assertEqual((windows[0]["id"], windows[0]["percent"], windows[0]["resets_at"]),
+                         ("session", None, NOW + 18000))
+
     def test_app_server_prefers_codex_bucket(self):
         w, plan, _ = codex.parse_app_server(load("app_server_ok.json"), NOW)
         self.assertEqual([(x["id"], x["percent"]) for x in w], [("session", 0), ("weekly", 16)])
         self.assertEqual(plan, "plus")
+
+    def test_app_server_empty_primary_keeps_session(self):
+        body = load("app_server_ok.json")
+        limits = body["rateLimitsByLimitId"]["codex"]
+        limits["primary"] = None
+        limits["secondary"]["usedPercent"] = 33
+        windows, _, _ = codex.parse_app_server(body, NOW)
+        self.assertEqual([(w["id"], w["percent"]) for w in windows], [("session", 0), ("weekly", 33)])
+
+    def test_rollout_empty_primary_keeps_session(self):
+        line = json.loads(load("rollout_normal.jsonl").splitlines()[0])
+        limits = line["payload"]["rate_limits"]
+        limits["primary"] = {"used_percent": None, "window_minutes": 300, "resets_at": None}
+        limits["secondary"]["used_percent"] = 33
+        reading = codex.parse_rollout(json.dumps(line), NOW)
+        self.assertEqual([(w["id"], w["percent"]) for w in reading["windows"]], [("session", 0), ("weekly", 33)])
 
     def test_app_server_legacy_non_codex_rejected(self):
         res = {"rateLimits": {"limitId": "codex_bengalfox",
@@ -329,6 +368,25 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(v["offline"])
         self.assertTrue(all(w["offline"] and w["percent"] is None for w in v["windows"]))
         self.assertFalse(v["limit_reached"])
+
+    def test_reset_window_and_empty_primary_remain_a_session_offline(self):
+        full = load("wham_full.json")
+        full["rate_limit"]["secondary_window"]["used_percent"] = 33
+        empty = load("wham_not_started.json")
+        empty["rate_limit"]["primary_window"] = None
+        empty["rate_limit"]["secondary_window"]["used_percent"] = 33
+        f = Fake(responses=[(200, {}, full), (200, {}, empty), (None, {}, None)], cli=None)
+        s = codex.collect({}, f.deps())
+        f.t = full["rate_limit"]["primary_window"]["reset_at"] + 1
+        session, weekly = codex.view(s, f.t)["windows"]
+        self.assertTrue(session["reset_passed"])
+        self.assertIsNone(session["percent"])
+        self.assertEqual(weekly["percent"], 33)
+        codex.collect(s, f.deps())
+        self.assertEqual(codex.view(s, f.t)["windows"][0]["percent"], 0)
+        f.t += codex.MIN_FETCH
+        codex.collect(s, f.deps())
+        self.assertTrue(all(w["offline"] and w["percent"] is None for w in codex.view(s, f.t)["windows"]))
 
     def test_reset_credits(self):
         body = load("wham_not_started.json")

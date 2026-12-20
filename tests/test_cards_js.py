@@ -718,6 +718,42 @@ def qml_expression(source, name):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BarWindowsTest(unittest.TestCase):
+    def selected(self, windows):
+        widget = qml_source("KotaWidget.qml")
+        return run_js(qml_function(widget, "barWindows") + """
+            const critAt = 90;
+            const windows = %s;
+            console.log(JSON.stringify(barWindows({windows}).map(w => [w.id, w.percent])));
+        """ % json.dumps(windows), BAR)
+
+    def test_reset_session_and_noncritical_weekly_show_only_session(self):
+        for session in ({"id": "session", "percent": 0},
+                        {"id": "session", "percent": None, "reset_passed": True}):
+            with self.subTest(session=session):
+                for percent in (33, 89.9):
+                    self.assertEqual(self.selected([session, {"id": "weekly", "percent": percent}]), [["session", 0]])
+
+    def test_reset_session_and_critical_weekly_show_both(self):
+        session = {"id": "session", "percent": None, "reset_passed": True}
+        for percent in (90, 92):
+            self.assertEqual(self.selected([session, {"id": "weekly", "percent": percent}]),
+                             [["session", 0], ["weekly", percent]])
+
+    def test_weekly_only_plan_shows_weekly(self):
+        self.assertEqual(self.selected([{"id": "weekly", "percent": 33}]), [["weekly", 33]])
+
+    def test_unknown_session_does_not_fall_back_to_weekly(self):
+        self.assertEqual(self.selected([{"id": "session", "percent": None},
+                                        {"id": "weekly", "percent": 33}]), [["session", None]])
+
+    def test_offline_reset_session_stays_withheld(self):
+        self.assertEqual(self.selected([{"id": "session", "percent": None, "reset_passed": True, "offline": True},
+                                        {"id": "weekly", "percent": None, "offline": True}]), [["session", None]])
+        self.assertEqual(self.selected([{"id": "weekly", "percent": None, "offline": True}]), [["weekly", None]])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class BarAgentLogoTest(unittest.TestCase):
     """A running agent's account without a logo of its own on the bar gets one."""
 
