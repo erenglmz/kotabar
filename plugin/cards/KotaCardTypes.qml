@@ -22,7 +22,9 @@ QtObject {
         KotaLimitCard {}
     }
     readonly property Component limitChartBody: Component {
-        KotaLimitChartCard {}
+        KotaLimitChartCard {
+            accountChoices: registry.chartAccountChoices
+        }
     }
     readonly property Component agentsBody: Component {
         KotaAgentsCard {}
@@ -132,8 +134,8 @@ QtObject {
             "component": limitChartBody,
             "w": 4,
             "h": 2,
-            // Narrower than three columns the chart has no title, labels or legend, so a line cannot be
-            // told from another; taller than three rows it only gets more empty space
+            // Narrower than three columns the chart has no title or percentage labels;
+            // taller than three rows it only gets more empty space
             "minW": 3,
             "minH": 2,
             "maxW": 4,

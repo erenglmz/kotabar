@@ -1,10 +1,8 @@
 // Adapted from DankMaterialShell Modules/DDash/Weather/WeatherForecastWidget.qml (MIT).
 // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
 import QtQuick
-import QtQuick.Layouts
 import qs.Common
 import qs.DCommon.Widgets
-import qs.Modules.DDash
 import qs.Modules.DDash.Overview
 import "../KotaCards.js" as KotaCards
 
@@ -13,8 +11,8 @@ import "../KotaCards.js" as KotaCards
 // is kotaBar's own log (helper `history --since`), read while a chart card is on screen and every 60 s
 // (KotaWidget.wantHistory). Hover names the values and their measurement times, dragging pans, the wheel zooms, a
 // double click goes back to the range's own view, a click on a line brings it to the front.
-// Steps: under three row units wide only the lines and a short time axis; wider, the % labels and a
-// legend (the accounts' names, the range).
+// Steps: under three row units wide only the lines and a short time axis; wider, the % labels and
+// a title with the selected range and account.
 // The views: 5 hours shows each account's current 5-hour window only (no earlier window's line); 1 week
 // the current weekly window; 1 month from the first measurement kept (at most 30 days back) to now.
 Card {
@@ -22,18 +20,18 @@ Card {
 
     property string widgetId: ""
     property var widgetOptions: ({})
+    property var accountChoices: []
     property bool live: false
     property var kota: null
 
     readonly property bool wide: (widgetOptions.w ?? 2) >= 3
-    readonly property int defaultRangeIndex: Math.max(0, ["5h", "1w", "1m"].indexOf(widgetOptions.range ?? "5h"))
-    property int selectedRange: -1
-    readonly property int rangeIndex: wide && selectedRange >= 0 ? selectedRange : defaultRangeIndex
-    onDefaultRangeIndexChanged: selectedRange = -1
-    readonly property var rangeNames: [I18n.trFor("kotaBar", "5 hours"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
+    readonly property int rangeIndex: Math.max(0, ["5h", "1w", "1m"].indexOf(widgetOptions.range ?? "5h"))
+    readonly property var rangeNames: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1 week"), I18n.trFor("kotaBar", "1 month")]
     readonly property string windowId: rangeIndex === 0 ? "session" : "weekly"
     readonly property bool allAccounts: (widgetOptions.account ?? "all") === "all"
     readonly property var accounts: !kota ? [] : allAccounts ? kota.providers : [kota.limitProviderFor(widgetOptions.account)].filter(p => !!p)
+    readonly property string accountName: allAccounts ? I18n.trFor("kotaBar", "All accounts") : accounts.length > 0 ? accountLabel(accounts[0]) : ""
+    readonly property string headerDetail: [rangeNames[rangeIndex], accountName].filter(Boolean).join(" · ")
     readonly property bool accountMissing: !!kota?.state && !allAccounts && (widgetOptions.account ?? "") !== "" && accounts.length === 0
     readonly property real nowS: (kota ? kota.now : Date.now()) / 1000
     readonly property real maxSpan: kota ? kota.maxHistorySpan : 35 * 86400
@@ -48,6 +46,11 @@ Card {
     function resetView() {
         viewT0 = 0;
         viewT1 = 0;
+    }
+
+    // Use the option labels, which distinguish accounts with identical names.
+    function accountLabel(p) {
+        return accountChoices.find(a => a.value === kota.accountId(p))?.text ?? kota.cardAccountName(p);
     }
 
     // An account's current window reset in epoch seconds, or NaN
@@ -66,7 +69,7 @@ Card {
             points = KotaCards.currentWindowPoints(h, resetOf(p), nowS, rangeIndex === 0 ? 5 * 3600 : 7 * 86400);
         return {
             "id": id,
-            "name": kota.cardAccountName(p),
+            "name": accountLabel(p),
             "color": allAccounts ? kota.accountColor(p) : card.accentColor,
             "points": points
         };
@@ -142,41 +145,18 @@ Card {
     pad: Theme.spacingM
     clipContent: true
 
-    Item {
+    KotaCardHead {
         id: header
         visible: card.wide
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        height: visible ? Theme.buttonHeightS : 0
-
-        KotaCardHead {
-            anchors.left: parent.left
-            anchors.right: ranges.left
-            anchors.rightMargin: Theme.spacingS
-            anchors.verticalCenter: parent.verticalCenter
-            iconName: "show_chart"
-            title: I18n.trFor("kotaBar", "Limit chart")
-            accentColor: card.accentColor
-            contentColor: card.contentColor
-        }
-        // Short range names; the tooltip gives the full one. A month is "1mo": "m" is a minute on the bar.
-        DButtonGroup {
-            id: ranges
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            size: "small"
-            checkEnabled: false
-            model: [I18n.trFor("kotaBar", "5h"), I18n.trFor("kotaBar", "1w"), I18n.trFor("kotaBar", "1mo")].map((text, i) => ({
-                        "text": text,
-                        "tooltip": card.rangeNames[i]
-                    }))
-            currentIndex: card.rangeIndex
-            onSelectionChanged: (index, selected) => {
-                if (selected)
-                    card.selectedRange = index;
-            }
-        }
+        height: visible ? implicitHeight : 0
+        iconName: "show_chart"
+        title: I18n.trFor("kotaBar", "Limit chart")
+        detail: card.headerDetail
+        accentColor: card.accentColor
+        contentColor: card.contentColor
     }
 
     KotaLimitChartView {
@@ -186,8 +166,7 @@ Card {
         anchors.top: header.bottom
         // The title's room: the 100% line must not touch it
         anchors.topMargin: header.visible ? Theme.spacingS : 0
-        anchors.bottom: legend.visible ? legend.top : parent.bottom
-        anchors.bottomMargin: legend.visible ? Theme.spacingXS : 0
+        anchors.bottom: parent.bottom
         visible: card.hasPoints && !card.kota?.limitHistoryFailed
         kota: card.kota
         lines: card.lines
@@ -205,7 +184,7 @@ Card {
     // No line yet: the log is still being read, or holds nothing for this view
     StyledText {
         anchors.top: header.bottom
-        anchors.bottom: legend.top
+        anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         visible: !view.visible
@@ -221,57 +200,5 @@ Card {
         }
         font.pixelSize: Theme.fontSizeSmall
         color: card.mutedColor
-    }
-
-    // Wide cards identify each line by its account color.
-    Item {
-        id: legend
-        visible: card.wide && view.visible
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: visible ? legendRow.implicitHeight : 0
-
-        RowLayout {
-            id: legendRow
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Math.min(Theme.spacingM, width / Math.max(1, card.lines.length * 2))
-            Repeater {
-                model: card.lines
-                RowLayout {
-                    required property var modelData
-                    readonly property real share: legendRow.width / Math.max(1, card.lines.length)
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.maximumWidth: implicitWidth
-                    spacing: Theme.spacingXS
-                    Rectangle {
-                        visible: parent.share >= Theme.spacingS + Theme.spacingXS + Theme.fontSizeSmall + legendRow.spacing
-                        Layout.preferredWidth: Theme.spacingS
-                        Layout.preferredHeight: Theme.spacingS
-                        radius: Theme.fullRadius(width, height)
-                        color: modelData.color
-                    }
-                    StyledText {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: modelData.name
-                        font.pixelSize: Theme.fontSizeSmall
-                        font.weight: card.focusId === modelData.id ? Theme.fontWeightBold : Theme.fontWeightMedium
-                        color: card.contentColor
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-            // Takes the leftover width, so the entries sit next to each other at the left, evenly spaced
-            Item {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.preferredWidth: 0
-            }
-        }
     }
 }

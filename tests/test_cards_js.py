@@ -116,7 +116,7 @@ class CardsLayoutTest(unittest.TestCase):
 
     def test_sizes_that_only_leave_a_card_empty_or_unreadable_are_not_allowed(self):
         # Each bound below removed sizes that looked broken on screen: wider Limit cards show the same
-        # rows with longer bars, a chart under three columns has no title or legend, a list of agents
+        # rows with longer bars, a chart under three columns has no title or percentage labels, a list of agents
         # floats in an empty card, and a streak in three columns fills half of it.
         bounds = {t["type"]: (t["minW"], t["minH"], t["maxW"], t["maxH"]) for t in card_types()}
         self.assertEqual(bounds["limit"], (1, 1, 3, 2))
@@ -922,6 +922,46 @@ class ChartCurrentWindowTest(unittest.TestCase):
     def test_both_window_ranges_filter_per_account(self):
         self.assertIn("if (rangeIndex < 2)\n            points = KotaCards.currentWindowPoints(h, resetOf(p),",
                       qml_source("cards", "KotaLimitChartCard.qml"))
+
+    def test_range_and_account_settings_determine_the_window_and_header(self):
+        card = qml_source("cards", "KotaLimitChartCard.qml")
+        names = ("rangeIndex", "windowId", "rangeNames", "allAccounts", "accounts", "accountName", "headerDetail")
+        bindings = "\n".join(f"const {name} = {qml_expression(card, name)};" for name in names)
+        result = run_js(TR_STUB + qml_function(card, "accountLabel") + """
+            const providers = [{id: "claude", name: "Claude"}, {id: "codex", name: "Codex"},
+                {id: "other", name: "Claude"}];
+            const accountChoices = [{value: "all", text: "All accounts"},
+                {value: "claude", text: "Claude"}, {value: "other", text: "Claude (2)"}];
+            const kota = {
+                providers,
+                limitProviderFor: id => id ? providers.find(p => p.id === id) : providers[0],
+                accountId: p => p.id,
+                cardAccountName: p => p.name
+            };
+            function header(widgetOptions) {
+                %s
+                return [rangeIndex, windowId, headerDetail];
+            }
+            console.log(JSON.stringify([
+                header({}),
+                header({range: "5h", account: "claude", w: 3}),
+                header({range: "1w", account: "codex", w: 3}),
+                header({range: "1m", account: "claude", w: 4}),
+                header({range: "1w", account: "all", w: 2}),
+                header({range: "invalid", account: ""}),
+                header({range: "1m", account: "removed"}),
+                header({range: "5h", account: "other"})
+            ]));
+        """ % bindings)
+        self.assertEqual(result, [[0, "session", "5h · All accounts"],
+                                  [0, "session", "5h · Claude"],
+                                  [1, "weekly", "1 week · Codex"],
+                                  [2, "weekly", "1 month · Claude"],
+                                  [1, "weekly", "1 week · All accounts"],
+                                  [0, "session", "5h · Claude"],
+                                  [2, "weekly", "1 month"],
+                                  [0, "session", "5h · Claude (2)"]])
+        self.assertIn("accountChoices: registry.chartAccountChoices", qml_source("cards", "KotaCardTypes.qml"))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

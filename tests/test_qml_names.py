@@ -161,6 +161,30 @@ class QmlTextTests(unittest.TestCase):
         agent_card = next(block for _, block in object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
         self.assertRegex(agent_card, r'text: I18n\.trFor\("kotaBar", "Agents"\)\s*\n')
 
+    def test_limit_chart_uses_the_header_row_and_the_full_plot_area(self):
+        lines = self.lines_of("KotaLimitChartCard")
+        source = "\n".join(lines)
+        for removed in ("DButtonGroup", "selectedRange", "defaultRangeIndex", "legend"):
+            self.assertNotIn(removed, source)
+        _, header = next(object_blocks(lines, "KotaCardHead"))
+        self.assertIn("anchors.top: parent.top", header)
+        self.assertIn("height: visible ? implicitHeight : 0", header)
+        self.assertIn("detail: card.headerDetail", header)
+        _, plot = next(object_blocks(lines, "KotaLimitChartView"))
+        self.assertIn("anchors.top: header.bottom", plot)
+        self.assertIn("anchors.bottom: parent.bottom", plot)
+        _, empty = next(object_blocks(lines, "StyledText"))
+        self.assertIn("anchors.bottom: parent.bottom", empty)
+        head = self.lines_of("KotaCardHead")
+        detail = next(block for _, block in object_blocks(head, "StyledText") if "id: detailLabel" in block)
+        self.assertIn('property string detail: ""', "\n".join(head))
+        self.assertIn('visible: head.showTitle && head.detail !== ""', detail)
+        self.assertIn("color: Theme.surfaceVariantText", detail)
+        self.assertIn("wrapMode: Text.NoWrap", detail)
+        chart = "\n".join(self.lines_of("KotaLimitChartView"))
+        self.assertIn("reading.modelData.line.name", chart)
+        self.assertIn("color: reading.modelData.line.color", chart)
+
     def test_token_total_reserves_space_for_its_title_and_period(self):
         source = "\n".join(self.lines_of("KotaUsageTotalCard"))
         self.assertIn("showIcon: card.wide", source)

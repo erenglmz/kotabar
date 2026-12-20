@@ -82,12 +82,12 @@ class TranslationTest(unittest.TestCase):
             calls = len(CALL.findall(source))
             self.assertEqual(len(STRING.findall(source)), calls, path.name)
 
-    def test_range_buttons_do_not_read_as_other_units(self):
-        # "1h" is an hour to a Turkish reader, not a week (hafta); a month's "1a" reads as a minute's "dk"
-        # neighbour at best. The chart's buttons name the unit with its own letters, apart from the number.
+    def test_chart_range_labels_and_removed_button_translations(self):
         entries = table()
-        names = {key: entries[key][key] for key in ("5h", "1w", "1mo")}
-        self.assertEqual(names, {"5h": "5 sa", "1w": "1 hf", "1mo": "1 ay"})
+        names = {key: entries[key][key] for key in ("5h", "5 hours", "1 week", "1 month")}
+        self.assertEqual(names, {"5h": "5 sa", "5 hours": "5 saat", "1 week": "1 hafta", "1 month": "1 ay"})
+        self.assertNotIn("1w", entries)
+        self.assertNotIn("1mo", entries)
 
     def test_no_untranslated_literal_text(self):
         found = []

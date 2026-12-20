@@ -8,7 +8,7 @@ import qs.DCommon.Widgets
 // theme colors). Honest about gaps: a line is only drawn between two measurements of the same window
 // that are close in time, or that hold the same value (inside a window usage only grows, so an equal
 // reading means it held). Anything else stays empty. The old pace diagonal is gone.
-// `fullAxis` false hides the y labels on the chart card's 2×2 step.
+// `fullAxis` false hides the y labels in the compact view.
 Item {
     id: chart
 
