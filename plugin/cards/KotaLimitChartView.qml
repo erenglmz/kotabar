@@ -281,20 +281,20 @@ Item {
         }
     }
 
-    // Each tooltip row shows its own measurement time and source.
+    // Each tooltip row shows its own measurement time.
     StyledRect {
         id: tip
         readonly property real at: chart.timeAt(area.mouseX)
         readonly property var readings: cursorLine.visible ? chart.lines.map(line => ({
             line: line,
             point: chart.pointAt(line.points, at)
-        })).filter(reading => reading.point !== null) : []
+        })).filter(reading => reading.point !== null).sort((a, b) => Number(b.line.id === chart.hoverId) - Number(a.line.id === chart.hoverId)) : []
         readonly property real contentRoom: chart.height - y - Theme.spacingXS * 2
         readonly property real rowHeight: boldProbe.implicitHeight + moreReadings.implicitHeight
         readonly property real rowStep: rowHeight + tipCol.spacing
-        readonly property bool allFit: readings.length * rowStep - tipCol.spacing <= contentRoom
+        readonly property bool allFit: readings.length <= 3 && readings.length * rowStep - tipCol.spacing <= contentRoom
         readonly property int shownCount: allFit ? readings.length
-            : Math.max(0, Math.floor((contentRoom - moreReadings.implicitHeight) / rowStep))
+            : Math.min(3, Math.max(0, Math.floor((contentRoom - moreReadings.implicitHeight) / rowStep)))
         readonly property int hiddenCount: readings.length - shownCount
         visible: readings.length > 0 && (allFit || contentRoom >= moreReadings.implicitHeight)
         x: Math.max(0, Math.min(chart.width - width, chart.axisWidth + area.mouseX + Theme.spacingS))
@@ -352,8 +352,7 @@ Item {
                     StyledText {
                         width: Math.min(implicitWidth, reading.maxWidth)
                         height: moreReadings.implicitHeight
-                        text: [new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm"),
-                            chart.kota?.sourceName(reading.pt[3]) ?? reading.pt[3]].filter(Boolean).join(" · ")
+                        text: new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm")
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: Theme.fontWeight
                         color: Theme.tooltipText

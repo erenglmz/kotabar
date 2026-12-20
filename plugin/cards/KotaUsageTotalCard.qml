@@ -16,9 +16,9 @@ Card {
     property bool live: false
     property var kota: null
 
-    readonly property bool wide: width >= DashMetrics.gridRowUnit * 2
-    readonly property bool tall: height >= DashMetrics.gridRowUnit * 2
-    readonly property bool showTrend: wide && tall && total.value !== null
+    readonly property bool wide: (widgetOptions.w ?? 1) >= 2
+    readonly property bool tall: (widgetOptions.h ?? 1) >= 2
+    readonly property bool showTrend: tall && total.value !== null
     readonly property string period: widgetOptions.period ?? "current"
     readonly property real start: period === "today" ? kota?.usageToday ?? NaN
         : period === "week" ? (kota?.usageToday ?? NaN) - 6 : UsageData.dayNumber(kota?.currentUsagePage?.start)
@@ -32,7 +32,7 @@ Card {
     readonly property var total: UsageData.totals(days)
     readonly property bool lowerBound: total.partial || kota?.claudeGrid?.complete === false
     readonly property var difference: {
-        if (!wide || total.value === null || lowerBound)
+        if (!wide || !tall || total.value === null || lowerBound)
             return null;
         const previous = UsageData.totals(UsageData.windowCells(kota.usageDays, start - days.length, start));
         return previous.value === null || previous.partial ? null : total.value - previous.value;
@@ -40,24 +40,24 @@ Card {
     readonly property string periodLabel: {
         switch (period) {
         case "today":
-            return I18n.trFor("kotaBar", "Tokens today");
+            return I18n.trFor("kotaBar", "Today");
         case "week":
-            return I18n.trFor("kotaBar", "Tokens in the last 7 days");
+            return I18n.trFor("kotaBar", "Last 7 days");
         default:
-            return I18n.trFor("kotaBar", "Tokens this period");
+            return (kota?.claudeGrid && kota.claudeGrid.renewal_source !== "resubscribed" ? "~" : "") + I18n.trFor("kotaBar", "This period");
         }
     }
 
     tone: widgetOptions.tone ?? ""
     clipContent: true
 
-    // The icon and, where there is room, the title; the figure sits at the bottom left as in Dux's MetricCard
+    // Give the title the full width on single-column cards.
     KotaCardHead {
         id: head
         width: parent.width
         iconName: "functions"
-        title: card.periodLabel
-        showTitle: card.wide
+        title: I18n.trFor("kotaBar", "Token total")
+        showIcon: card.wide
         accentColor: card.accentColor
         contentColor: card.contentColor
     }
@@ -71,25 +71,26 @@ Card {
 
         StyledText {
             width: parent.width
+            height: card.tall ? implicitHeight : Math.max(0, parent.parent.height - head.height - periodText.implicitHeight - Theme.spacingXXS * 2)
             text: card.total.value === null ? I18n.trFor("kotaBar", "No data")
                 : (card.lowerBound ? "≥" : "") + card.kota.compactTokens(card.total.value, 1, card.lowerBound)
             font.pixelSize: card.total.value === null ? Theme.fontSizeMedium
-                : card.showTrend ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
+                : card.tall && card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium
-            fontSizeMode: Text.HorizontalFit
+            fontSizeMode: card.tall ? Text.HorizontalFit : Text.Fit
             minimumPixelSize: Theme.fontSizeSmall
             wrapMode: Text.NoWrap
-            elide: Text.ElideRight
+            elide: Text.ElideNone
             color: card.total.value === null ? card.mutedColor : card.contentColor
         }
-        // Where the title is only the icon, the period is said under the figure
+        // Period information is separate from the card name at every size.
         StyledText {
+            id: periodText
             width: parent.width
-            visible: !card.wide
             text: card.periodLabel
             font.pixelSize: Theme.fontSizeSmall
-            wrapMode: Text.NoWrap
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
             color: card.mutedColor
         }
         StyledText {
@@ -102,8 +103,8 @@ Card {
                 return I18n.trFor("kotaBar", "%1 vs previous").arg(sign + card.kota.compactTokens(Math.abs(card.difference), 1));
             }
             font.pixelSize: Theme.fontSizeSmall
-            wrapMode: Text.NoWrap
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
             color: card.mutedColor
         }
     }

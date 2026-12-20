@@ -32,14 +32,14 @@ Card {
         id: plain
         anchors.fill: parent
         anchors.margins: Theme.spacingM
-        visible: (!card.wide || !card.tall) && !(card.wide && card.idle)
+        visible: !card.wide || !card.tall || card.idle
 
         KotaCardHead {
             id: head
             width: parent.width
             iconName: "smart_toy"
             title: I18n.trFor("kotaBar", "Agents")
-            showTitle: card.wide
+            showIcon: card.wide
             accentColor: card.accentColor
             contentColor: card.contentColor
         }
@@ -62,15 +62,6 @@ Card {
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 color: card.running.length ? card.contentColor : card.mutedColor
-            }
-            StyledText {
-                width: parent.width
-                // Counts the running agents above it: "1 agent", "0 agents", "1+4 agents"
-                text: card.ready && card.running.length === 1 ? I18n.trFor("kotaBar", "agent") : I18n.trFor("kotaBar", "agents")
-                font.pixelSize: Theme.fontSizeSmall
-                wrapMode: Text.NoWrap
-                elide: Text.ElideRight
-                color: card.mutedColor
             }
             StyledText {
                 width: parent.width
@@ -138,6 +129,7 @@ Card {
     KotaEmptyState {
         anchors.fill: parent
         anchors.margins: Theme.spacingM
+        anchors.topMargin: head.height + Theme.spacingM + Theme.spacingS
         visible: card.wide && card.idle
         face: "(-_-) zzz"
         iconName: "smart_toy"

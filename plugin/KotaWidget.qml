@@ -145,22 +145,6 @@ PluginComponent {
         return n === 1 ? I18n.trFor("kotaBar", "%1 token").arg(value) : I18n.trFor("kotaBar", "%1 tokens").arg(value);
     }
 
-    // Where a value was read, in the README's words; an unknown source keeps the helper's name
-    function sourceName(src) {
-        switch (src) {
-        case "api":
-            return I18n.trFor("kotaBar", "API");
-        case "statusline":
-            return I18n.trFor("kotaBar", "status line");
-        case "rollout":
-            return I18n.trFor("kotaBar", "session log");
-        case "app-server":
-            return I18n.trFor("kotaBar", "app server");
-        default:
-            return src || "";
-        }
-    }
-
     // A plan id as a name ("max" → "Max"); the plan itself is a product name and is not translated
     function planName(plan) {
         return KotaBar.planName(plan);
@@ -382,7 +366,7 @@ PluginComponent {
         if (!w || w.percent === null || w.percent === undefined)
             return Theme.surfaceVariantText;
         // Staleness is per window: a provider can be fresh while one of its windows is old
-        if (w.stale === undefined ? (p && p.stale) : w.stale)
+        if (windowStale(w, p))
             return Theme.surfaceVariantText;
         if ((p && p.limit_reached && w.percent >= 95) || w.percent >= critAt)
             return Theme.error;
@@ -431,28 +415,50 @@ PluginComponent {
         return t.toDateString() === new Date(now).toDateString() ? hm : I18n.locale().dayName(t.getDay(), Locale.ShortFormat) + " " + hm;
     }
 
+    function windowStale(w, p) {
+        return w.stale === undefined ? !!p?.stale : w.stale;
+    }
+
     function ageText(p) {
         return p ? agoText(p.measured_at, p.stale) : "";
     }
 
-    // The reading age is only shown after 10 min; no text for a fresh value
+    // Fresh readings need no age on the card surface; stale readings always have a label.
     readonly property int ageShowMinutes: 10
 
     function agoText(measuredAt, stale) {
         const t = Date.parse(measuredAt || "");
-        if (isNaN(t))
+        if (!stale && (isNaN(t) || (now - t) / 60000 < ageShowMinutes))
             return "";
-        const m = (now - t) / 60000;
-        if (m < ageShowMinutes)
-            return "";
-        let s;
-        if (m < 60)
-            s = I18n.trFor("kotaBar", "%1 min ago").arg(Math.round(m));
-        else if (m < 1440)
-            s = I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
-        else
-            s = I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
-        return stale ? I18n.trFor("kotaBar", "last known · %1").arg(s) : s;
+        const age = measuredAgo(measuredAt);
+        return stale ? (age ? I18n.trFor("kotaBar", "last known · %1").arg(age)
+            : I18n.trFor("kotaBar", "stale")) : age;
+    }
+
+    // The tooltip always includes the measurement age, even for a fresh value.
+    function windowTip(w, p) {
+        let value;
+        if (w.offline)
+            value = I18n.trFor("kotaBar", "Offline");
+        else if (w.reset_passed)
+            value = I18n.trFor("kotaBar", "Reset · waiting for a new value");
+        else {
+            const age = measuredAgo(w.measured_at || p?.measured_at);
+            const stale = windowStale(w, p);
+            const pct = typeof w.percent === "number" ? pctText(w.percent) : "—";
+            value = [pct, stale ? I18n.trFor("kotaBar", "stale") : "", age].filter(Boolean).join(" · ");
+        }
+        return windowLabel(w) + ": " + value;
+    }
+
+    function limitTip(p, windows) {
+        const lines = windows.slice(0, 3).map(w => windowTip(w, p));
+        if (windows.length > 3)
+            lines.push(I18n.trFor("kotaBar", "+%1").arg(windows.length - 3));
+        const error = p.limit_reached ? I18n.trFor("kotaBar", "Limit reached") : shortErrorText(p);
+        if (error && !windows.some(w => w.offline))
+            lines.push(error);
+        return [I18n.trFor("kotaBar", "Limits") + " · " + cardAccountName(p)].concat(lines).filter(Boolean).join("\n");
     }
 
     function windowLabel(w) {
@@ -487,7 +493,7 @@ PluginComponent {
             return I18n.trFor("kotaBar", "Reset · waiting for a new value");
         // If the provider is fresh but this window is old (e.g. a model-specific weekly that only the
         // API returns), the age is shown on the window itself
-        const own = w.stale && !(p && p.stale) ? agoText(w.measured_at, true) : "";
+        const own = windowStale(w, p) && !p?.stale ? agoText(w.measured_at, true) : "";
         let s;
         if (w.not_started)
             s = I18n.trFor("kotaBar", "Not used · the %1 window starts on first use").arg(spanName(w));
@@ -526,7 +532,7 @@ PluginComponent {
         }
     }
 
-    // The same errors in a few words, for small cards; the full text goes in their tooltip
+    // Short errors for small cards and tooltips.
     function shortErrorText(p) {
         const e = p ? p.error : null;
         if (!e)
@@ -562,10 +568,11 @@ PluginComponent {
     component Pct: NumericText {
         id: pct
         property int value: -1
+        property bool estimated: false
         property color baseColor: Theme.widgetTextColor
         property int _prev: -1
 
-        text: value < 0 ? "—" : root.pctText(value)
+        text: value < 0 ? "—" : (estimated ? "~" : "") + root.pctText(value)
         color: baseColor
 
         StyledText {
@@ -713,6 +720,7 @@ PluginComponent {
                             Pct {
                                 visible: !cell.countdown
                                 value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
+                                estimated: !!cell.win?.reset_passed && !cell.win?.offline
                                 baseColor: root.levelColor(group.prov, cell.win, Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
@@ -725,6 +733,17 @@ PluginComponent {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                         }
+                    }
+                    HoverHandler {
+                        onHoveredChanged: hovered ? groupTip.schedule() : groupTip.dismiss()
+                    }
+                    DTooltipHost {
+                        id: groupTip
+                        target: group
+                        multiline: true
+                        side: ""
+                        enabled: !root.interactionActive
+                        text: group.prov ? root.limitTip(group.prov, group.wins) : ""
                     }
                 }
             }
@@ -804,6 +823,7 @@ PluginComponent {
                             Pct {
                                 visible: !vcell.countdown
                                 value: vcell.win && vcell.win.percent !== null && vcell.win.percent !== undefined ? Math.round(vcell.win.percent) : -1
+                                estimated: !!vcell.win?.reset_passed && !vcell.win?.offline
                                 baseColor: root.levelColor(vgroup.prov, vcell.win, Theme.widgetTextColor)
                                 font.pixelSize: root.textSize
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -820,6 +840,17 @@ PluginComponent {
                                 }
                             }
                         }
+                    }
+                    HoverHandler {
+                        onHoveredChanged: hovered ? vgroupTip.schedule() : vgroupTip.dismiss()
+                    }
+                    DTooltipHost {
+                        id: vgroupTip
+                        target: vgroup
+                        multiline: true
+                        side: ""
+                        enabled: !root.interactionActive
+                        text: vgroup.prov ? root.limitTip(vgroup.prov, vgroup.wins) : ""
                     }
                 }
             }
@@ -1029,7 +1060,7 @@ PluginComponent {
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 StyledText {
-                    text: I18n.trFor("kotaBar", "Agents") + (root.agRunning > 0 ? "  ·  " + I18n.trFor("kotaBar", "%1 running").arg(root.agRunning) : "")
+                    text: I18n.trFor("kotaBar", "Agents")
                     font.pixelSize: Theme.fontSizeMedium
                     font.weight: Theme.fontWeightMedium
                     color: Theme.surfaceText

@@ -11,7 +11,7 @@ import "../KotaCards.js" as KotaCards
 // Limit chart card: the measured window percentages over time, of one account or of every account
 // (each in its own color), over the range picked in the options (5 hours, 1 week, 1 month). The history
 // is kotaBar's own log (helper `history --since`), read while a chart card is on screen and every 60 s
-// (KotaWidget.wantHistory). Hover names the values and their source, dragging pans, the wheel zooms, a
+// (KotaWidget.wantHistory). Hover names the values and their measurement times, dragging pans, the wheel zooms, a
 // double click goes back to the range's own view, a click on a line brings it to the front.
 // Steps: under three row units wide only the lines and a short time axis; wider, the % labels and a
 // legend (the accounts' names, the range).
@@ -156,8 +156,7 @@ Card {
             anchors.rightMargin: Theme.spacingS
             anchors.verticalCenter: parent.verticalCenter
             iconName: "show_chart"
-            // One account: its name says whose lines these are (every account's lines are named in the legend)
-            title: card.rangeNames[card.rangeIndex] + (!card.allAccounts && card.accounts.length === 1 ? " · " + card.lines[0].name : "")
+            title: I18n.trFor("kotaBar", "Limit chart")
             accentColor: card.accentColor
             contentColor: card.contentColor
         }

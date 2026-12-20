@@ -14,18 +14,6 @@
     "%1 tokens": {
         "%1 tokens": "%1 token"
     },
-    "API": {
-        "API": "API"
-    },
-    "status line": {
-        "status line": "durum satırı"
-    },
-    "session log": {
-        "session log": "oturum kaydı"
-    },
-    "app server": {
-        "app server": "uygulama sunucusu"
-    },
     "%1 s": {
         "%1 s": "%1 sn"
     },
@@ -155,12 +143,6 @@
     "Agent canvas": {
         "Agent canvas": "Agent alanı"
     },
-    "agent": {
-        "agent": "agent"
-    },
-    "agents": {
-        "agents": "agent"
-    },
     "%1 agent": {
         "%1 agent": "%1 agent"
     },
@@ -169,9 +151,6 @@
     },
     "%1 + %2": {
         "%1 + %2": "%1 + %2"
-    },
-    "%1 running": {
-        "%1 running": "%1 çalışıyor"
     },
     "Recently finished": {
         "Recently finished": "Yeni bitenler"
@@ -479,23 +458,11 @@
     "Last 7 days": {
         "Last 7 days": "Son 7 gün"
     },
-    "Tokens today": {
-        "Tokens today": "Bugünkü token"
-    },
-    "Tokens in the last 7 days": {
-        "Tokens in the last 7 days": "Son 7 günün token'ı"
-    },
-    "Tokens this period": {
-        "Tokens this period": "Bu dönemin token'ı"
-    },
     "%1 vs previous": {
         "%1 vs previous": "Önceki aralığa göre %1"
     },
     "Usage streak": {
         "Usage streak": "Kullanım serisi"
-    },
-    "Day streak": {
-        "Day streak": "Günlük seri"
     },
     "Longest streak: %1": {
         "Longest streak: %1": "En uzun seri: %1"
@@ -526,5 +493,8 @@
     },
     "History could not be read": {
         "History could not be read": "Geçmiş okunamadı"
+    },
+    "Days": {
+        "Days": "Gün"
     }
 }

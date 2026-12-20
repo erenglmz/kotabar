@@ -25,7 +25,6 @@ Card {
         ? UsageData.windowCells(kota.usageDays, kota.usageToday - 13, kota.usageToday + 1) : []
     readonly property bool hasRecentDays: recentDays.some(cell => cell?.state === "used" || UsageData.isIdle(cell))
     readonly property string noData: I18n.trFor("kotaBar", "No data")
-    readonly property string streakLabel: I18n.trFor("kotaBar", "Day streak")
     // While the first scan of the logs runs, older days may still add to these: shown as at least.
     readonly property string atLeast: kota?.claudeGrid?.complete === false ? "≥" : ""
     // Days of the period with no log are unknown, so the active day count is a lower bound too
@@ -40,8 +39,8 @@ Card {
     KotaCardHead {
         width: parent.width
         iconName: "local_fire_department"
-        title: card.streakLabel
-        showTitle: card.wide
+        title: I18n.trFor("kotaBar", "Usage streak")
+        showIcon: card.wide
         accentColor: card.accentColor
         contentColor: card.contentColor
     }
@@ -63,11 +62,11 @@ Card {
             elide: Text.ElideRight
             color: UsageData.isCount(card.streak?.current) ? card.contentColor : card.mutedColor
         }
-        // Where the title is only the icon, the unit is said under the figure
+        // The unit of the streak is days.
         StyledText {
             width: parent.width
-            visible: !card.wide
-            text: card.streakLabel
+            text: I18n.trFor("kotaBar", "Days")
+            visible: !card.wide && UsageData.isCount(card.streak?.current)
             font.pixelSize: Theme.fontSizeSmall
             wrapMode: Text.NoWrap
             elide: Text.ElideRight

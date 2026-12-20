@@ -124,6 +124,54 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("size: Theme.iconSizeMedium", head)
         self.assertIn("font.weight: Theme.fontWeightMedium", head)
 
+    def test_card_titles_match_the_add_menu(self):
+        registry = "\n".join(self.lines_of("KotaCardTypes"))
+        components = dict(re.findall(r"property Component (\w+): Component \{\s*(\w+) \{", registry))
+        definitions = re.findall(r'"type": "([^"]+)",\s*"text": I18n\.trFor\("kotaBar", "([^"]+)"\),\s*"icon": "[^"]+",\s*"component": (\w+)', registry)
+        self.assertEqual(len(definitions), len(components))
+        for kind, name, component in definitions:
+            with self.subTest(kind=kind):
+                source = "\n".join(self.lines_of(components[component]))
+                if kind == "limit":
+                    self.assertIn(f'property string cardTitle: I18n.trFor("kotaBar", "{name}")', source)
+                    self.assertIn("text: line.header ? card.cardTitle : card.accountName", source)
+                else:
+                    self.assertIn(f'title: I18n.trFor("kotaBar", "{name}")', source)
+        with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
+            widget = fh.read()
+        agent_card = next(block for _, block in object_blocks(widget.splitlines(), "component AgentCard: StyledRect"))
+        self.assertRegex(agent_card, r'text: I18n\.trFor\("kotaBar", "Agents"\)\s*\n')
+
+    def test_token_total_reserves_space_for_its_title_and_period(self):
+        source = "\n".join(self.lines_of("KotaUsageTotalCard"))
+        self.assertIn("showIcon: card.wide", source)
+        self.assertIn("readonly property bool showTrend: tall", source)
+        texts = list(object_blocks(source.splitlines(), "StyledText"))
+        period = next(block for _, block in texts if "text: card.periodLabel" in block)
+        value = next(block for _, block in texts if "text: card.total.value" in block)
+        self.assertIn("wrapMode: Text.WordWrap", period)
+        self.assertIn("elide: Text.ElideNone", period)
+        self.assertIn("head.height - periodText.implicitHeight", value)
+        self.assertIn("Text.Fit", value)
+        self.assertIn("elide: Text.ElideNone", value)
+        registry = "\n".join(self.lines_of("KotaCardTypes"))
+        definition = registry.split('"type": "usage-total"')[1].split('"type": "usage-streak"')[0]
+        self.assertIn('"minW": 1', definition)
+        self.assertIn('"minH": 1', definition)
+        self.assertIn('"maxW": 2', definition)
+        self.assertIn('"maxH": 2', definition)
+
+    def test_limit_tooltips_never_display_source_names(self):
+        with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
+            widget = fh.read()
+        self.assertNotIn("sourceName(", widget)
+        self.assertIn("root.limitTip(group.prov, group.wins)", widget)
+        self.assertIn("root.limitTip(vgroup.prov, vgroup.wins)", widget)
+        self.assertIn('estimated ? "~" : ""', widget)
+        self.assertIn("kota.limitTip(provider, windows)", "\n".join(self.lines_of("KotaLimitCard")))
+        chart = "\n".join(self.lines_of("KotaLimitChartView"))
+        self.assertNotIn("reading.pt[3]", chart)
+
     def test_the_edit_controls_add_button_has_our_own_turkish(self):
         # Dux's own "Add widget" has no Turkish: the panel binds the button's label to ours
         with open(os.path.join(PLUGIN, "KotaPanel.qml"), encoding="utf-8") as fh:

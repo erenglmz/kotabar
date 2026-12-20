@@ -14,8 +14,7 @@ import qs.Modules.Sysmon
 //   2×2          each ring also shows its reset ("2 h 10 min → 14:30") under it
 //   3+ wide      bars instead of rings: one row per window (name, %, bar, reset), extra windows
 //                (weekly:<model>) included, as Dux's SystemMonitorCard draws its meters
-// A stale value is grey (KotaWidget.levelColor); every value's source and measurement time are in the
-// card's tooltip, and on the bars step in its footer.
+// A stale value is grey (KotaWidget.levelColor); its measurement age is in the card's tooltip.
 Card {
     id: card
 
@@ -49,19 +48,10 @@ Card {
         return list.slice(0, twoRings ? 2 : 1);
     }
     readonly property string accountName: kota ? kota.cardAccountName(provider) : ""
+    readonly property string cardTitle: I18n.trFor("kotaBar", "Limits")
+    Accessible.name: cardTitle
 
-    // Every window's value with its source and measurement time; the error, when there is one
-    readonly property string tipText: {
-        if (!kota || !provider)
-            return "";
-        const lines = windows.map(w => {
-            const pct = w.percent === null || w.percent === undefined ? "—" : kota.pctText(w.percent);
-            const src = [kota.sourceName(w.source), kota.measuredAgo(w.measured_at || provider.measured_at)].filter(x => x).join(", ");
-            return kota.windowLabel(w) + ": " + pct + (src ? " · " + src : "") + (w.stale ? " · " + I18n.trFor("kotaBar", "stale") : "");
-        });
-        const err = kota.errorText(provider);
-        return [accountName].concat(lines).concat(err ? [err] : []).join("\n");
-    }
+    readonly property string tipText: kota && provider && hasWindows ? kota.limitTip(provider, windows) : ""
     // Why there are no values, in full: the empty state's title may be shortened or cut
     readonly property string emptyReason: {
         if (!kota || !kota.state)
@@ -72,21 +62,6 @@ Card {
             return I18n.trFor("kotaBar", "No Claude or Codex login found");
         return kota.errorText(provider) || "—";
     }
-    // The footer of the bars step: each source once with its age
-    readonly property string sourceText: {
-        if (!kota || !provider)
-            return "";
-        const parts = [];
-        for (const w of windows) {
-            if (!w.source)
-                continue;
-            const s = kota.sourceName(w.source) + (w.measured_at ? ", " + kota.measuredAgo(w.measured_at) : "");
-            if (parts.indexOf(s) < 0)
-                parts.push(s);
-        }
-        return parts.join("; ");
-    }
-
     function shortLabel(w) {
         if (!w)
             return "";
@@ -146,12 +121,37 @@ Card {
         StyledText {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, Math.max(0, line.maxWidth - lineLogo.width - line.spacing))
-            text: card.accountName
+            text: line.header ? card.cardTitle : card.accountName
             font.pixelSize: line.fontSize
             font.weight: Theme.fontWeightMedium
             color: card.contentColor
             wrapMode: Text.NoWrap
             elide: Text.ElideRight
+        }
+    }
+
+    component AccountCaption: Row {
+        id: caption
+        spacing: Theme.spacingXS
+
+        DIcon {
+            id: reached
+            visible: !!card.provider?.limit_reached
+            name: "block"
+            size: Theme.iconSizeSmall
+            color: Theme.error
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        StyledText {
+            width: Math.max(0, caption.width - (reached.visible ? reached.width + caption.spacing : 0))
+            text: [card.accountName, card.barsShown && card.kota ? card.kota.planName(card.provider?.plan) : "",
+                card.kota ? card.kota.ageText(card.provider) : ""].filter(Boolean).join(" · ")
+            font.pixelSize: Theme.fontSizeSmall
+            color: card.provider?.stale ? Theme.warning : card.mutedColor
+            horizontalAlignment: Text.AlignRight
+            wrapMode: Text.NoWrap
+            elide: Text.ElideLeft
+            anchors.verticalCenter: parent.verticalCenter
         }
     }
 
@@ -277,10 +277,19 @@ Card {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             width: pairWide.ringSize > 0 ? pairWide.width - pairWide.ringsWidth - Theme.spacingM : pairWide.width
-            spacing: Theme.spacingXS
+            spacing: Theme.spacingXXS
 
             AccountLine {
                 maxWidth: sideHead.width
+                header: true
+            }
+            StyledText {
+                width: parent.width
+                text: card.accountName
+                font.pixelSize: Theme.fontSizeSmall
+                color: card.mutedColor
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
             }
             Repeater {
                 model: pairWide.visible ? card.ringWindows : []
@@ -323,11 +332,23 @@ Card {
         readonly property real cellRoom: (height - tallName.height - Theme.spacingS - Theme.spacingS * (count - 1)) / count
         readonly property real ringSize: Math.max(0, Math.min(width, cellRoom - smallProbe.implicitHeight - Theme.spacingXXS))
 
-        AccountLine {
+        Column {
             id: tallName
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            maxWidth: pairTall.width
+            width: parent.width
+            spacing: Theme.spacingXXS
+
+            AccountLine {
+                maxWidth: parent.width
+                header: true
+            }
+            StyledText {
+                width: parent.width
+                text: card.accountName
+                font.pixelSize: Theme.fontSizeSmall
+                color: card.contentColor
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
+            }
         }
         Column {
             anchors.top: tallName.bottom
@@ -366,28 +387,13 @@ Card {
             AccountLine {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                maxWidth: parent.width - (bigAge.visible ? bigAge.width + Theme.spacingS
-                    : bigAgeText.visible ? bigAgeText.width + Theme.spacingS : 0)
+                maxWidth: parent.width / 2
                 header: true
             }
-            DIcon {
-                id: bigAge
-                readonly property bool reached: !!(card.provider && card.provider.limit_reached)
-                visible: reached
+            AccountCaption {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                name: "block"
-                size: Theme.iconSizeSmall
-                color: Theme.error
-            }
-            StyledText {
-                id: bigAgeText
-                visible: !bigAge.reached && text !== ""
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                text: card.kota ? card.kota.ageText(card.provider) : ""
-                font.pixelSize: Theme.fontSizeSmall
-                color: card.provider && card.provider.stale ? Theme.warning : card.mutedColor
+                width: parent.width / 2 - Theme.spacingS
             }
         }
         Row {
@@ -422,8 +428,6 @@ Card {
         readonly property real twoLineHeight: mediumProbe.implicitHeight + Theme.spacingXS + DashMetrics.meterBarThickness + Theme.spacingXS + smallProbe.implicitHeight
         readonly property real oneLineHeight: Math.max(mediumProbe.implicitHeight, DashMetrics.meterBarThickness)
         readonly property bool twoLines: card.tall && count * twoLineHeight + (count - 1) * Theme.spacingS <= room
-        readonly property real footerHeight: smallProbe.implicitHeight * 2
-        readonly property bool footerShown: twoLines && card.sourceText !== "" && count * twoLineHeight + (count - 1) * Theme.spacingS + Theme.spacingS + footerHeight <= room
         readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
         // Windows with no row are counted ("+2") after the last one; every row leaves the count's room,
         // so the bars still end at the same place
@@ -437,7 +441,7 @@ Card {
         // Two-line rows share the room left over: the gap grows (up to a step of the spacing scale) so
         // the rows do not leave the bottom of a tall card empty
         readonly property real twoLineGap: count > 1 && twoLines
-            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - count * twoLineHeight - (footerShown ? footerHeight + Theme.spacingS : 0)) / (count - 1)))
+            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - count * twoLineHeight) / (count - 1)))
             : Theme.spacingS
 
         // The percentage column likewise: "9%" and "67%" must not move the bar's end
@@ -467,30 +471,13 @@ Card {
             AccountLine {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                maxWidth: parent.width - (barsState.visible ? barsState.width + Theme.spacingS : 0)
+                maxWidth: parent.width / 2
                 header: true
             }
-            Row {
-                id: barsState
-                readonly property bool reached: !!(card.provider && card.provider.limit_reached)
-                readonly property string age: card.kota ? card.kota.ageText(card.provider) : ""
-                visible: reached || age !== "" || !!(card.provider && card.provider.plan)
+            AccountCaption {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXS
-                DIcon {
-                    visible: barsState.reached
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: "block"
-                    size: Theme.iconSizeSmall
-                    color: Theme.error
-                }
-                StyledText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: barsState.reached ? I18n.trFor("kotaBar", "Limit reached") : [card.provider && card.kota ? card.kota.planName(card.provider.plan) : "", barsState.age].filter(x => x).join(" · ")
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: barsState.reached ? Theme.error : card.provider && card.provider.stale ? Theme.warning : card.mutedColor
-                }
+                width: parent.width / 2 - Theme.spacingS
             }
         }
 
@@ -601,19 +588,7 @@ Card {
             wrapMode: Text.NoWrap
         }
 
-        // Where the values come from and when they were measured; a stale account's error
-        StyledText {
-            visible: bars.footerShown
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            text: card.provider && (card.provider.stale || card.provider.offline) && card.provider.error ? card.kota.shortErrorText(card.provider) + " · " + card.sourceText : card.sourceText
-            font.pixelSize: Theme.fontSizeSmall
-            color: card.mutedColor
-        }
+
     }
 
     // ---------- no values: no login, still loading, or the account's error ----------

@@ -99,32 +99,35 @@ Card {
 
     Item {
         id: header
-        // The row is as high as the arrows' touch areas: raised, its text keeps the card's padding
-        y: -Theme.spacingS
         width: parent.width
-        height: DashMetrics.monthNavSize
+        height: Math.max(headerText.implicitHeight, DashMetrics.monthNavSize)
         visible: card.grid !== null
 
-        DIcon {
-            id: headIcon
+        Column {
+            id: headerText
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            name: "calendar_view_month"
-            size: Theme.iconSizeMedium
-            color: card.accentColor
-        }
-        StyledText {
-            anchors.left: headIcon.right
-            anchors.leftMargin: Theme.spacingS
             anchors.right: nav.left
             anchors.rightMargin: Theme.spacingS
-            anchors.verticalCenter: parent.verticalCenter
-            readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
-            text: dates ? card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : ""
-            font.pixelSize: Theme.fontSizeMedium
-            font.weight: Theme.fontWeightMedium
-            wrapMode: Text.NoWrap
-            color: card.contentColor
+            spacing: Theme.spacingXXS
+
+            KotaCardHead {
+                width: parent.width
+                iconName: "calendar_view_month"
+                title: I18n.trFor("kotaBar", "Usage")
+                accentColor: card.accentColor
+                contentColor: card.contentColor
+            }
+            StyledText {
+                width: parent.width
+                readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
+                readonly property bool estimated: card.grid?.renewal_source !== "resubscribed"
+                text: dates ? (estimated ? "~" : "") + card.kota.longDate(dates.start, "d MMM") + " – " + card.kota.longDate(dates.end, "d MMM") : ""
+                font.pixelSize: Theme.fontSizeSmall
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Theme.fontSizeSmall
+                wrapMode: Text.WordWrap
+                color: card.mutedColor
+            }
         }
 
         Row {

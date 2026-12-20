@@ -209,7 +209,7 @@ QtObject {
             "h": 1,
             "minW": 1,
             "minH": 1,
-            "maxW": 3,
+            "maxW": 2,
             "maxH": 2,
             "options": [DashRegistry.choice("period", I18n.trFor("kotaBar", "Period"), "current", [
                     {"value": "current", "text": I18n.trFor("kotaBar", "This period")},

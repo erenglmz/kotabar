@@ -690,11 +690,48 @@ class WidgetTextTest(unittest.TestCase):
         """)
         self.assertEqual(result, ["5-hour", "7-day", "1-day", "5h"])
 
-    def test_sources_are_named_in_words(self):
-        result = run_widget(["sourceName"], """
-            console.log(JSON.stringify(["api", "statusline", "rollout", "app-server", "other", "", undefined].map(sourceName)));
+    def test_limit_tooltips_show_age_and_staleness_without_sources(self):
+        result = run_widget(["windowTip", "windowLabel", "spanName", "windowStale", "pctText", "measuredAgo"], """
+            const now = Date.parse("2026-12-20T10:02:00Z");
+            const base = {id: "session", percent: 4, measured_at: "2026-12-20T10:00:00Z"};
+            const provider = {stale: true, measured_at: base.measured_at};
+            console.log(JSON.stringify([
+                ...["api", "statusline", "rollout", "app-server", "unknown"].map(source =>
+                    windowTip({...base, source, stale: false}, provider)),
+                windowTip(base, provider),
+                windowTip({...base, stale: true}, {}),
+                windowTip({...base, offline: true}, provider),
+                windowTip({...base, percent: null, reset_passed: true}, provider),
+                windowTip({id: "session", percent: 4, stale: true}, {})
+            ]));
         """)
-        self.assertEqual(result, ["API", "status line", "session log", "app server", "other", "", ""])
+        fresh = "5-hour: 4% · 2 min ago"
+        stale = "5-hour: 4% · stale · 2 min ago"
+        self.assertEqual(result, [fresh] * 5 + [stale, stale, "5-hour: Offline",
+                         "5-hour: Reset · waiting for a new value", "5-hour: 4% · stale"])
+
+    def test_stale_age_is_never_hidden_even_for_a_recent_or_missing_timestamp(self):
+        result = run_widget(["agoText", "measuredAgo"], """
+            const now = Date.parse("2026-12-20T10:02:00Z"), ageShowMinutes = 10;
+            const at = "2026-12-20T10:00:00Z";
+            console.log(JSON.stringify([agoText(at, false), agoText(at, true), agoText(null, true)]));
+        """)
+        self.assertEqual(result, ["", "last known · 2 min ago", "stale"])
+
+    def test_period_labels_are_short_and_estimated_periods_are_marked(self):
+        label = qml_binding(qml_source("cards", "KotaUsageTotalCard.qml"), "periodLabel")
+        result = run_js(TR_STUB + label + """
+            let period = "current", kota = {claudeGrid: {renewal_source: "profile"}};
+            const labels = [periodLabel()];
+            kota.claudeGrid.renewal_source = "resubscribed";
+            labels.push(periodLabel());
+            period = "today";
+            labels.push(periodLabel());
+            period = "week";
+            labels.push(periodLabel());
+            console.log(JSON.stringify(labels));
+        """)
+        self.assertEqual(result, ["~This period", "This period", "Today", "Last 7 days"])
 
 
 def qml_source(*parts):

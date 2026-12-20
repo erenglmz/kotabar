@@ -20,14 +20,30 @@ Card {
         property string agentHover: ""
     }
 
+    KotaCardHead {
+        id: head
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Theme.spacingM
+        iconName: "account_tree"
+        title: I18n.trFor("kotaBar", "Agent canvas")
+        accentColor: card.accentColor
+        contentColor: card.contentColor
+    }
+
     Loader {
         id: canvas
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: head.bottom
+        anchors.topMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
         sourceComponent: card.kota?.agentSpaceComponent ?? null
         onLoaded: item.selection = selection
     }
     KotaEmptyState {
-        anchors.fill: parent
+        anchors.fill: canvas
         anchors.margins: Theme.spacingM
         visible: !!card.kota && (card.kota.agentLayout?.nodes?.length ?? 0) === 0
         face: "(-_-) zzz"
