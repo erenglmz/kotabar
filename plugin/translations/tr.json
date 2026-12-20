@@ -344,23 +344,8 @@
     "unknown account": {
         "unknown account": "bilinmeyen hesap"
     },
-    "Kind": {
-        "Kind": "Tür"
-    },
-    "Model": {
-        "Model": "Model"
-    },
     "Account": {
         "Account": "Hesap"
-    },
-    "Status": {
-        "Status": "Durum"
-    },
-    "Tokens": {
-        "Tokens": "Token"
-    },
-    "Started": {
-        "Started": "Başlangıç"
     },
     "Limits": {
         "Limits": "Limitler"

@@ -14,12 +14,6 @@ Card {
     pad: 0
     clipContent: true
 
-    QtObject {
-        id: selection
-        property string agentSel: ""
-        property string agentHover: ""
-    }
-
     KotaCardHead {
         id: head
         anchors.left: parent.left
@@ -40,7 +34,6 @@ Card {
         anchors.topMargin: Theme.spacingS
         anchors.bottom: parent.bottom
         sourceComponent: card.kota?.agentSpaceComponent ?? null
-        onLoaded: item.selection = selection
     }
     KotaEmptyState {
         anchors.fill: canvas

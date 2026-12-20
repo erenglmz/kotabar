@@ -366,3 +366,17 @@ class UsageTotalTests(unittest.TestCase):
         self.assertIn("columns.height * value / columns.peak", source)
         # a fitted text sized by its own implicit height loops; the tall value uses font metrics
         self.assertIn("height: card.tall ? Math.ceil(valueMetrics.height)", source)
+
+
+class AgentDetailTests(unittest.TestCase):
+    def test_an_agents_details_are_a_three_line_hover_box(self):
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        self.assertIn("text: root.agentDetail(slot.node)", widget)
+        detail = widget[widget.index("function agentDetail(n)"):]
+        detail = detail[:detail.index("\n    }\n")]
+        self.assertIn("agentDur(n)", detail)
+        self.assertIn("fmtTokens(n.tokens)", detail)
+        self.assertIn("nodeAccountName(n)", detail)
+        # No side panel with labelled rows or a start time
+        self.assertNotIn("component StatLine", widget)
+        self.assertNotIn("started_at).toLocaleTimeString", widget)

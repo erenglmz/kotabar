@@ -1326,33 +1326,18 @@ PluginComponent {
         return { "start": pg.start, "end": lastIso };
     }
 
-    component StatLine: Item {
-        property string label
-        property string value
-        width: parent ? parent.width : 0
-        height: Math.max(statLabel.implicitHeight, statValue.implicitHeight)
-        StyledText {
-            id: statLabel
-            text: parent.label
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
-        }
-        StyledText {
-            id: statValue
-            anchors.right: parent.right
-            // A long value (an account name) elides instead of running over its label
-            width: Math.min(implicitWidth, Math.max(0, parent.width - statLabel.implicitWidth - Theme.spacingS))
-            wrapMode: Text.NoWrap
-            elide: Text.ElideRight
-            text: parent.value
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceText
-        }
-    }
-
     // ---------- Agent tab ----------
-    property string agentSel: ""            // the node whose details are open
-    property string agentHover: ""          // the node under the pointer: its details show while nothing is picked
+    // An agent's hover box: model · duration · tokens, its status, its account
+    function agentDetail(n) {
+        if (!n)
+            return "";
+        const status = statusLabel(n);
+        return [
+            [n.model_label || shortModel(n), agentDur(n), n.tokens ? fmtTokens(n.tokens) : ""].filter(x => x).join(" · "),
+            status.charAt(0).toLocaleUpperCase() + status.slice(1),
+            nodeAccountName(n)
+        ].join("\n");
+    }
     // Leaves take consecutive columns and parents sit over their children. A child of a hidden
     // agent starts a new tree. Units: columns and depth levels.
     readonly property var agentLayout: {
@@ -1435,7 +1420,7 @@ PluginComponent {
         id: an
         required property var node
         required property real size
-        property bool selected: root.agentSel === node.id
+        property bool selected: false
         readonly property int tier: root.modelTier(node)
         readonly property color tint: root.nodeColor(node)
         readonly property real stroke: selected ? Theme.outlineWidthFocused : Theme.outlineWidth
@@ -1489,15 +1474,13 @@ PluginComponent {
     }
 
     // The agent space: the forest of running agents, scaled down to fit, pannable; a node opens its
-    // details. The card supplies its own selection state so multiple spaces can coexist.
+    // hover box.
     component AgentSpace: StyledRect {
                             id: space
                             radius: Theme.cornerRadius
                             color: Theme.chipSurface
                             clip: true
 
-                            property var selection: root
-                            readonly property var selectedNode: root.agentNodeFor(selection.agentSel || selection.agentHover)
                             readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
                             readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
                             readonly property real labelLineH: labelMeasure.implicitHeight
@@ -1527,10 +1510,8 @@ PluginComponent {
                             onWorldHChanged: if (!moved) Qt.callLater(fit)
                             onWidthChanged: if (!moved) Qt.callLater(fit)
                             onHeightChanged: if (!moved) Qt.callLater(fit)
-                            onVisibleChanged: if (visible) {
-                                selection.agentSel = "";
-                                Qt.callLater(fit);
-                            }
+                            onVisibleChanged: if (visible)
+                                Qt.callLater(fit)
 
                             StyledText {
                                 id: labelMeasure
@@ -1600,7 +1581,6 @@ PluginComponent {
                                     ly = mouse.y;
                                     space.moved = true;
                                 }
-                                onClicked: space.selection.agentSel = ""
                                 onDoubleClicked: space.fit()
                             }
 
@@ -1662,7 +1642,6 @@ PluginComponent {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             node: slot.node
                                             size: space.nodeSize
-                                            selected: space.selection.agentSel === slot.node.id
                                         }
                                         Column {
                                             anchors.top: dot.bottom
@@ -1684,74 +1663,21 @@ PluginComponent {
                                             }
                                         }
                                         MouseArea {
+                                            id: dotHover
                                             anchors.fill: dot
-                                            cursorShape: Qt.PointingHandCursor
                                             hoverEnabled: true
-                                            onContainsMouseChanged: {
-                                                if (containsMouse)
-                                                    space.selection.agentHover = slot.node.id;
-                                                else if (space.selection.agentHover === slot.node.id)
-                                                    space.selection.agentHover = "";
-                                            }
-                                            onClicked: space.selection.agentSel = dot.selected ? "" : slot.node.id
+                                            acceptedButtons: Qt.NoButton
+                                        }
+                                        DTooltipHost {
+                                            target: dot
+                                            hoverArea: dotHover
+                                            multiline: true
+                                            text: root.agentDetail(slot.node)
                                         }
                                     }
                                 }
                             }
 
                             // The empty canvas says so in cards/KotaAgentsCanvasCard.qml (KotaEmptyState)
-
-                            // details of the picked node: plain text at the top left, no card of its own
-                            Item {
-                                visible: space.selectedNode !== null
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.margins: Theme.spacingS
-                                width: Math.min(parent.width - Theme.spacingM * 2, Theme.listItemHeight * 5)
-                                height: Math.min(parent.height - Theme.spacingM * 2, detCol.implicitHeight + Theme.spacingM * 2)
-                                clip: true
-
-                                Column {
-                                    id: detCol
-                                    readonly property var n: space.selectedNode
-                                    x: Theme.spacingM
-                                    y: Theme.spacingM
-                                    width: parent.width - Theme.spacingM * 2
-                                    spacing: Theme.spacingS
-
-                                    StyledText {
-                                        width: parent.width
-                                        elide: Text.ElideRight
-                                        text: detCol.n ? (detCol.n.name || root.kindLabel(detCol.n)) : ""
-                                        font.pixelSize: Theme.fontSizeMedium
-                                        font.weight: Theme.fontWeightMedium
-                                        color: Theme.surfaceText
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Kind")
-                                        value: detCol.n ? root.kindLabel(detCol.n) + (detCol.n.agent_type ? " · " + detCol.n.agent_type : "") : ""
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Model")
-                                        value: detCol.n ? [detCol.n.model_label || detCol.n.model || "—", detCol.n.effort].filter(x => x).join(" · ") : ""
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Account")
-                                        value: root.nodeAccountName(detCol.n) || "—"
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Status")
-                                        value: detCol.n ? [root.statusLabel(detCol.n), root.agentDur(detCol.n)].filter(x => x).join(" · ") : ""
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Tokens")
-                                        value: detCol.n && detCol.n.tokens ? root.fmtTokens(detCol.n.tokens) : "—"
-                                    }
-                                    StatLine {
-                                        label: I18n.trFor("kotaBar", "Started")
-                                        value: detCol.n && detCol.n.started_at ? new Date(detCol.n.started_at).toLocaleTimeString(I18n.locale(), "HH:mm") : "—"
-                                    }
-                                }
-                            }
     }
 }
