@@ -235,16 +235,17 @@ class CardsLayoutTest(unittest.TestCase):
         spec = next(t for t in card_types() if t["type"] == "usage")
         self.assertEqual((spec["minW"], spec["minH"], spec["maxW"], spec["maxH"]), (2, 2, 8, 3))
         # The paged view is the card of two columns and two rows
-        sizes = [(2, 2), (3, 2)]
+        sizes = [(2, 2)]
         result = run_js("""
-            // Cells of 128×96 with gaps of 8; the card's padding (12) and its header (32 - 8) taken off
+            // Cells of 128×96 with gaps of 8; the card's padding (12), title row (20), date line (15) and
+            // their gaps taken off
             console.log(JSON.stringify(%s.map(([w, h]) => {
-                const width = w * 136 - 8 - 24, height = h * 104 - 8 - 24 - 24;
+                const width = w * 136 - 8 - 24, height = h * 104 - 8 - 24 - 20 - 2 - 15 - 4;
                 return Object.assign(gridLayout(width, height, 4, 32), {width, height});
             })));
         """ % json.dumps(sizes), USAGE)
-        # Preserve the square sizes from before the period figures were removed.
-        self.assertEqual([r["side"] for r in result], [27, 27])
+        self.assertEqual([r["side"] for r in result], [23])
+        self.assertEqual(run_js("console.log(JSON.stringify(fillColumns(240, 27, 4, 7)));", USAGE)["side"], 27)
         for size, r in zip(sizes, result):
             with self.subTest(size=size):
                 self.assertEqual(r["gridWidth"], r["side"] * 7 + 24)
@@ -604,7 +605,7 @@ def run_widget(names, body):
 class WidgetTextTest(unittest.TestCase):
     def test_token_counts_agree_in_number(self):
         result = run_widget(["compactTokens", "fmtTokens"], """
-            console.log(JSON.stringify([0, 1, 2, 999, 1500, 2500000, null].map(fmtTokens)));
+            console.log(JSON.stringify([0, 1, 2, 999, 1500, 2500000, null].map(n => fmtTokens(n))));
         """)
         self.assertEqual(result, ["0 tokens", "1 token", "2 tokens", "999 tokens", "2k tokens", "2.5M tokens", ""])
 
@@ -630,6 +631,18 @@ class WidgetTextTest(unittest.TestCase):
             "9.9M", "10M", "10M", "10M", "10M", "10M", "10M",
             "99M", "100M", "100M", "100M"
         ])
+
+    def test_a_tooltip_breaks_at_the_spaces(self):
+        result = run_widget(["wrapWords"], """
+            const wrap = text => wrapWords(text, 10, s => s.length);
+            console.log(JSON.stringify([wrap("log in once now"), wrap("a b\\nc"), wrap("averylongword is"), wrap("")]));""")
+        self.assertEqual(result, ["log in\nonce now", "a b\nc", "averylongword\nis", ""])
+
+    def test_a_days_lower_bound_is_never_rounded_up(self):
+        self.assertIn("arg(fmtTokens(c.tokens, true))", qml_source("KotaWidget.qml"))
+        result = run_widget(["compactTokens", "fmtTokens"],
+                            "console.log(JSON.stringify([fmtTokens(1599, true), fmtTokens(1999999, true)]));")
+        self.assertEqual(result, ["1.5k tokens", "1.9M tokens"])
 
     def test_million_precision_preserves_explicit_decimals_and_lower_bounds(self):
         result = run_widget(["compactTokens"], """

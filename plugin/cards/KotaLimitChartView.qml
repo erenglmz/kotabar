@@ -34,7 +34,7 @@ Item {
     // one (focusId) stays in front.
     readonly property string hoverId: area.containsMouse && !area.pressed ? lineNear(area.mouseX, area.mouseY) : ""
     // Nothing is measured past now: over the time to come the cursor stays at now
-    readonly property real cursorX: Math.min(area.mouseX, now > t0 ? xOf(now) : area.mouseX)
+    readonly property real cursorX: Math.max(0, Math.min(area.mouseX, xOf(now)))
     readonly property string frontId: hoverId || focusId
     function lineNear(mx, my) {
         let best = "", bestD = Theme.spacingS;
@@ -278,7 +278,7 @@ Item {
         // hover: a vertical line and the values at that moment
         Rectangle {
             id: cursorLine
-            visible: area.containsMouse && !area.pressed
+            visible: area.containsMouse && !area.pressed && chart.now >= chart.t0
             x: chart.cursorX
             width: Theme.dividerWidth
             height: parent.height
@@ -289,7 +289,7 @@ Item {
     // Each tooltip row shows its own measurement time.
     StyledRect {
         id: tip
-        readonly property real at: chart.timeAt(chart.cursorX)
+        readonly property real at: Math.min(chart.now, chart.timeAt(chart.cursorX))
         readonly property var readings: cursorLine.visible ? chart.lines.map(line => ({
             line: line,
             point: chart.pointAt(line.points, at)
@@ -333,7 +333,8 @@ Item {
                     required property var modelData
                     readonly property var pt: modelData.point
                     readonly property bool near: chart.hoverId === modelData.line.id
-                    readonly property real maxWidth: Math.max(0, chart.width - Theme.spacingM * 2)
+                    // At most half the chart, so the box always fits on one side of the pointer
+                    readonly property real maxWidth: Math.max(0, chart.width / 2 - Theme.spacingM * 3)
                     id: reading
                     opacity: chart.hoverId === "" || near ? 1 : 0.6
 

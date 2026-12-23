@@ -328,7 +328,7 @@ class QmlTextTests(unittest.TestCase):
     def test_a_cut_reason_on_the_limit_card_is_in_its_tooltip(self):
         card = "\n".join(self.lines_of("KotaLimitCard"))
         self.assertIn("wrapTitle: true", card)
-        self.assertIn('text: card.tipText || (!card.hasWindows && empty.cut ? card.emptyReason : "")', card)
+        self.assertIn('fullText: card.tipText || (!card.hasWindows && (empty.cut || empty.title !== card.emptyReason) ? card.emptyReason : "")', card)
         empty = "\n".join(self.lines_of("KotaEmptyState"))
         self.assertIn("readonly property bool cut: tiny || (line ? lineText.truncated : titleText.truncated)", empty)
         self.assertIn("maximumLineCount: root.twoLineTitle ? 2 : 1", empty)
@@ -352,6 +352,12 @@ class QmlTextTests(unittest.TestCase):
             body = widget[widget.index(f"function {name} {{"):]
             self.assertEqual(body.splitlines()[1].strip(), "reloadPanelData();", name)
         self.assertIn("KotaCards.normalizeTabs(saved)", widget[widget.index("function panelSnapshot()"):])
+        reload = widget[widget.index("function reloadPanelData() {"):]
+        self.assertLess(reload.index("panelSizes ="), reload.index("tabLayouts ="))
+        settings = pathlib.Path(PLUGIN, "KotaSettings.qml").read_text(encoding="utf-8")
+        for name in ("setTabOrder(ids)", "removeTab(id)"):
+            body = settings[settings.index(f"function {name} {{"):]
+            self.assertIn("readTabs()", body[:body.index("\n    }\n")], name)
 
     def test_the_bar_rows_label_never_sizes_itself_by_its_text(self):
         # Its width bound to its own implicitWidth looped in the shell although it never wraps
@@ -396,7 +402,7 @@ class UsageTotalTests(unittest.TestCase):
 class AgentDetailTests(unittest.TestCase):
     def test_an_agents_details_are_a_three_line_hover_box(self):
         widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
-        self.assertIn("text: root.agentDetail(slot.node)", widget)
+        self.assertIn("text: root.wrapTip(root.agentDetail(slot.node))", widget)
         detail = widget[widget.index("function agentDetail(n)"):]
         detail = detail[:detail.index("\n    }\n")]
         self.assertIn("agentDur(n)", detail)

@@ -140,8 +140,8 @@ PluginComponent {
         return I18n.trFor("kotaBar", "%1%").arg(Math.round(n));
     }
 
-    function fmtTokens(n) {
-        const value = compactTokens(n);
+    function fmtTokens(n, lowerBound = false) {
+        const value = compactTokens(n, undefined, lowerBound);
         if (!value)
             return "";
         return n === 1 ? I18n.trFor("kotaBar", "%1 token").arg(value) : I18n.trFor("kotaBar", "%1 tokens").arg(value);
@@ -666,6 +666,28 @@ PluginComponent {
     }
 
     // Dux's own box holds one line; this content has one per window
+    // Dux breaks a tooltip's long line inside a word: broken here at the spaces first
+    FontMetrics {
+        id: tipMetrics
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSizeSmall
+    }
+    function wrapTip(text) {
+        return wrapWords(text, Theme.tooltipMaxWidth - Theme.spacingXS, s => tipMetrics.advanceWidth(s));
+    }
+    function wrapWords(text, width, measure) {
+        return text.split("\n").map(line => {
+            const out = [];
+            for (const word of line.split(" ")) {
+                const joined = out.length ? out[out.length - 1] + " " + word : word;
+                if (out.length && measure(joined) <= width)
+                    out[out.length - 1] = joined;
+                else
+                    out.push(word);
+            }
+            return out.join("\n");
+        }).join("\n");
+    }
     component BarTip: PillTooltip {
         id: barTip
         pill: tipPill
@@ -675,7 +697,7 @@ PluginComponent {
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.tooltipText
                 horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.NoWrap
+                wrapMode: Text.Wrap     // the box has a widest size
                 // The box takes its width from this text: elided to a box still empty it would stay empty
                 elide: Text.ElideNone
             }
@@ -937,7 +959,7 @@ PluginComponent {
         const head = d.toLocaleDateString(I18n.locale(), I18n.trFor("kotaBar", "dddd, MMMM d"));
         switch (c.state) {
         case "used":
-            return head + " · " + (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(fmtTokens(c.tokens)) : fmtTokens(c.tokens));
+            return head + " · " + (c.partial ? I18n.trFor("kotaBar", "at least %1").arg(fmtTokens(c.tokens, true)) : fmtTokens(c.tokens));
         case "idle":
             return head + " · " + I18n.trFor("kotaBar", "not used");
         case "norecord":
@@ -1236,8 +1258,9 @@ PluginComponent {
         userTabs = KotaCards.normalizeTabs(loadData("tabs", null));
         tabPosition = readTabPosition();
         tabsEvenlySpaced = loadData("tabsEvenlySpaced", true) !== false;
-        tabLayouts = readTabLayouts();
+        // Sizes first: the panel answers new layouts at once and would save a default size over these
         panelSizes = readPanelSizes();
+        tabLayouts = readTabLayouts();
     }
 
     function readTabPosition() {
@@ -1597,8 +1620,9 @@ PluginComponent {
             moved = true;
         }
         onFitScaleChanged: if (!moved) Qt.callLater(fit)
-        onWorldWChanged: if (!moved) Qt.callLater(fit)
-        onWorldHChanged: if (!moved) Qt.callLater(fit)
+        // Agents came or went: a dragged view could be left looking at nothing
+        onWorldWChanged: Qt.callLater(fit)
+        onWorldHChanged: Qt.callLater(fit)
         onWidthChanged: if (!moved) Qt.callLater(fit)
         onHeightChanged: if (!moved) Qt.callLater(fit)
         onVisibleChanged: if (visible)
@@ -1742,7 +1766,7 @@ PluginComponent {
                         target: dot
                         hoverArea: dotHover
                         multiline: true
-                        text: root.agentDetail(slot.node)
+                        text: root.wrapTip(root.agentDetail(slot.node))
                     }
                 }
             }

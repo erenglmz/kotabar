@@ -170,13 +170,13 @@ Card {
                 // The text box is the space inside the ring stroke less a little air, so "100%"
                 // shrinks before it touches the ring
                 anchors.centerIn: parent
-                width: gauge.innerSize - Theme.spacingS
-                height: gauge.innerSize - Theme.spacingS
+                width: gauge.innerSize - Theme.spacingXXS
+                height: gauge.innerSize - Theme.spacingXXS
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.NoWrap
                 fontSizeMode: Text.Fit
-                minimumPixelSize: Theme.fontSizeSmall
+                minimumPixelSize: Math.min(Theme.fontSizeSmall, Math.max(1, Math.floor(width / 4)))     // "100%" in the smallest ring
                 text: card.known(cell.win) ? card.kota.pctText(cell.win.percent) : "—"
                 font.pixelSize: cell.hero ? Theme.fontSizeXLarge : Theme.fontSizeLarge
                 font.weight: Theme.fontWeightMedium
@@ -594,6 +594,7 @@ Card {
         target: card
         hoverArea: hover
         multiline: true
-        text: card.tipText || (!card.hasWindows && empty.cut ? card.emptyReason : "")
+        readonly property string fullText: card.tipText || (!card.hasWindows && (empty.cut || empty.title !== card.emptyReason) ? card.emptyReason : "")
+        text: card.kota?.wrapTip(fullText) ?? fullText
     }
 }

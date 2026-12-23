@@ -398,13 +398,14 @@ PluginSettings {
                 })));
     }
     function setTabOrder(ids) {
-        const ordered = ids.map(id => tabs.find(t => t.id === id)).filter(t => !!t);
-        saveTabs(ordered.concat(tabs.filter(t => ids.indexOf(t.id) < 0)));
+        const current = readTabs();     // as saved now: a tab added meanwhile must not be lost
+        const ordered = ids.map(id => current.find(t => t.id === id)).filter(t => !!t);
+        saveTabs(ordered.concat(current.filter(t => ids.indexOf(t.id) < 0)));
     }
     function removeTab(id) {
         saveValue("layout." + id, null);
         saveValue("panel." + id, null);
-        saveTabs(tabs.filter(t => t.id !== id));
+        saveTabs(readTabs().filter(t => t.id !== id));
     }
     function resetTabs() {
         for (const t of tabs) {
