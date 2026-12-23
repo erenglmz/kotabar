@@ -96,7 +96,7 @@ To update: `git -C ~/kotabar pull && dms restart`.
 
 - Only the Claude CLI itself refreshes the Claude login.
 - Error logs record the type of error, never a token.
-- Claude Code, Codex and Hermes logs and databases are only read. From a `codex exec` worker's environment two values are read, nothing else: `CODEX_HOME`, to tell which account it uses when its session log is not open yet, and `CLAUDE_CODE_SESSION_ID`, to find which session started it if it was orphaned.
+- Claude Code, Codex and Hermes logs and databases are only read. Only two values are read from a process's environment: `CODEX_HOME` of a `codex exec` worker, to tell which account it uses when its session log is not open yet, and `CLAUDE_CODE_SESSION_ID` of a Codex or Claude worker, to find the session that started it when the process tree does not show it.
 - The state files may contain session titles and agent descriptions. The folder is 700 and the files 600.
 
 </details>
