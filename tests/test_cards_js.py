@@ -45,8 +45,8 @@ def card_types():
 class CardsLayoutTest(unittest.TestCase):
     def test_every_card_type_is_read(self):
         self.assertEqual([t["type"] for t in card_types()],
-                         ["limit", "limit-chart", "agents", "agents-canvas",
-                          "usage", "usage-total", "usage-streak"])
+                         ["limit", "limit-chart", "forecast", "agents", "agents-canvas",
+                          "usage", "usage-total"])
 
     def test_usage_squares_never_grow_past_the_cap(self):
         result = run_js("console.log(JSON.stringify([gridLayout(1000, 1000, 4, 32).side, gridLayout(1000, 1000, 4).side,"
@@ -141,22 +141,39 @@ class CardsLayoutTest(unittest.TestCase):
     def test_sizes_that_only_leave_a_card_empty_or_unreadable_are_not_allowed(self):
         # Each bound below removed sizes that looked broken on screen: wider Limit cards show the same
         # rows with longer bars, a chart under three columns has no title or percentage labels, a list of agents
-        # floats in an empty card, and a streak in three columns fills half of it.
+        # floats in an empty card, and a forecast in three columns only gets wider.
         bounds = {t["type"]: (t["minW"], t["minH"], t["maxW"], t["maxH"]) for t in card_types()}
         self.assertEqual(bounds["limit"], (1, 1, 3, 2))
         self.assertEqual(bounds["limit-chart"], (3, 2, 4, 3))
         self.assertEqual(bounds["agents"], (2, 2, 4, 4))
-        self.assertEqual(bounds["usage-streak"], (1, 1, 2, 2))
+        self.assertEqual(bounds["forecast"], (2, 1, 2, 2))
 
     def test_a_saved_card_larger_than_its_bounds_is_drawn_at_the_largest_allowed_size(self):
         result = run_js("""
             const defs = %s;
             const saved = [{id: "limit#1", w: 4, h: 2}, {id: "limit-chart#1", w: 2, h: 4},
-                           {id: "agents#1", w: 8, h: 8}, {id: "usage-streak#1", w: 3, h: 2}];
+                           {id: "agents#1", w: 8, h: 8}, {id: "forecast#1", w: 3, h: 3},
+                           {id: "usage-streak#1", w: 2, h: 1}];
             console.log(JSON.stringify(resolve(defs, saved).map(c => [c.id, c.w, c.h])));
         """ % json.dumps(card_types()))
         self.assertEqual(result, [["limit#1", 3, 2], ["limit-chart#1", 3, 3], ["agents#1", 4, 4],
-                                  ["usage-streak#1", 2, 2]])
+                                  ["forecast#1", 2, 2]])   # a removed type is left out
+
+    def test_only_a_types_own_sizes_are_used(self):
+        result = run_js("""
+            const spec = {type: "a", w: 2, h: 1, minW: 1, minH: 1, maxW: 3, maxH: 2, sizes: [[1, 1], [2, 1], [1, 2], [2, 2], [3, 2]]};
+            const min = {w: 1, h: 1, sizes: spec.sizes};
+            console.log(JSON.stringify([
+                nearestSize(spec, 3, 1), nearestSize(spec, 1, 2), nearestSize({}, 7, 7),
+                resolve([spec], [{id: "a#1", w: 3, h: 1}]).map(c => [c.w, c.h]),
+                fitNewCard([], 3, 1, "a", {w: 3, h: 2}, min), fitNewCard([], 1, 1, "a", {w: 3, h: 2}, min)]));
+        """)
+        self.assertEqual(result, [{"w": 2, "h": 1}, {"w": 1, "h": 2}, {"w": 7, "h": 7}, [[2, 1]],
+                                  {"w": 2, "h": 1}, {"w": 1, "h": 1}])
+        with open(TYPES, encoding="utf-8") as f:
+            source = f.read()
+        self.assertIn('"sizes": [[1, 1], [2, 1], [1, 2], [2, 2], [3, 2]]', source)     # Limits
+        self.assertIn('"sizes": [[1, 1], [2, 1], [2, 2]]', source)                      # Token total
 
     def test_saved_undersized_agent_cards_are_expanded_before_packing(self):
         result = run_js("""
@@ -267,6 +284,18 @@ class CardsLayoutTest(unittest.TestCase):
         self.assertEqual(edges, [0, 376, 0])
         empty = run_js("console.log(JSON.stringify(fillColumns(-5, 0, 4, 7)));", USAGE)
         self.assertEqual(empty, {"side": 0, "gap": 4, "rowGap": 4, "count": 0})
+
+    def test_the_strips_squares_keep_their_size_at_every_width(self):
+        result = run_js("""
+            console.log(JSON.stringify([100, 233].map(height => [3, 4, 5, 6, 7, 8].map(columns => {
+                const room = columns * 136 - 32, f = fillColumns(room, fitSide(height, 7, 4, 32), 4, 0, 7, height, 1);
+                return [f.side, f.count, room - f.count * f.side - (f.count - 1) * f.gap, height - f.side * 7 - f.rowGap * 6];
+            }))));
+        """, USAGE)
+        for sizes in result:
+            self.assertLessEqual(max(s[0] for s in sizes) - min(s[0] for s in sizes), 1, sizes)
+            self.assertEqual([s[1] for s in sizes], sorted(s[1] for s in sizes), "a wider card shows more weeks")
+            self.assertTrue(all(0 <= s[2] <= 8 and 0 <= s[3] <= 13 for s in sizes), sizes)
 
     def test_months_are_named_over_their_first_week(self):
         result = run_js("""
@@ -1034,12 +1063,6 @@ class CardTextTest(unittest.TestCase):
         self.assertNotIn('I18n.trFor("kotaBar", "Tokens")', source)
         self.assertNotIn('I18n.trFor("kotaBar", "Active days")', source)
         self.assertNotIn("UsageData.totals", source)
-
-    def test_the_streak_cards_active_days_are_a_minimum_when_days_have_no_record(self):
-        source = qml_source("cards", "KotaUsageStreakCard.qml")
-        self.assertIn('daysAtLeast: atLeast || (daysUnrecorded ? "≥" : "")', source)
-        self.assertIn(".arg(card.daysAtLeast + card.activeDays)", source)
-        self.assertIn('cell.state === "norecord"', qml_expression(source, "daysUnrecorded"))
 
     def side(self, windows, rings_shown):
         card = qml_source("cards", "KotaLimitCard.qml")

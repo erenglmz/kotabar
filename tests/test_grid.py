@@ -123,28 +123,6 @@ class BuildTest(TZ):
         g = grid.build(a, at(2026, 12, 3))
         self.assertEqual([p["active_days"] for p in g["pages"]], [2, 2, 0])
 
-    def test_streak_gap_in_the_middle(self):
-        days = {"2026-11-01": {"tokens": 1}, "2026-11-02": {"tokens": 1}, "2026-11-03": {"tokens": 1},
-                "2026-11-04": {"tokens": 0}, "2026-11-05": {"tokens": 1}, "2026-11-06": {"tokens": 1}}
-        self.assertEqual(grid.streak(days, D(2026, 11, 6)), {"current": 2, "longest": 3})
-
-    def test_streak_ending_yesterday(self):
-        days = {"2026-11-04": {"tokens": 1}, "2026-11-05": {"tokens": 2}}
-        self.assertEqual(grid.streak(days, D(2026, 11, 6)), {"current": 2, "longest": 2})   # today not yet
-        self.assertEqual(grid.streak(days, D(2026, 11, 7)), {"current": 0, "longest": 2})   # broken
-
-    def test_streak_empty_history(self):
-        self.assertEqual(grid.streak({}, D(2026, 11, 6)), {"current": 0, "longest": 0})
-        g = grid.build(self.act(_2026_12_01={"tokens": 0, "last_err": 1.0}), at(2026, 12, 3))
-        self.assertEqual(g["streak"], {"current": 0, "longest": 0})
-        self.assertTrue(all(p["active_days"] == 0 for p in g["pages"]))
-
-    def test_streak_single_active_day(self):
-        g = grid.build(self.act(_2026_12_03={"tokens": 4}), at(2026, 12, 3))
-        self.assertEqual(g["streak"], {"current": 1, "longest": 1})
-        self.assertEqual(grid.streak({"2026-12-03": {"tokens": 4}, "2026-12-04": {"tokens": 1}},
-                                     D(2026, 12, 3)), {"current": 1, "longest": 1})  # future ignored
-
     def test_new_period_after_late_renewal(self):
         """Ended on 30 December, resubscribed on 6 January: no manual setting, the period shifts on its own."""
         a = self.act(resub="2027-01-06", _2027_01_06={"tokens": 10, "responses": 1})

@@ -5,6 +5,7 @@ import qs.Widgets
 import qs.Modules.DDash
 import qs.Modules.DDash.Overview
 import qs.Modules.Sysmon
+import "../KotaBar.js" as KotaBar
 
 // Limit card: one account's limit windows, the account picked in the card's options (else the default
 // account). Its steps follow the size as Dux's MetricCard does (wide = two row units across, tall = two
@@ -14,7 +15,7 @@ import qs.Modules.Sysmon
 //   2×1 / 1×2    a second ring (weekly); 2×1 also lists the time left
 //   2×2          each ring also shows its time left under its name
 //   3+ wide      bars instead of rings: one row per window (name, %, bar, reset), extra windows
-//                (weekly:<model>) included, as Dux's SystemMonitorCard draws its meters
+//                (weekly:<model>) included; a mark on each bar is the time passed in its window
 // A stale value is grey (KotaWidget.levelColor). What is wrong with a reading (offline, old, limit
 // reached) is said once, for the whole card, in its caption. The tooltip has every window in full.
 Card {
@@ -54,7 +55,8 @@ Card {
     readonly property string cardTitle: I18n.trFor("kotaBar", "Limits")
     Accessible.name: cardTitle
 
-    readonly property string tipText: kota && provider && hasWindows ? kota.limitTip(provider, windows) : ""
+    readonly property string tipText: kota && provider && hasWindows ? kota.limitTip(provider, windows)
+        + (barsShown && windows.some(w => KotaBar.passedShare(w, kota.now) >= 0) ? "\n" + I18n.trFor("kotaBar", "The mark: time passed in the window") : "") : ""
     // The account picked for this card is gone while others are followed; with none at all the card
     // says there is no login
     readonly property bool accountMissing: !!kota && !provider && kota.providers.length > 0 && (widgetOptions.account ?? "") !== ""
@@ -416,12 +418,13 @@ Card {
         anchors.topMargin: Theme.spacingS
         anchors.bottom: parent.bottom
         visible: card.hasWindows && card.barsShown
-        spacing: Theme.spacingXS
-        readonly property real minRow: smallProbe.implicitHeight + Theme.spacingXXS
+        spacing: Theme.spacingS
+        // A line of text over the thin bar
+        readonly property real minRow: smallProbe.implicitHeight + Theme.spacingXS * 2 + Theme.spacingXXS
         readonly property int shown: Math.max(1, Math.min(card.windows.length, Math.floor((height + spacing) / (minRow + spacing))))
         readonly property real rowHeight: (height - spacing * (shown - 1)) / shown
 
-        // Count model: the pills update in place on new data
+        // Count model: the bars update in place on new data
         Repeater {
             model: bars.visible ? bars.shown : 0
             KotaLimitBar {
@@ -433,7 +436,7 @@ Card {
                 detail: {
                     if (!card.kota || !win)
                         return "";
-                    if (twoLines)
+                    if (roomy)
                         return card.detailFor(win);
                     if (win.reset_passed)
                         return I18n.trFor("kotaBar", "Reset");
@@ -441,8 +444,10 @@ Card {
                 }
                 percentText: card.known(win) ? card.kota.pctText(win.percent) : "—"
                 value: card.known(win) ? win.percent / 100 : 0
+                passed: card.kota ? KotaBar.passedShare(win, card.kota.now) : -1
                 fillColor: card.levelOf(win, card.accentColor)
                 textColor: card.contentColor
+                detailColor: card.mutedColor
                 tinted: card.tinted
             }
         }

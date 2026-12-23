@@ -104,6 +104,16 @@ function planName(plan) {
     return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
+// The share of a window's time that has passed at `nowMs` (0…1), or -1 when its span is not known
+function passedShare(w, nowMs) {
+    if (!w || w.reset_passed || w.not_started)
+        return -1;
+    const end = Date.parse(w.resets_at), span = w.window_seconds * 1000;
+    if (!(span > 0) || isNaN(end))
+        return -1;
+    return Math.max(0, Math.min(1, 1 - (end - nowMs) / span));
+}
+
 // A window's pace: "up" when its use runs at least `margin` points ahead of the share of the window
 // that had passed when it was measured, "down" when it runs that far behind, else "". The time is
 // the measurement's own (the window's measured_at, else the provider's), never now: an old reading

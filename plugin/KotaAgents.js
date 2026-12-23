@@ -146,3 +146,18 @@ function rows(nodes, depth, rails) {
     });
     return out;
 }
+
+// How many running and recently finished agents a card's list holds in `room` px: a row takes `step`,
+// the finished ones a label of `label`. When not all fit, `more` is kept for the line that counts the rest.
+function fitRows(room, step, label, more, running, finished) {
+    if (!(step > 0))
+        return {"running": 0, "done": 0};
+    if (running * step + (finished > 0 ? label + finished * step : 0) <= room)
+        return {"running": running, "done": finished};
+    const left = room - more;
+    const shown = Math.min(running, Math.max(0, Math.floor(left / step)));
+    return {
+        "running": shown,
+        "done": Math.min(finished, Math.max(0, Math.floor((left - shown * step - label) / step)))
+    };
+}

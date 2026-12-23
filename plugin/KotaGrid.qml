@@ -62,7 +62,7 @@ Item {
             spec: spec,
             options: options,
             size: options === null ? null : KotaCards.fitNewCard(widgets, columns, rowBudget, spec.type, spec,
-                {w: spec.minW, h: spec.minH}, isAvailable)
+                {w: spec.minW, h: spec.minH, sizes: spec.sizes}, isAvailable)
         };
     })
     readonly property var addable: candidates.filter(candidate => candidate.size !== null)
@@ -467,11 +467,10 @@ Item {
                 onResizeRequested: (requestedWidth, requestedHeight) => {
                     const w = Math.round((requestedWidth + DashMetrics.gridGap) / startPitch);
                     const h = Math.round((requestedHeight + DashMetrics.gridGap) / (DashMetrics.gridRowUnit + DashMetrics.gridGap));
-                    const wanted = {
-                        w: KotaCards.dimension(w, spec.minW, Math.min(spec.maxW, root.columnCap - startCol), spec.w),
-                        h: KotaCards.dimension(h, spec.minH, spec.maxH, spec.h)
-                    };
-                    const min = {w: spec.minW, h: spec.minH};
+                    const wanted = KotaCards.nearestSize(spec,
+                        KotaCards.dimension(w, spec.minW, Math.min(spec.maxW, root.columnCap - startCol), spec.w),
+                        KotaCards.dimension(h, spec.minH, spec.maxH, spec.h));
+                    const min = {w: spec.minW, h: spec.minH, sizes: spec.sizes};
                     root.previewPanelColumns(startCol, wanted.w);
                     // kotaBar's own: check the size against the layout the preview will show. Dux checks the
                     // first move against the unpinned items in their stored order, while its preview pins

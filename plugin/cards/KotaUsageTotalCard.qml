@@ -136,6 +136,9 @@ Card {
         readonly property int count: Math.max(1, values.length)
         readonly property real gap: count > 14 ? Theme.spacingXXS : Theme.spacingXS
         readonly property real barWidth: Math.max(1, (width - gap * (count - 1)) / count)
+        // A few days stay slim columns, from the card's left edge to its right one
+        readonly property real slim: Math.min(barWidth, Theme.spacingM)
+        readonly property real step: values.length > 1 ? (width - slim) / (values.length - 1) : 0
         readonly property color quietColor: card.tinted ? Theme.withAlpha(card.contentColor, Theme.stateLayerDrag * 2)
             : Theme.blend(Theme.primaryContainer, card.accentColor, Theme.stateLayerDrag)
         property int hovered: -1
@@ -153,8 +156,8 @@ Card {
             Rectangle {
                 required property int index
                 readonly property var value: columns.values[index]
-                x: index * (columns.barWidth + columns.gap)
-                width: columns.barWidth
+                x: Math.round(index * columns.step)
+                width: columns.slim
                 // A known day of zero still shows a hairline, so it reads as measured
                 height: value === null ? 0 : Math.max(Theme.outlineWidthFocused, columns.height * value / columns.peak)
                 anchors.bottom: parent.bottom
@@ -170,7 +173,7 @@ Card {
             hoverEnabled: true
             acceptedButtons: Qt.NoButton
             onPositionChanged: mouse => {
-                const i = Math.floor(mouse.x / (columns.barWidth + columns.gap));
+                const i = columns.step > 0 ? Math.round((mouse.x - columns.slim / 2) / columns.step) : 0;
                 columns.hovered = i >= 0 && i < columns.values.length ? i : -1;
             }
             onExited: columns.hovered = -1

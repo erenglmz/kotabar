@@ -22,9 +22,6 @@ Set up once, no manual settings.
   clearly brighter than a 1.1M one. (Quartile levels made such days look almost the same.) No
   absolute threshold: Anthropic gives no token→quota ratio.
 - Active days (`active_days`, per page): the period's days up to today with tokens > 0.
-- Streak (`streak`): runs of consecutive local days with tokens > 0. `current` ends today, or
-  yesterday while today has nothing yet; `longest` is the longest run in the kept history. A day
-  without a record breaks a run: only usage that was actually read counts.
 """
 import calendar
 import datetime as dt
@@ -42,21 +39,6 @@ def share(tokens, peak):
 
 def _active(days, key):
     return ((days.get(key) or {}).get("tokens") or 0) > 0
-
-
-def streak(days, today):
-    """→ {"current": n, "longest": n}: consecutive local days with tokens > 0, up to `today` (a date)."""
-    active = sorted(dt.date.fromisoformat(k) for k in days if _active(days, k) and k <= today.isoformat())
-    longest, run, prev = 0, 0, None
-    for d in active:
-        run = run + 1 if prev is not None and (d - prev).days == 1 else 1
-        longest, prev = max(longest, run), d
-    current = 0
-    d = today if _active(days, today.isoformat()) else today - dt.timedelta(days=1)
-    while _active(days, d.isoformat()):
-        current += 1
-        d -= dt.timedelta(days=1)
-    return {"current": current, "longest": longest}
 
 
 def _clamped(year, month, day):
@@ -187,6 +169,5 @@ def build(activity, now, profile_day=profile_renewal_day):
         "renewal_source": rsrc,
         "complete": bool(activity.get("complete")),   # totals may be incomplete before the first scan finishes
         "current_page": current,
-        "streak": streak(days, today),
         "pages": pages,
     }

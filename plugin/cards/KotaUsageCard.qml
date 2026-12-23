@@ -244,9 +244,10 @@ Card {
         // The strip's month names stand over their first weeks
         readonly property real monthsHeight: strip ? Math.ceil(monthFont.height) + Theme.spacingXS : 0
         readonly property real weekRoom: height - monthsHeight
-        // The side follows the short way (seven weekdays), the long way takes as many weeks as fit
+        // The side follows the short way (seven weekdays), the long way takes as many weeks as fit. The
+        // strip's squares keep that height at every width: only the number of weeks changes.
         readonly property var fill: UsageData.fillColumns(width, UsageData.fitSide(strip ? weekRoom : width, 7, card.gap, card.cellCap),
-                                                          card.gap, strip ? 0 : 7, strip ? 7 : 0, weekRoom)
+                                                          card.gap, strip ? 0 : 7, strip ? 7 : 0, weekRoom, strip ? 1 : 4)
         readonly property real side: fill.side
         readonly property int weeks: side <= 0 ? 0 : strip ? fill.count : Math.max(1, Math.floor((height + card.gap) / (side + card.gap)))
         // Down the weeks the gap is the columns' where the height has room for it

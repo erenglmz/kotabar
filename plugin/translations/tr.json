@@ -53,12 +53,6 @@
     "Weekly · %1": {
         "Weekly · %1": "Haftalık · %1"
     },
-    "%1 day": {
-        "%1 day": "%1 gün"
-    },
-    "%1 days": {
-        "%1 days": "%1 gün"
-    },
     "%1-day": {
         "%1-day": "%1 günlük"
     },
@@ -404,24 +398,6 @@
     "%1 vs previous": {
         "%1 vs previous": "Önceki aralığa göre %1"
     },
-    "Usage streak": {
-        "Usage streak": "Kullanım serisi"
-    },
-    "Longest: %1": {
-        "Longest: %1": "En uzun: %1"
-    },
-    "Longest streak: %1": {
-        "Longest streak: %1": "En uzun seri: %1"
-    },
-    "%1 / %2 active days": {
-        "%1 / %2 active days": "%1 / %2 aktif gün"
-    },
-    "Active days: %1": {
-        "Active days: %1": "Aktif gün: %1"
-    },
-    "Last 14 days: %1": {
-        "Last 14 days: %1": "Son 14 gün: %1"
-    },
     "%1%": {
         "%1%": "%%1"
     },
@@ -430,9 +406,6 @@
     },
     "History could not be read": {
         "History could not be read": "Geçmiş okunamadı"
-    },
-    "Days": {
-        "Days": "Gün"
     },
     "Tab": {
         "Tab": "Sekme"
@@ -460,5 +433,74 @@
     },
     "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": {
         "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": "Kullanım, penceresinde geçen sürenin 10 puan ya da daha fazla önündeyse (yukarı) ya da gerisindeyse (aşağı) yüzdenin yanında bir ok çıkar"
+    },
+    "Will it last?": {
+        "Will it last?": "Yeter mi?"
+    },
+    "Full": {
+        "Full": "Dolu"
+    },
+    "Full around ~%1": {
+        "Full around ~%1": "~%1 gibi dolar"
+    },
+    "Close call": {
+        "Close call": "Sınırda"
+    },
+    "It lasts": {
+        "It lasts": "Yeter"
+    },
+    "Not clear yet": {
+        "Not clear yet": "Henüz belli değil"
+    },
+    "resets in %1": {
+        "resets in %1": "%1 sonra sıfırlanır"
+    },
+    "resets at %1": {
+        "resets at %1": "sıfırlanma %1"
+    },
+    "%1 at reset": {
+        "%1 at reset": "sıfırlanınca %1"
+    },
+    "Too few measurements": {
+        "Too few measurements": "Yeterli ölçüm yok"
+    },
+    "An estimate from the current speed": {
+        "An estimate from the current speed": "Şu anki hıza göre tahmin"
+    },
+    "Notifications": {
+        "Notifications": "Bildirimler"
+    },
+    "An agent waits for you": {
+        "An agent waits for you": "Agent seni bekliyor"
+    },
+    "When an agent has been waiting for an approval or an answer for a few seconds": {
+        "When an agent has been waiting for an approval or an answer for a few seconds": "Bir agent birkaç saniyedir onay ya da yanıt bekliyorsa"
+    },
+    "A limit is almost full": {
+        "A limit is almost full": "Limit dolmak üzere"
+    },
+    "When a limit passes 90 percent": {
+        "When a limit passes 90 percent": "Bir limit yüzde 90'ı geçince"
+    },
+    "A full limit resets": {
+        "A full limit resets": "Dolan limit sıfırlandı"
+    },
+    "Only for a limit that had passed 90 percent": {
+        "Only for a limit that had passed 90 percent": "Yalnız yüzde 90'ı geçmiş limit için"
+    },
+    "An agent is waiting for you": {
+        "An agent is waiting for you": "Bir agent seni bekliyor"
+    },
+    "%1 limit is almost full": {
+        "%1 limit is almost full": "%1 limiti dolmak üzere"
+    },
+    "%1 limit has reset": {
+        "%1 limit has reset": "%1 limiti sıfırlandı"
+    },
+    "No fresh reading": {
+        "No fresh reading": "Güncel ölçüm yok"
+    },
+    "The mark: time passed in the window": {
+        "The mark: time passed in the window": "Çizgi: pencerede geçen süre"
     }
 }

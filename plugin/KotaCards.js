@@ -124,11 +124,9 @@ function resolve(definitions, saved) {
         return true;
     }).map(item => {
         const spec = specFor(definitions, item.id);
-        const widget = {
-            "id": item.id,
-            "w": dimension(item.w, spec.minW, spec.maxW, spec.w),
-            "h": dimension(item.h, spec.minH, spec.maxH, spec.h)
-        };
+        const widget = Object.assign({
+            "id": item.id
+        }, nearestSize(spec, dimension(item.w, spec.minW, spec.maxW, spec.w), dimension(item.h, spec.minH, spec.maxH, spec.h)));
         for (const option of optionSpecs(spec))
             widget[option.key] = optionValue(option, item[option.key]);
         // kotaBar's own: a stored place far outside any panel (a damaged save) is dropped and the card
@@ -318,10 +316,27 @@ function rowLimit(cards, order, columns, rows, isAvailable) {
     return Math.max(rows, packCells(cards, order, columns, isAvailable).rows);
 }
 
+// kotaBar's own: a type may list the only sizes it looks right in ("sizes": [[w, h], ...]) where the
+// bounds alone would also allow, say, a one-column card two rows tall
+function sizeAllowed(spec, w, h) {
+    return !Array.isArray(spec.sizes) || spec.sizes.some(s => s[0] === w && s[1] === h);
+}
+
+// The allowed size nearest to the asked one; of two as near, the smaller
+function nearestSize(spec, w, h) {
+    if (sizeAllowed(spec, w, h))
+        return {"w": w, "h": h};
+    const far = s => Math.abs(s[0] - w) + Math.abs(s[1] - h);
+    const best = spec.sizes.reduce((a, b) => far(b) < far(a) || (far(b) === far(a) && b[0] * b[1] < a[0] * a[1]) ? b : a);
+    return {"w": best[0], "h": best[1]};
+}
+
 function fitWithin(cards, order, columns, limit, index, want, min, isAvailable) {
     let best = null;
     for (let w = Math.min(columns, want.w); w >= min.w; w--) {
         for (let h = want.h; h >= min.h; h--) {
+            if (!sizeAllowed(min, w, h))
+                continue;
             const trial = cards.slice();
             trial[index] = Object.assign({}, cards[index], {
                 "w": w,

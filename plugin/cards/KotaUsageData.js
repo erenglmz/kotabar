@@ -7,11 +7,6 @@ function dayNumber(date) {
     return Date.parse(date) / millisecondsPerDay;
 }
 
-function dayCount(page) {
-    const count = dayNumber(page?.end) - dayNumber(page?.start);
-    return Number.isInteger(count) && count > 0 ? count : null;
-}
-
 function cellsByDay(grid) {
     const cells = new Map();
     for (const page of grid?.pages ?? []) {
@@ -89,12 +84,12 @@ function calendarDays(today, weeks, firstDay) {
 
 // Whole-pixel columns that end exactly (or nearly) at the right edge of `room`, so the squares line up
 // with the card's title on the left and its edge on the right: a gap up to 2 px wider or squares up to
-// 4 px narrower than asked. `count` 0: as many columns as fit. `rows` of them must fit in `height`.
+// `shrink` px narrower than asked. `count` 0: as many columns as fit. `rows` of them must fit in `height`.
 // → { side, gap, rowGap, count }
-function fillColumns(room, side, gap, count, rows = 0, height = 0) {
+function fillColumns(room, side, gap, count, rows = 0, height = 0, shrink = 4) {
     let best = null, bestScore = Infinity;
     for (let g = gap; g <= gap + 2; g++) {
-        for (let s = side; s > 0 && s >= side - 4; s--) {
+        for (let s = side; s > 0 && s >= side - shrink; s--) {
             const n = count || Math.floor((room + g) / (s + g));
             const left = room - (n * s + (n - 1) * g);
             if (n < 1 || left < 0 || (rows && rows * s + (rows - 1) * gap > height))

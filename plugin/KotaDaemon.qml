@@ -1,10 +1,14 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
+import qs.Common
 import qs.Services
+import "KotaNotify.js" as KotaNotify
 
 // One instance per shell. Keeps the helper watcher (`helper/kotabar.py watch`) running and
 // shares each stdout line (the full state JSON) with every bar instance through a global var.
-// Data collection, validation and polling decisions all live in the helper; no logic here.
+// Data collection, validation and polling decisions all live in the helper. The optional desktop
+// notifications are sent from here (one instance, so each is sent once); KotaNotify.js decides them.
 Item {
     id: root
 
@@ -24,6 +28,62 @@ Item {
     function publish(state) {
         lastState = state;
         (pluginService || PluginService).setGlobalVar(pluginId, "state", state);
+        notifyAbout(state);
+    }
+
+    // ---------- desktop notifications (Settings → Notifications, all off by default) ----------
+    property var notifyMemory: null
+
+    function notifyAbout(state) {
+        const step = KotaNotify.step(notifyMemory, state, Date.now() / 1000);
+        notifyMemory = step.memory;
+        for (const e of step.events)
+            send(e, state);
+        if (step.pending)
+            waitTimer.restart();
+    }
+
+    function wanted(key) {
+        return (pluginService || PluginService).loadPluginData(pluginId, key, false) === true;
+    }
+
+    function accountText(p, state) {
+        const several = (state.providers || []).filter(o => o.id === p.id).length > 1;
+        return several && p.account?.name ? p.account.name : p.name;
+    }
+
+    function windowText(w) {
+        if (w.id === "session")
+            return I18n.trFor("kotaBar", "5-hour");
+        return w.id === "weekly" ? I18n.trFor("kotaBar", "Weekly") : I18n.trFor("kotaBar", "Weekly · %1").arg(w.label);
+    }
+
+    function send(e, state) {
+        let title = "", body = "", urgency = "normal";
+        if (e.kind === "waiting") {
+            if (!wanted("notifyWaiting"))
+                return;
+            title = I18n.trFor("kotaBar", "An agent is waiting for you");
+            body = e.node.name || e.node.model_label || "";
+        } else if (e.kind === "high") {
+            if (!wanted("notifyHigh"))
+                return;
+            title = I18n.trFor("kotaBar", "%1 limit is almost full").arg(accountText(e.provider, state));
+            body = windowText(e.win) + " · " + I18n.trFor("kotaBar", "%1%").arg(Math.floor(e.win.percent));
+        } else {
+            if (!wanted("notifyReset"))
+                return;
+            title = I18n.trFor("kotaBar", "%1 limit has reset").arg(accountText(e.provider, state));
+            body = windowText(e.win);
+            urgency = "low";
+        }
+        Quickshell.execDetached(["notify-send", "-a", "kotabar", "-u", urgency, "-i", "material:data_usage", "--", title, KotaNotify.plain(body)]);
+    }
+
+    Timer {
+        id: waitTimer
+        interval: 2000
+        onTriggered: root.notifyAbout(root.lastState)
     }
 
     // While the helper is down nothing is being measured: the last values turn stale (with their own

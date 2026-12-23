@@ -369,6 +369,42 @@ PluginSettings {
         }
     }
 
+    // ---------- notifications ----------
+    property bool notifyWaiting: loadValue("notifyWaiting", false) === true
+    property bool notifyHigh: loadValue("notifyHigh", false) === true
+    property bool notifyReset: loadValue("notifyReset", false) === true
+
+    function readNotify() {
+        notifyWaiting = loadValue("notifyWaiting", false) === true;
+        notifyHigh = loadValue("notifyHigh", false) === true;
+        notifyReset = loadValue("notifyReset", false) === true;
+    }
+
+    SettingsCard {
+        title: I18n.trFor("kotaBar", "Notifications")
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "An agent waits for you")
+            description: I18n.trFor("kotaBar", "When an agent has been waiting for an approval or an answer for a few seconds")
+            checked: root.notifyWaiting
+            onToggled: checked => root.saveValue("notifyWaiting", checked)
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "A limit is almost full")
+            description: I18n.trFor("kotaBar", "When a limit passes 90 percent")
+            checked: root.notifyHigh
+            onToggled: checked => root.saveValue("notifyHigh", checked)
+        }
+
+        SettingsToggleRow {
+            text: I18n.trFor("kotaBar", "A full limit resets")
+            description: I18n.trFor("kotaBar", "Only for a limit that had passed 90 percent")
+            checked: root.notifyReset
+            onToggled: checked => root.saveValue("notifyReset", checked)
+        }
+    }
+
     // ---------- panel tabs ----------
     // DankMaterialShell: Copyright (c) 2025 Avenge Media LLC, MIT License.
     // Adapted from DankMaterialShell Modules/Settings/DDashTab.qml, the Tabs card (MIT): the tab bar's
@@ -426,6 +462,7 @@ PluginSettings {
             root.tabPosition = root.readTabPosition();
             root.tabsEvenlySpaced = root.loadValue("tabsEvenlySpaced", true) !== false;
             root.readBar();
+            root.readNotify();
         }
     }
     onPluginServiceChanged: {
@@ -433,6 +470,7 @@ PluginSettings {
         tabPosition = readTabPosition();
         tabsEvenlySpaced = loadValue("tabsEvenlySpaced", true) !== false;
         readBar();
+        readNotify();
     }
 
     SettingsCard {

@@ -198,7 +198,7 @@ class QmlTextTests(unittest.TestCase):
 
     def test_card_titles_start_at_the_same_top_inset(self):
         for name in ("KotaLimitCard", "KotaLimitChartCard", "KotaUsageCard",
-                     "KotaUsageTotalCard", "KotaUsageStreakCard"):
+                     "KotaUsageTotalCard", "KotaForecastCard"):
             with self.subTest(card=name):
                 lines = self.lines_of(name)
                 self.assertIn("pad: Theme.spacingM", "\n".join(lines))
@@ -283,7 +283,7 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("Text.Fit", value)
         self.assertIn("elide: Text.ElideNone", value)
         registry = "\n".join(self.lines_of("KotaCardTypes"))
-        definition = registry.split('"type": "usage-total"')[1].split('"type": "usage-streak"')[0]
+        definition = registry.split('"type": "usage-total"')[1]
         self.assertIn('"minW": 1', definition)
         self.assertIn('"minH": 1', definition)
         self.assertIn('"maxW": 2', definition)

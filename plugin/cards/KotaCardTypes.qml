@@ -9,7 +9,8 @@ import "../KotaCards.js" as KotaCards
 //   component the card's body; it is given widgetId (the instance id), widgetOptions (its resolved
 //             options, sizes and place), live, and kota (KotaWidget: providers, agTree, claudeGrid,
 //             helper functions and the old card components)
-//   w/h       default size in cells; minW/minH/maxW/maxH its bounds
+//   w/h       default size in cells; minW/minH/maxW/maxH its bounds; sizes: the only sizes allowed
+//             within them (none: all)
 //   options   Dux option specs (DashRegistry.toggle/choice/number/slider/toneOption)
 //   category  the edit panel's group (categories below)
 //   perAccount a tab holds the card once per account; any other type once (KotaCards.newCardOptions)
@@ -38,8 +39,8 @@ QtObject {
     readonly property Component usageTotalBody: Component {
         KotaUsageTotalCard {}
     }
-    readonly property Component usageStreakBody: Component {
-        KotaUsageStreakCard {}
+    readonly property Component forecastBody: Component {
+        KotaForecastCard {}
     }
 
     // The account choice: "" follows the default account (the Claude login in the default folder).
@@ -107,9 +108,11 @@ QtObject {
             "h": 2,
             "minW": 1,
             "minH": 1,
-            // Four columns show the same rows as three, only with longer bars
+            // Four columns show the same rows as three, only with longer bars; one row three columns
+            // wide says no more than two columns do
             "maxW": 3,
             "maxH": 2,
+            "sizes": [[1, 1], [2, 1], [1, 2], [2, 2], [3, 2]],
             "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
                     "dynamic": true
                 }), DashRegistry.toneOption()],
@@ -144,6 +147,24 @@ QtObject {
                         "text": I18n.trFor("kotaBar", "1 month")
                     }
                 ]), DashRegistry.toneOption()],
+            "category": "limits",
+            "perAccount": true
+        },
+        {
+            "type": "forecast",
+            "text": I18n.trFor("kotaBar", "Will it last?"),
+            "icon": "hourglass_bottom",
+            "component": forecastBody,
+            "w": 2,
+            "h": 1,
+            "minW": 2,
+            "minH": 1,
+            // One row: the answer; two rows: each window's own. Wider or taller shows nothing more
+            "maxW": 2,
+            "maxH": 2,
+            "options": [Object.assign(DashRegistry.choice("account", I18n.trFor("kotaBar", "Account"), "", accountChoices), {
+                    "dynamic": true
+                }), DashRegistry.toneOption()],
             "category": "limits",
             "perAccount": true
         },
@@ -202,26 +223,13 @@ QtObject {
             "minH": 1,
             "maxW": 2,
             "maxH": 2,
+            // The second row is for the columns, and a month of them needs two columns of width
+            "sizes": [[1, 1], [2, 1], [2, 2]],
             "options": [DashRegistry.choice("period", I18n.trFor("kotaBar", "Period"), "current", [
                     {"value": "current", "text": I18n.trFor("kotaBar", "This period")},
                     {"value": "today", "text": I18n.trFor("kotaBar", "Today")},
                     {"value": "week", "text": I18n.trFor("kotaBar", "Last 7 days")}
                 ]), DashRegistry.toneOption()],
-            "category": "usage"
-        },
-        {
-            "type": "usage-streak",
-            "text": I18n.trFor("kotaBar", "Usage streak"),
-            "icon": "local_fire_department",
-            "component": usageStreakBody,
-            "w": 2,
-            "h": 1,
-            "minW": 1,
-            "minH": 1,
-            // Three columns show the two columns' content with an empty right half
-            "maxW": 2,
-            "maxH": 2,
-            "options": [DashRegistry.toneOption()],
             "category": "usage"
         }
     ]
@@ -239,9 +247,9 @@ QtObject {
     ]
 
     // A new card's first option values among the cards already placed, or null when the tab already
-    // holds it (for a limit card or chart: one per account, the chart also once for all accounts)
+    // holds it (for a limit card, forecast or chart: one per account, the chart also once for all accounts)
     function newOptionsFor(spec, placed) {
-        if (spec.type === "limit")
+        if (spec.type === "limit" || spec.type === "forecast")
             return KotaCards.newCardOptions(spec, placed, accountIds,
                 w => kota ? kota.accountId(kota.limitProviderFor(w.account)) : w.account);
         if (spec.type === "limit-chart")

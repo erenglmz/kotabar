@@ -1114,11 +1114,11 @@ PluginComponent {
         property color headContent: Theme.surfaceText
         readonly property var runRows: KotaAgents.rows(root.agTree, 0, [])
         readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
-        readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
-        readonly property int capacity: Math.max(0, Math.floor(room / rowStep))
-        readonly property int runShown: Math.min(runRows.length, capacity)
-        // the "Recently finished" label takes a row's place
-        readonly property int doneShown: Math.min(root.agFresh.length, Math.max(0, capacity - runShown - 1))
+        // What is under the title, less the "+2 more" line when something has to be left out
+        readonly property var fit: KotaAgents.fitRows(height - Theme.spacingM * 2 - head.height, rowStep, finishedLabel.height + Theme.spacingS,
+            more.height + Theme.spacingS, runRows.length, root.agFresh.length)
+        readonly property int runShown: fit.running
+        readonly property int doneShown: fit.done
         readonly property int hidden: runRows.length - runShown + root.agFresh.length - doneShown
 
         width: parent ? parent.width : 0
@@ -1176,6 +1176,21 @@ PluginComponent {
             }
         }
 
+        // Nothing runs, but some have just finished: say so in the room above them
+        KotaEmptyState {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: Theme.spacingM + head.height + Theme.spacingS
+            anchors.bottom: finishedRows.top
+            visible: root.ag !== null && agc.runRows.length === 0 && height >= Theme.iconSizeLarge * 2
+            face: "(-_-) zzz"
+            iconName: "smart_toy"
+            title: I18n.trFor("kotaBar", "No agents running")
+            inkColor: Theme.surfaceVariantText
+            titleColor: agc.headContent
+        }
+
         Column {
             id: finishedRows
             anchors.left: parent.left
@@ -1187,6 +1202,7 @@ PluginComponent {
             visible: agc.doneShown > 0
 
             SectionLabel {
+                id: finishedLabel
                 visible: agc.doneShown > 0
                 text: I18n.trFor("kotaBar", "Recently finished")
             }
