@@ -136,6 +136,21 @@ class QmlTextTests(unittest.TestCase):
         if uses_sysmon:
             self.assertGreaterEqual(version, (2, 2, 0))
 
+    def test_the_clock_ticks_every_second_only_for_an_open_panel(self):
+        # the bar shows minutes: with the panel closed a running agent must not re-evaluate it every second
+        with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as f:
+            source = f.read()
+        self.assertIn("interval: root.panelShown && root.agRunning > 0 ? 1000 : 15000", source)
+        # and opening the panel sets it at once, instead of showing a duration up to 15 s behind
+        self.assertRegex(source, r"onPanelShownChanged: \{[^}]*if \(panelShown\) \{\s*now = Date\.now\(\);")
+
+    def test_nothing_runs_a_program_the_plugin_does_not_declare(self):
+        # `dms` is the shell itself, sh is on every system and python3 a declared dependency (plugin.json)
+        for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True):
+            with open(path, encoding="utf-8") as f:
+                for program in re.findall(r'(?:execDetached|runCommand)\((?:"[^"]*", )?\["([^"]+)"', f.read()):
+                    self.assertIn(program, ("dms", "python3", "sh"), path)
+
     def test_only_the_javascript_that_qml_has(self):
         # Node runs these in the tests, QML's own engine does not have them
         missing = re.compile(r"\.(flat|flatMap|at|replaceAll|findLast|findLastIndex|toSorted)\(|Object\.(fromEntries|groupBy)\(|structuredClone\(")

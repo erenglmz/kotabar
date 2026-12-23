@@ -77,7 +77,7 @@ Item {
             body = windowText(e.win);
             urgency = "low";
         }
-        Quickshell.execDetached(["notify-send", "-a", "kotabar", "-u", urgency, "-i", "material:data_usage", "--", title, KotaNotify.plain(body)]);
+        Quickshell.execDetached(["dms", "notify", "-a", "kotabar", "-u", urgency, "-i", "material:data_usage", "--", title, KotaNotify.plain(body)]);
     }
 
     Timer {
