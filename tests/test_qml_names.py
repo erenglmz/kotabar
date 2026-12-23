@@ -129,6 +129,16 @@ class QmlTextTests(unittest.TestCase):
         if uses_sysmon:
             self.assertGreaterEqual(version, (2, 2, 0))
 
+    def test_only_the_javascript_that_qml_has(self):
+        # Node runs these in the tests, QML's own engine does not have them
+        missing = re.compile(r"\.(flat|flatMap|at|replaceAll|findLast|findLastIndex|toSorted)\(|Object\.(fromEntries|groupBy)\(|structuredClone\(")
+        bad = []
+        for path in glob.glob(os.path.join(PLUGIN, "**", "*.*"), recursive=True):
+            if path.endswith((".qml", ".js")):
+                with open(path, encoding="utf-8") as fh:
+                    bad += [f"{os.path.relpath(path, PLUGIN)}:{n}" for n, line in enumerate(fh, 1) if missing.search(line)]
+        self.assertEqual(bad, [])
+
     def test_font_weights_come_from_the_theme(self):
         # Font.Medium/Bold ignore the shell's font weight setting that Theme.fontWeightMedium/Bold follow
         bad = []
@@ -199,13 +209,12 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("anchors.margins: Theme.spacingM", agents)
 
     def test_limit_and_usage_controls_do_not_determine_title_height(self):
-        limit = self.lines_of("KotaLimitCard")
-        _, caption = next(object_blocks(limit, "AccountCaption"))
-        self.assertIn("anchors.verticalCenter: head.verticalCenter", caption)
-        self.assertNotIn("component AccountLine:", "\n".join(limit))
+        limit = "\n".join(self.lines_of("KotaLimitCard"))
+        self.assertIn('detail: card.resetsShown || card.barsShown ? card.caption : ""', limit)
+        self.assertNotIn("component AccountCaption:", limit)
         usage = self.lines_of("KotaUsageCard")
         nav = next(block for _, block in object_blocks(usage, "Row") if "id: nav" in block)
-        self.assertIn("anchors.top: parent.top", nav)
+        self.assertIn("anchors.verticalCenter: header.verticalCenter", nav)
         _, header = next(object_blocks(usage, "KotaCardHead"))
         self.assertNotIn("nav.height", header)
 
@@ -245,7 +254,10 @@ class QmlTextTests(unittest.TestCase):
         detail = next(block for _, block in object_blocks(head, "StyledText") if "id: detailLabel" in block)
         self.assertIn('property string detail: ""', "\n".join(head))
         self.assertIn('visible: head.showTitle && head.detail !== ""', detail)
-        self.assertIn("color: Theme.surfaceVariantText", detail)
+        self.assertIn("property color detailColor: Theme.surfaceVariantText", "\n".join(head))
+        self.assertIn("color: head.detailColor", detail)
+        # Every card's detail ends at the card's right edge
+        self.assertIn("horizontalAlignment: Text.AlignRight", detail)
         self.assertIn("wrapMode: Text.NoWrap", detail)
         chart = "\n".join(self.lines_of("KotaLimitChartView"))
         self.assertIn("reading.modelData.line.name", chart)
@@ -274,8 +286,8 @@ class QmlTextTests(unittest.TestCase):
         with open(os.path.join(PLUGIN, "KotaWidget.qml"), encoding="utf-8") as fh:
             widget = fh.read()
         self.assertNotIn("sourceName(", widget)
-        self.assertIn("root.limitTip(group.prov, group.wins)", widget)
-        self.assertIn("root.limitTip(vgroup.prov, vgroup.wins)", widget)
+        self.assertIn("root.limitTip(group.prov, group.prov.windows)", widget)
+        self.assertIn("root.limitTip(vgroup.prov, vgroup.prov.windows)", widget)
         self.assertIn('estimated ? "~" : ""', widget)
         self.assertIn("kota.limitTip(provider, windows)", "\n".join(self.lines_of("KotaLimitCard")))
         chart = "\n".join(self.lines_of("KotaLimitChartView"))
@@ -318,15 +330,28 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("wrapTitle: true", card)
         self.assertIn('text: card.tipText || (!card.hasWindows && empty.cut ? card.emptyReason : "")', card)
         empty = "\n".join(self.lines_of("KotaEmptyState"))
-        self.assertIn("readonly property bool cut: tiny || titleText.truncated", empty)
+        self.assertIn("readonly property bool cut: tiny || (line ? lineText.truncated : titleText.truncated)", empty)
         self.assertIn("maximumLineCount: root.twoLineTitle ? 2 : 1", empty)
 
-    def test_the_one_line_bars_count_the_windows_they_leave_out(self):
+    def test_a_bar_rows_reset_is_placed_without_switching_anchors(self):
+        # Anchors switched between the one-line and two-line forms left the reset over the window's name
         lines = self.lines_of("KotaLimitCard")
-        more = next(block for _, block in object_blocks(lines, "StyledText") if "id: moreText" in block)
-        self.assertIn('text: I18n.trFor("kotaBar", "+%1").arg(bars.hiddenCount)', more)
-        self.assertIn("visible: bars.hiddenCount > 0", more)
-        self.assertIn("anchors.rightMargin: bars.moreWidth", "\n".join(lines))
+        reset = next(block for _, block in object_blocks(lines, "StyledText") if "id: rowReset" in block)
+        self.assertNotIn("anchors.", reset)
+        self.assertRegex(reset, r"x: bars\.twoLines \? 0 :")
+        self.assertNotIn(": undefined", "\n".join(lines))
+
+    def test_the_hidden_measuring_row_counts_its_second_line(self):
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        _, row = next(object_blocks(widget.splitlines(), "component AgentRow: Item"))
+        self.assertIn("height: arHeadLine.height + (noted ? arNote.height : 0)", row)
+
+    def test_tabs_are_read_afresh_before_they_change(self):
+        widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
+        for name in ("addTab()", "updateTab(id, changes)", "removeTab(id)", "setTabOrder(ids)"):
+            body = widget[widget.index(f"function {name} {{"):]
+            self.assertEqual(body.splitlines()[1].strip(), "reloadPanelData();", name)
+        self.assertIn("KotaCards.normalizeTabs(saved)", widget[widget.index("function panelSnapshot()"):])
 
     def test_the_bar_rows_label_never_sizes_itself_by_its_text(self):
         # Its width bound to its own implicitWidth looped in the shell although it never wraps

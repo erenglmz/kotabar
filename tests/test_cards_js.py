@@ -234,7 +234,7 @@ class CardsLayoutTest(unittest.TestCase):
     def test_usage_grid_is_centered_at_its_existing_size(self):
         spec = next(t for t in card_types() if t["type"] == "usage")
         self.assertEqual((spec["minW"], spec["minH"], spec["maxW"], spec["maxH"]), (2, 2, 8, 3))
-        # The paged view is the card up to three columns and two rows
+        # The paged view is the card of two columns and two rows
         sizes = [(2, 2), (3, 2)]
         result = run_js("""
             // Cells of 128×96 with gaps of 8; the card's padding (12) and its header (32 - 8) taken off
@@ -252,6 +252,31 @@ class CardsLayoutTest(unittest.TestCase):
                 self.assertLessEqual(abs(2 * r["x"] + r["gridWidth"] - r["width"]), 1)
                 self.assertLessEqual(abs(2 * r["y"] + r["gridHeight"] - r["height"]), 1)
                 self.assertNotIn("figures", r)
+
+    def test_usage_columns_end_at_the_cards_edge(self):
+        result = run_js("""
+            console.log(JSON.stringify([240, 376, 512, 648, 784].flatMap(room => [[18, 150], [32, 256]].map(([side, height]) => {
+                const f = fillColumns(room, side, 4, 0, 7, height);
+                return [room - f.count * f.side - (f.count - 1) * f.gap, height - f.side * 7 - f.rowGap * 6, side - f.side, f.gap];
+            }))));
+        """, USAGE)
+        for left, below, smaller, gap in result:
+            self.assertTrue(0 <= left <= 8 and below >= 0 and 0 <= smaller <= 4 and 4 <= gap <= 6, result)
+        edges = run_js("console.log(JSON.stringify([columnX(0, 17, 18, 376), columnX(16, 17, 18, 376) + 18, columnX(0, 1, 18, 376)]));", USAGE)
+        self.assertEqual(edges, [0, 376, 0])
+        empty = run_js("console.log(JSON.stringify(fillColumns(-5, 0, 4, 7)));", USAGE)
+        self.assertEqual(empty, {"side": 0, "gap": 4, "rowGap": 4, "count": 0})
+
+    def test_months_are_named_over_their_first_week(self):
+        result = run_js("""
+            const start = dayNumber("2026-10-26");
+            const iso = m => [m.week, new Date(m.day * 86400000).toISOString().slice(0, 10)];
+            console.log(JSON.stringify([monthStarts(start, 9, 2).map(iso), monthStarts(start - 21, 12, 2).map(iso),
+                                        monthStarts(start, 6, 2).map(iso), monthStarts(null, 5, 2)]));
+        """, USAGE)
+        self.assertEqual(result, [[[0, "2026-11-01"], [5, "2026-12-01"]],
+                                  [[0, "2026-10-05"], [3, "2026-11-01"], [8, "2026-12-01"]],
+                                  [[0, "2026-11-01"]], []])
 
     def test_usage_grid_survives_a_card_without_room(self):
         result = run_js("console.log(JSON.stringify(gridLayout(10, 0, 4)));", USAGE)
@@ -704,7 +729,7 @@ class WidgetTextTest(unittest.TestCase):
         self.assertEqual(result, ["5-hour", "7-day", "1-day", "5h"])
 
     def test_limit_tooltips_show_age_and_staleness_without_sources(self):
-        result = run_widget(["windowTip", "windowLabel", "spanName", "windowStale", "pctText", "measuredAgo"], """
+        result = run_widget(["windowTip", "windowAge", "resetTip", "windowLabel", "spanName", "windowStale", "pctText", "measuredAgo"], """
             const now = Date.parse("2026-12-20T10:02:00Z");
             const base = {id: "session", percent: 4, measured_at: "2026-12-20T10:00:00Z"};
             const provider = {stale: true, measured_at: base.measured_at};
@@ -724,7 +749,7 @@ class WidgetTextTest(unittest.TestCase):
                          "5-hour: Reset · waiting for a new value", "5-hour: 4% · stale"])
 
     def test_unused_windows_show_zero_and_explain_first_use_only_in_tooltips(self):
-        result = run_widget(["windowDetail", "windowTip", "windowLabel", "spanName", "windowStale",
+        result = run_widget(["windowDetail", "windowTip", "windowAge", "resetTip", "windowLabel", "spanName", "windowStale",
                              "pctText", "measuredAgo", "agoText"], """
             const now = Date.parse("2026-12-20T10:02:00Z"), ageShowMinutes = 10;
             const untilText = () => "2 h", clockText = () => "12:00";
@@ -740,8 +765,8 @@ class WidgetTextTest(unittest.TestCase):
         """)
         expected = [["", "5-hour: 0% · The 5-hour window starts on first use"],
                     ["", "Weekly: 0% · The 7-day window starts on first use"],
-                    ["2 h  →  12:00", "5-hour: 0%"],
-                    ["Offline · no current value", "5-hour: Offline"],
+                    ["2 h → 12:00", "5-hour: 0% · 2 h → 12:00"],
+                    ["", "5-hour: Offline"],
                     ["Reset · waiting for a new value", "5-hour: Reset · waiting for a new value"]]
         self.assertEqual(result, [expected, expected])
 
@@ -1008,20 +1033,20 @@ class CardTextTest(unittest.TestCase):
 
     def side(self, windows, rings_shown):
         card = qml_source("cards", "KotaLimitCard.qml")
-        functions = "".join(qml_function(card, name) for name in ("shortLabel", "known", "sideText"))
+        functions = "".join(qml_function(card, name) for name in ("shortLabel", "known", "shortDetail", "sideText"))
         return run_js(TR_STUB + functions + """
             const kota = {pctText: n => n + "%%", untilText: () => "2 h", windowLabel: w => w.id};
             console.log(JSON.stringify(%s.map(w => sideText(w, %s))));
         """ % (json.dumps(windows), json.dumps(rings_shown)))
 
-    def test_the_side_line_of_an_offline_window_says_offline(self):
+    def test_the_side_line_is_the_time_left_and_the_caption_says_offline(self):
         windows = [{"id": "session", "percent": None, "offline": True, "resets_at": "x"},
                    {"id": "weekly", "percent": None, "offline": True},
                    {"id": "session", "percent": 5, "resets_at": "x"},
                    {"id": "session", "percent": 5, "resets_at": "x", "reset_passed": True},
                    {"id": "session", "percent": 5}]
         self.assertEqual(self.side(windows, True),
-                         ["5h · Offline", "Weekly · Offline", "5h · 2 h", "5h · Reset", ""])
+                         ["5h · 2 h", "", "5h · 2 h", "5h · Reset", ""])
 
     def test_without_rings_the_side_line_carries_the_percentage(self):
         windows = [{"id": "session", "percent": 67, "resets_at": "x"},
@@ -1029,20 +1054,54 @@ class CardTextTest(unittest.TestCase):
                    {"id": "weekly", "percent": None},
                    {"id": "session", "percent": None, "offline": True}]
         self.assertEqual(self.side(windows, False),
-                         ["5h · 67% · 2 h", "Weekly · 12%", "Weekly · —", "5h · Offline"])
+                         ["5h · 67% · 2 h", "Weekly · 12%", "Weekly · —", "5h · —"])
 
     def test_the_full_reason_for_an_empty_limit_card(self):
         reason = qml_binding(qml_source("cards", "KotaLimitCard.qml"), "emptyReason")
         result = run_js(TR_STUB + reason + """
-            let kota = {state: {}, errorText: () => "the whole error"}, provider = null, widgetOptions = {};
+            let kota = {state: {}, providers: [{}], errorText: () => "the whole error"}, provider = null, accountMissing = false;
             const out = [emptyReason()];
-            widgetOptions = {account: "gone"};
+            accountMissing = true;
             out.push(emptyReason());
+            accountMissing = false;
             provider = {};
             out.push(emptyReason());
             console.log(JSON.stringify(out));
         """)
         self.assertEqual(result, ["No Claude or Codex login found", "Account not found", "the whole error"])
+
+    def test_a_missing_account_with_no_login_at_all_says_no_login(self):
+        missing = qml_expression(qml_source("cards", "KotaLimitCard.qml"), "accountMissing")
+        result = run_js("""
+            const provider = null, widgetOptions = {account: "claude"};
+            console.log(JSON.stringify([[], [{}]].map(providers => { const kota = {providers}; return %s; })));
+        """ % missing)
+        self.assertEqual(result, [False, True])
+
+    def test_an_accounts_trouble_is_said_once(self):
+        result = run_widget(["providerStatus", "measuredAgo", "agoText", "ageText"], """
+            const now = Date.parse("2026-12-20T10:02:00Z"), ageShowMinutes = 10;
+            const at = "2026-12-20T10:00:00Z", old = "2026-12-20T09:40:00Z";
+            console.log(JSON.stringify([null, {measured_at: at}, {limit_reached: true, stale: true}, {windows: [{offline: true}]},
+                {stale: true, measured_at: at}, {stale: true}, {measured_at: old}].map(providerStatus)));
+        """)
+        self.assertEqual(result, ["", "", "Limit reached", "Offline", "2 min ago", "stale", "22 min ago"])
+
+    def test_the_limit_tooltip_lists_every_window_and_a_shared_age_once(self):
+        names = ["limitTip", "windowTip", "windowAge", "resetTip", "windowLabel", "spanName", "windowStale", "pctText", "measuredAgo"]
+        result = run_widget(names, """
+            const now = Date.parse("2026-12-20T10:02:00Z"), at = "2026-12-20T10:00:00Z";
+            const untilText = () => "2 h", clockText = () => "12:00", cardAccountName = p => p.name, shortErrorText = () => "";
+            const windows = ["session", "weekly", "a", "b"].map(id => ({id, percent: 5, resets_at: "x", measured_at: at, label: id}));
+            const mixed = [windows[0], {...windows[1], measured_at: "2026-12-20T09:00:00Z"}];
+            console.log(JSON.stringify([limitTip({name: "Claude"}, windows), limitTip({name: "Claude"}, mixed)]));
+        """)
+        shared, mixed = (text.split("\n") for text in result)
+        self.assertEqual(shared[0], "Claude · 2 min ago")
+        self.assertEqual(len(shared), 5)
+        self.assertNotIn("ago", "".join(shared[1:]))
+        self.assertEqual(mixed[0], "Claude")
+        self.assertTrue(all("ago" in line for line in mixed[1:]))
 
     def test_the_helper_path_is_decoded(self):
         # A folder with a space or a non-ASCII letter comes percent-encoded in the plugin's URL

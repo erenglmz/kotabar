@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Shapes
-import QtQuick.Effects
 import qs.Common
 import qs.DCommon.Widgets
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.Modules.DBar.Widgets
 import qs.Modules.DDash
 import qs.Services
 import "KotaCards.js" as KotaCards
 import "KotaBar.js" as KotaBar
+import "KotaAgents.js" as KotaAgents
 import "cards/KotaUsageData.js" as UsageData
 import "cards"
 
@@ -211,7 +212,8 @@ PluginComponent {
     // look stays as it always was.
     function accent(slot) {
         const a = Theme.accents ? Theme.accents[slot] : null;
-        return a ? a.container : Theme.primary;
+        // On a light surface the slot's own dark tone: its light one can hardly be seen there
+        return a ? (Theme.isLightMode ? a.onContainer : a.container) : Theme.primary;
     }
     function accountId(p) {
         return p && p.account ? p.account.id : (p ? p.id : "");
@@ -409,31 +411,54 @@ PluginComponent {
             : I18n.trFor("kotaBar", "stale")) : age;
     }
 
-    // The tooltip always includes the measurement age, even for a fresh value.
-    function windowTip(w, p) {
+    // What is wrong with an account's reading as a whole, short; "" for a good, recent one. A card says
+    // it once, in its caption, instead of under every window.
+    function providerStatus(p) {
+        if (!p)
+            return "";
+        if (p.limit_reached)
+            return I18n.trFor("kotaBar", "Limit reached");
+        if (p.offline || (p.windows || []).some(w => w.offline))
+            return I18n.trFor("kotaBar", "Offline");
+        if (p.stale)
+            return measuredAgo(p.measured_at) || I18n.trFor("kotaBar", "stale");
+        return ageText(p);
+    }
+
+    // One window in full: its percentage, when it resets, and (unless the caller says it for all the
+    // windows at once) how old the measurement is.
+    function windowTip(w, p, withAge = true) {
         let value;
         if (w.offline)
-            value = I18n.trFor("kotaBar", "Offline");
+            value = [I18n.trFor("kotaBar", "Offline"), resetTip(w)].filter(Boolean).join(" · ");
         else if (w.reset_passed)
             value = I18n.trFor("kotaBar", "Reset · waiting for a new value");
         else {
-            const age = measuredAgo(w.measured_at || p?.measured_at);
-            const stale = windowStale(w, p);
             const pct = typeof w.percent === "number" ? pctText(w.percent) : "—";
             const start = w.not_started ? I18n.trFor("kotaBar", "The %1 window starts on first use").arg(spanName(w)) : "";
-            value = [pct, start, stale ? I18n.trFor("kotaBar", "stale") : "", age].filter(Boolean).join(" · ");
+            value = [pct, start, resetTip(w), withAge ? windowAge(w, p) : ""].filter(Boolean).join(" · ");
         }
         return windowLabel(w) + ": " + value;
     }
 
+    function resetTip(w) {
+        return w.not_started || w.reset_passed || !w.resets_at ? "" : untilText(w.resets_at) + " → " + clockText(w.resets_at);
+    }
+
+    function windowAge(w, p) {
+        return [windowStale(w, p) ? I18n.trFor("kotaBar", "stale") : "", measuredAgo(w.measured_at || p?.measured_at)].filter(Boolean).join(" · ");
+    }
+
+    // An account's windows, a line each under its name. The measurements' age is in the first line when
+    // it is the same for every window, as it is almost always.
     function limitTip(p, windows) {
-        const lines = windows.slice(0, 3).map(w => windowTip(w, p));
-        if (windows.length > 3)
-            lines.push(I18n.trFor("kotaBar", "+%1").arg(windows.length - 3));
+        const ages = windows.filter(w => !w.offline && !w.reset_passed).map(w => windowAge(w, p));
+        const shared = ages.length > 0 && ages.every(a => a === ages[0]) ? ages[0] : "";
+        const lines = windows.map(w => windowTip(w, p, shared === ""));
         const error = p.limit_reached ? I18n.trFor("kotaBar", "Limit reached") : shortErrorText(p);
         if (error && !windows.some(w => w.offline))
             lines.push(error);
-        return [I18n.trFor("kotaBar", "Limits") + " · " + cardAccountName(p)].concat(lines).filter(Boolean).join("\n");
+        return [[cardAccountName(p), shared].filter(Boolean).join(" · ")].concat(lines).filter(Boolean).join("\n");
     }
 
     function windowLabel(w) {
@@ -459,11 +484,9 @@ PluginComponent {
     }
 
     function windowDetail(w, p) {
-        if (w.offline) {
-            // No network: the old percentage is withheld; the reset time is still known
-            const off = I18n.trFor("kotaBar", "Offline · no current value");
-            return w.resets_at && !w.reset_passed ? off + " · " + untilText(w.resets_at) : off;
-        }
+        // No network: the old percentage is withheld and the caption says so; the reset time is still known
+        if (w.offline)
+            return resetTip(w);
         if (w.reset_passed)
             return I18n.trFor("kotaBar", "Reset · waiting for a new value");
         // If the provider is fresh but this window is old (e.g. a model-specific weekly that only the
@@ -471,7 +494,7 @@ PluginComponent {
         const own = windowStale(w, p) && !p?.stale ? agoText(w.measured_at, true) : "";
         let s;
         if (!w.not_started && w.resets_at)
-            s = untilText(w.resets_at) + "  →  " + clockText(w.resets_at);  // time left → reset time
+            s = resetTip(w);  // time left → reset time
         else
             s = "";
         return own && s ? own + " · " + s : own + s;
@@ -544,6 +567,7 @@ PluginComponent {
         property var win: null
         readonly property string pace: root.barPace ? KotaBar.pace(win, prov, root.paceMargin) : ""
         visible: pace !== ""
+        opacity: 0.8
         name: pace === "up" ? "arrow_upward" : "arrow_downward"
         size: root.textSize
     }
@@ -624,6 +648,40 @@ PluginComponent {
 
     // ---------- bar pill ----------
 
+    // What Dux's PillTooltip reads from a bar widget; a plugin's own pill is not reachable from here
+    Item {
+        id: tipPill
+        readonly property var parentScreen: root.parentScreen
+        readonly property var axis: root.axis
+        readonly property bool isVerticalOrientation: root.axis?.isVertical ?? false
+        readonly property real barThickness: root.barThickness
+        readonly property real barSpacing: root.barSpacing
+        // As Dux's BarPill has it: a side bar on a lower screen
+        readonly property real minTooltipY: isVerticalOrientation && (parentScreen?.y ?? 0) > 0 ? barThickness + barSpacing : 0
+        readonly property var popoutTarget: QtObject {
+            readonly property bool shouldBeVisible: root.interactionActive
+        }
+        signal pressedAt
+        signal clicked
+    }
+
+    // Dux's own box holds one line; this content has one per window
+    component BarTip: PillTooltip {
+        id: barTip
+        pill: tipPill
+        customContent: Component {
+            StyledText {
+                text: barTip.text
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.tooltipText
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.NoWrap
+                // The box takes its width from this text: elided to a box still empty it would stay empty
+                elide: Text.ElideNone
+            }
+        }
+    }
+
     horizontalBarPill: Component {
         Row {
             spacing: Theme.spacingS
@@ -688,23 +746,27 @@ PluginComponent {
                                 font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
                             }
-                            Pct {
-                                id: barPct
+                            // No gap: the arrow's own box has air around it
+                            Row {
                                 visible: !cell.countdown
-                                value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
-                                estimated: !!cell.win?.reset_passed && !cell.win?.offline
-                                steady: groupLogo.busy
-                                // The busy color replaces only the normal color: warning, critical and stale still show.
-                                baseColor: root.levelColor(group.prov, cell.win, steady ? groupLogo.colorOverride : Theme.widgetTextColor)
-                                font.pixelSize: root.textSize
                                 anchors.verticalCenter: parent.verticalCenter
-                            }
-                            PaceArrow {
-                                visible: pace !== "" && !cell.countdown
-                                prov: group.prov
-                                win: cell.win
-                                color: barPct.color
-                                anchors.verticalCenter: parent.verticalCenter
+                                Pct {
+                                    id: barPct
+                                    value: cell.win && cell.win.percent !== null && cell.win.percent !== undefined ? Math.round(cell.win.percent) : -1
+                                    estimated: !!cell.win?.reset_passed && !cell.win?.offline
+                                    steady: groupLogo.busy
+                                    // The busy color replaces only the normal color: warning, critical and stale still show.
+                                    baseColor: root.levelColor(group.prov, cell.win, steady ? groupLogo.colorOverride : Theme.widgetTextColor)
+                                    font.pixelSize: root.textSize
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                PaceArrow {
+                                    visible: pace !== ""
+                                    prov: group.prov
+                                    win: cell.win
+                                    color: barPct.color
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
                             StyledText {
                                 visible: cell.countdown
@@ -716,15 +778,12 @@ PluginComponent {
                         }
                     }
                     HoverHandler {
-                        onHoveredChanged: hovered ? groupTip.schedule() : groupTip.dismiss()
+                        id: groupHover
                     }
-                    DTooltipHost {
-                        id: groupTip
-                        target: group
-                        multiline: true
-                        side: ""
-                        enabled: !root.interactionActive
-                        text: group.prov ? root.limitTip(group.prov, group.wins) : ""
+                    BarTip {
+                        anchorItem: group
+                        hovered: groupHover.hovered
+                        text: group.prov ? root.limitTip(group.prov, group.prov.windows) : ""
                     }
                 }
             }
@@ -834,15 +893,12 @@ PluginComponent {
                         }
                     }
                     HoverHandler {
-                        onHoveredChanged: hovered ? vgroupTip.schedule() : vgroupTip.dismiss()
+                        id: vgroupHover
                     }
-                    DTooltipHost {
-                        id: vgroupTip
-                        target: vgroup
-                        multiline: true
-                        side: ""
-                        enabled: !root.interactionActive
-                        text: vgroup.prov ? root.limitTip(vgroup.prov, vgroup.wins) : ""
+                    BarTip {
+                        anchorItem: vgroup
+                        hovered: vgroupHover.hovered
+                        text: vgroup.prov ? root.limitTip(vgroup.prov, vgroup.prov.windows) : ""
                     }
                 }
             }
@@ -891,104 +947,128 @@ PluginComponent {
         }
     }
 
-    // Single agent row: [└] logo  Model · effort ............ duration · tokens
-    //                          name / description (dimmed)
+    // One agent: logo  Model · effort ............ duration · tokens
+    //                 name / description (dimmed)      account
+    // The second line starts under the model. A child hangs from its parent's logo by a line. The account
+    // is named only where the logo does not tell it: a provider with several accounts, or an unknown one.
     component AgentRow: Item {
         id: ar
         property var node
         property int depth: 0
-        readonly property bool done: node.status === "done"
-        readonly property bool waiting: node.status === "waiting"
+        property bool last: true
+        property var rails: []
+        // The gap above the row, which the line from the parent crosses
+        property real gap: Theme.spacingS
+        readonly property bool done: node?.status === "done"
+        readonly property bool waiting: node?.status === "waiting"
+        readonly property real step: Theme.iconSizeSmall + Theme.spacingS
+        readonly property real inset: depth * step
+        readonly property string accountText: node && (!root.nodeAccountKnown(node)
+            || root.multiAccount(node.kind === "codex" ? "codex" : "claude")) ? root.nodeAccountName(node) : ""
 
         width: parent ? parent.width : 0
-        height: arCol.implicitHeight
+        // Not arNote.visible: that is false in the hidden row that measures for the card
+        readonly property bool noted: arName.text !== "" || arAccount.text !== ""
+        height: arHeadLine.height + (noted ? arNote.height : 0)
 
-        Row {
-            id: arRow
-            x: ar.depth * Theme.spacingL
-            width: ar.width - x
-            spacing: Theme.spacingS
-
-            StyledText {
-                visible: ar.depth > 0
-                text: "└"
-                font.pixelSize: Theme.fontSizeMedium
-                color: Theme.surfaceVariantText
+        Shape {
+            visible: ar.depth > 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: Theme.outlineVariant
+                strokeWidth: Theme.outlineWidth
+                fillColor: "transparent"
+                capStyle: ShapePath.FlatCap
+                PathSvg {
+                    path: {
+                        const half = Theme.iconSizeSmall / 2, mid = arHeadLine.height / 2, r = Theme.spacingXS;
+                        const x = (ar.depth - 1) * ar.step + half;
+                        let d = "M " + x + " " + (-ar.gap) + " V " + (mid - r) + " Q " + x + " " + mid + " " + (x + r) + " " + mid
+                            + " H " + (ar.inset - Theme.spacingXXS);
+                        if (!ar.last)
+                            d += " M " + x + " " + (mid - r) + " V " + ar.height;
+                        ar.rails.forEach((on, i) => {
+                            if (on)
+                                d += " M " + (i * ar.step + half) + " " + (-ar.gap) + " V " + ar.height;
+                        });
+                        return d;
+                    }
+                }
             }
+        }
 
-            Column {
-                id: arCol
-                width: arRow.width - (ar.depth > 0 ? Theme.spacingL : 0)
-                spacing: 0
+        Item {
+            id: arHeadLine
+            x: ar.inset
+            width: ar.width - x
+            height: Math.max(Theme.iconSizeSmall, arModel.implicitHeight, meta.implicitHeight)
 
-                Item {
-                    id: arHeadLine
-                    width: parent.width
-                    height: Math.max(head.implicitHeight, meta.implicitHeight)
-
-                    Row {
-                        id: head
-                        spacing: Theme.spacingS
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        DSVGIcon {
-                            source: root.agentLogo(ar.node)
-                            size: Theme.iconSizeSmall
-                            colorOverride: ar.done || !root.nodeAccountKnown(ar.node) ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
-                            asynchronous: false
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        StyledText {
-                            // The model elides before it reaches the time and tokens on the right
-                            width: Math.min(implicitWidth, Math.max(0, arHeadLine.width - meta.implicitWidth - Theme.spacingS
-                                - Theme.iconSizeSmall - head.spacing))
-                            // One line: wrapping would break "Opus 5.5 · medium" in two on a narrow card
-                            wrapMode: Text.NoWrap
-                            elide: Text.ElideRight
-                            text: (ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude"))
-                                + (ar.node.effort ? " · " + ar.node.effort : "")
-                            font.pixelSize: Theme.fontSizeMedium
-                            font.weight: Theme.fontWeightMedium
-                            color: ar.done ? Theme.surfaceVariantText : Theme.surfaceText
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    StyledText {
-                        id: meta
-                        wrapMode: Text.NoWrap
-                        text: [root.agentDur(ar.node), root.fmtTokens(ar.node.tokens)].filter(x => x).join(" · ")
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: Theme.surfaceVariantText
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                // name / description on the left, the account's name on the right in its color
-                Item {
-                    visible: arName.text !== "" || arAccount.text !== ""
-                    width: parent.width
-                    height: Math.max(arName.implicitHeight, arAccount.implicitHeight)
-                    StyledText {
-                        id: arName
-                        width: Math.max(0, parent.width - (arAccount.text !== "" ? arAccount.width + Theme.spacingS : 0))
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node.name || "")
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: ar.waiting ? Theme.warning : Theme.surfaceVariantText
-                    }
-                    StyledText {
-                        id: arAccount
-                        anchors.right: parent.right
-                        width: Math.min(implicitWidth, parent.width / 2)
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        text: root.nodeAccountName(ar.node)
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: root.nodeColor(ar.node)
-                    }
-                }
+            DSVGIcon {
+                source: ar.node ? root.agentLogo(ar.node) : ""
+                size: Theme.iconSizeSmall
+                colorOverride: ar.done || !ar.node || !root.nodeAccountKnown(ar.node) ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
+                asynchronous: false
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            StyledText {
+                id: arModel
+                // Where the full text does not fit beside the time and tokens, the effort goes first, then
+                // the model's family ("GPT-6.3 Astra" → "Astra"); only then is it cut
+                readonly property string model: ar.node ? ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude") : ""
+                readonly property string full: model + (ar.node?.effort ? " · " + ar.node.effort : "")
+                anchors.left: parent.left
+                anchors.leftMargin: ar.step
+                anchors.right: meta.left
+                anchors.rightMargin: Theme.spacingS
+                anchors.verticalCenter: parent.verticalCenter
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
+                text: width >= arMetrics.advanceWidth(full) ? full
+                    : width >= arMetrics.advanceWidth(model) || !ar.node ? model : root.shortModel(ar.node)
+                font.pixelSize: Theme.fontSizeMedium
+                font.weight: Theme.fontWeightMedium
+                color: ar.done ? Theme.surfaceVariantText : Theme.surfaceText
+            }
+            FontMetrics {
+                id: arMetrics
+                font: arModel.font
+            }
+            StyledText {
+                id: meta
+                wrapMode: Text.NoWrap
+                text: ar.node ? [root.agentDur(ar.node), root.fmtTokens(ar.node.tokens)].filter(x => x).join(" · ") : ""
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+        // name / description on the left, the account's name on the right in its color
+        Item {
+            id: arNote
+            visible: ar.noted
+            anchors.top: arHeadLine.bottom
+            x: ar.inset + ar.step
+            width: ar.width - x
+            height: Math.max(arName.implicitHeight, arAccount.implicitHeight)
+            StyledText {
+                id: arName
+                width: Math.max(0, parent.width - (arAccount.text !== "" ? arAccount.width + Theme.spacingS : 0))
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
+                text: ar.waiting ? I18n.trFor("kotaBar", "Awaiting approval") : (ar.node?.name || "")
+                font.pixelSize: Theme.fontSizeSmall
+                color: ar.waiting ? Theme.warning : Theme.surfaceVariantText
+            }
+            StyledText {
+                id: arAccount
+                anchors.right: parent.right
+                width: Math.min(implicitWidth, parent.width / 2)
+                wrapMode: Text.NoWrap
+                elide: Text.ElideRight
+                text: ar.accountText
+                font.pixelSize: Theme.fontSizeSmall
+                color: ar.node ? root.nodeColor(ar.node) : Theme.surfaceVariantText
             }
         }
     }
@@ -999,15 +1079,13 @@ PluginComponent {
         color: Theme.surfaceVariantText
     }
 
-    // Agent tab's list: a soft highlight behind one row and a click target that opens its details.
-    // Sits under the row's content (z: -1) and reaches a little past it, within the row spacing.
     // Show as many agents as fit (running first, then recently finished), and count the rest.
     component AgentCard: StyledRect {
         id: agc
         // The agents card passes its tone, so the header keeps one color when agents start or stop.
         property color headAccent: Theme.primary
         property color headContent: Theme.surfaceText
-        readonly property var runRows: root.flatten(root.agTree, 0)
+        readonly property var runRows: KotaAgents.rows(root.agTree, 0, [])
         readonly property real rowStep: (probe.item ? probe.item.height : Theme.fontSizeMedium * 3) + Theme.spacingS
         readonly property real room: height - Theme.spacingM * 2 - head.height - more.height - Theme.spacingS * 2
         readonly property int capacity: Math.max(0, Math.floor(room / rowStep))
@@ -1057,11 +1135,16 @@ PluginComponent {
             }
 
             Repeater {
-                model: agc.runRows.slice(0, agc.runShown)
+                // Counts, not arrays: a new state every few seconds updates the rows in place
+                model: agc.runShown
                 AgentRow {
-                    required property var modelData
-                    node: modelData.node
-                    depth: modelData.depth
+                    required property int index
+                    readonly property var row: agc.runRows[index] ?? null
+                    node: row?.node ?? null
+                    depth: row?.depth ?? 0
+                    // The last row on the card ends its line even when more siblings are left out
+                    last: (row?.last ?? true) || index === agc.runShown - 1
+                    rails: row?.rails ?? []
                 }
             }
         }
@@ -1081,10 +1164,10 @@ PluginComponent {
                 text: I18n.trFor("kotaBar", "Recently finished")
             }
             Repeater {
-                model: root.agFresh.slice(0, agc.doneShown)
+                model: agc.doneShown
                 AgentRow {
-                    required property var modelData
-                    node: modelData
+                    required property int index
+                    node: root.agFresh[index] ?? null
                 }
             }
         }
@@ -1095,7 +1178,7 @@ PluginComponent {
             anchors.bottom: parent.bottom
             anchors.margins: Theme.spacingM
             opacity: agc.hidden > 0 ? 1 : 0
-            text: I18n.trFor("kotaBar", "+%1 more in the Agent tab").arg(agc.hidden)
+            text: I18n.trFor("kotaBar", "+%1 more").arg(agc.hidden)
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
         }
@@ -1131,6 +1214,20 @@ PluginComponent {
         function onPluginDataChanged(changedId) {
             if (changedId !== root.pluginId)
                 return;
+            root.reloadPanelData();
+            root.readBarSettings();
+        }
+    }
+    // Dux also replaces its settings without that signal (the file read late at start, a profile
+    // switched): kept, the old copy made "+" give a new tab an id already in use and empty that tab.
+    property string savedKey: ""
+    Connections {
+        target: SettingsData
+        function onPluginSettingsChanged() {
+            const key = JSON.stringify(SettingsData.pluginSettings?.[root.pluginId] ?? null);
+            if (key === root.savedKey)
+                return;
+            root.savedKey = key;
             root.reloadPanelData();
             root.readBarSettings();
         }
@@ -1174,6 +1271,7 @@ PluginComponent {
     // its icon or removes it; Settings reorders them.
     readonly property bool canAddTab: tabIds.length < KotaCards.MAX_TABS
     function addTab() {
+        reloadPanelData();
         if (!canAddTab)
             return "";
         const id = KotaCards.newTabId(userTabs);
@@ -1183,9 +1281,11 @@ PluginComponent {
         return id;
     }
     function updateTab(id, changes) {
+        reloadPanelData();
         saveData("tabs", userTabs.map(t => t.id === id ? Object.assign({}, t, changes) : t));
     }
     function removeTab(id) {
+        reloadPanelData();
         if (!userTabs.some(t => t.id === id))
             return;
         saveData("layout." + id, null);
@@ -1193,6 +1293,7 @@ PluginComponent {
         saveData("tabs", userTabs.filter(t => t.id !== id));
     }
     function setTabOrder(ids) {
+        reloadPanelData();
         const ordered = ids.map(id => userTabs.find(t => t.id === id)).filter(t => !!t);
         saveData("tabs", ordered.concat(userTabs.filter(t => ids.indexOf(t.id) < 0)));
     }
@@ -1214,7 +1315,8 @@ PluginComponent {
     // Edit history: the whole panel arrangement as one value (Dux's EditHistory.snapshot over its
     // dashCards/dashOptions), for the edit panel's undo and discard.
     function panelSnapshot() {
-        const tabs = loadData("tabs", null);
+        const saved = loadData("tabs", null);
+        const tabs = saved === null ? null : KotaCards.normalizeTabs(saved);
         const out = {"tabs": tabs, "layouts": {}, "panels": {}};
         for (const id of KotaCards.tabIds(tabs)) {
             out.layouts[id] = loadData("layout." + id, null);
@@ -1357,7 +1459,7 @@ PluginComponent {
         return { "start": pg.start, "end": lastIso };
     }
 
-    // ---------- Agent tab ----------
+    // ---------- agent canvas ----------
     // An agent's hover box: model · duration · tokens, its status, its account
     function agentDetail(n) {
         if (!n)
@@ -1368,46 +1470,6 @@ PluginComponent {
             status.charAt(0).toLocaleUpperCase() + status.slice(1),
             nodeAccountName(n)
         ].join("\n");
-    }
-    // Leaves take consecutive columns and parents sit over their children. A child of a hidden
-    // agent starts a new tree. Units: columns and depth levels.
-    readonly property var agentLayout: {
-        const roots = [], nodes = [], branches = [];
-        let next = 0, depth = 0;
-        const active = n => n.status === "running" || n.status === "waiting";
-        // An idle session whose workers run is still their orchestrator: it stays above them
-        const runsBelow = n => (n.children || []).some(k => active(k) || runsBelow(k));
-        function collect(children, siblings) {
-            for (const n of children || []) {
-                if (active(n) || (n.status === "idle" && runsBelow(n))) {
-                    const entry = { "node": n, "children": [] };
-                    siblings.push(entry);
-                    collect(n.children, entry.children);
-                } else {
-                    collect(n.children, roots);
-                }
-            }
-        }
-        function place(entry, d) {
-            const kids = entry.children.map(k => place(k, d + 1));
-            const me = { "node": entry.node, "col": kids.length ? (kids[0].col + kids[kids.length - 1].col) / 2 : next++, "depth": d };
-            depth = Math.max(depth, d + 1);
-            nodes.push(me);
-            if (kids.length)
-                branches.push({ "parent": me, "children": kids });
-            return me;
-        }
-        collect(agTree, roots);
-        for (const r of roots)
-            place(r, 0);
-        return { "nodes": nodes, "branches": branches, "cols": Math.max(1, next), "levels": Math.max(1, depth) };
-    }
-    function agentNodeFor(id) {
-        if (!id)
-            return null;
-        // The list can also select idle and recently finished agents.
-        const hit = flatten(agTree, 0).find(r => r.node.id === id);
-        return hit ? hit.node : agFresh.find(n => n.id === id) || null;
     }
     function nodeColor(n) {
         if (n.status === "done")
@@ -1422,11 +1484,6 @@ PluginComponent {
             return "";
         const p = providers.find(x => accountId(x) === nodeAccount(n));
         return p ? (p.account ? p.account.name : p.name) : I18n.trFor("kotaBar", "unknown account");
-    }
-    function kindLabel(n) {
-        return n.kind === "claude-sub" || String(n.id || "").startsWith("codex-sub:") ? I18n.trFor("kotaBar", "Subagent")
-             : n.kind === "codex" ? I18n.trFor("kotaBar", "Codex session")
-             : n.parent ? I18n.trFor("kotaBar", "Claude Code worker") : I18n.trFor("kotaBar", "Claude Code session");
     }
     function modelTier(n) {
         const model = ((n.model || "") + " " + (n.model_label || "")).toLowerCase();
@@ -1495,218 +1552,200 @@ PluginComponent {
         }
     }
 
-    // The panel hosts each tab's grid or the fixed Support page.
     popoutContent: Component {
         KotaPanel {
             kota: root
         }
     }
 
-    // The agent space: the forest of running agents, scaled down to fit, pannable; a node opens its
-    // hover box.
-    component AgentSpace: StyledRect {
-                            id: space
-                            radius: Theme.cornerRadius
-                            color: Theme.chipSurface
-                            clip: true
+    // The agent space: the forest of running agents, arranged for the room there is (KotaAgents.js) and
+    // scaled down when it still does not fit; draggable. A node opens its hover box.
+    component AgentSpace: Item {
+        id: space
+        clip: true
 
-                            readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
-                            readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
-                            readonly property real labelLineH: labelMeasure.implicitHeight
-                            // A node is labeled with its account and model; the task and the rest show on hover
-                            readonly property real labelH: labelLineH
-                            readonly property real rowH: nodeSize + Theme.spacingXS + labelH + Theme.spacingL * 2
-                            readonly property real worldW: root.agentLayout.cols * colW
-                            readonly property real worldH: root.agentLayout.levels * rowH
-                            property real panX: 0
-                            property real panY: 0
-                            property bool moved: false
-                            // No zoom by hand: a forest larger than the space is scaled down to fit, to at
-                            // most half size; past that the rest is reached by dragging.
-                            readonly property real fitScale: Math.max(0.5, Math.min(1, (width - Theme.spacingL * 2) / Math.max(1, worldW),
-                                                                                    (height - Theme.spacingL * 2) / Math.max(1, worldH)))
+        readonly property real colW: Theme.listItemHeight * 2 + Theme.spacingM
+        readonly property real nodeSize: Theme.iconSizeLarge + Theme.spacingS
+        // A node is labeled with its account and model; the task and the rest show on hover
+        readonly property real labelH: Math.ceil(labelMeasure.height)
+        readonly property real rowH: nodeSize + Theme.spacingXS + labelH + Theme.spacingL * 2
+        readonly property real margin: Theme.spacingM
+        readonly property var arrangement: KotaAgents.layout(root.agTree, Math.max(1, width - margin * 2), Math.max(1, height - margin * 2), colW, rowH)
+        readonly property int count: arrangement.nodes.length
+        readonly property real worldW: arrangement.cols * colW
+        // The last row needs no gap under it
+        readonly property real worldH: arrangement.rows * rowH - Theme.spacingL * 2
+        property real panX: 0
+        property real panY: 0
+        property bool moved: false
+        // No zoom by hand. Below this scale the labels cannot be read: the rest is reached by dragging.
+        readonly property real fitScale: Math.max(0.75, Math.min(1, (width - margin * 2) / Math.max(1, worldW),
+                                                                 (height - margin * 2) / Math.max(1, worldH)))
 
-                            // A forest that fits sits in the middle; a larger one starts at the top left with a margin
-                            function fit() {
-                                const m = Theme.spacingL;
-                                const w = worldW * fitScale, h = worldH * fitScale;
-                                panX = Math.round(w + m * 2 <= width ? (width - w) / 2 : m);
-                                panY = Math.round(h + m * 2 <= height ? (height - h) / 2 : m);
-                                moved = false;
-                            }
-                            onFitScaleChanged: if (!moved) Qt.callLater(fit)
-                            onWorldWChanged: if (!moved) Qt.callLater(fit)
-                            onWorldHChanged: if (!moved) Qt.callLater(fit)
-                            onWidthChanged: if (!moved) Qt.callLater(fit)
-                            onHeightChanged: if (!moved) Qt.callLater(fit)
-                            onVisibleChanged: if (visible)
-                                Qt.callLater(fit)
+        // A forest that fits sits in the middle; a larger one starts at the top left with a margin
+        function fit() {
+            const w = worldW * fitScale, h = worldH * fitScale;
+            panX = Math.round(w + margin * 2 <= width + 1 ? (width - w) / 2 : margin);
+            panY = Math.round(h + margin * 2 <= height + 1 ? (height - h) / 2 : margin);
+            moved = false;
+        }
+        // Dragging never loses the forest: a part of it stays in view
+        function pan(dx, dy) {
+            const keep = Theme.spacingXL * 2;
+            panX = Math.max(keep - worldW * fitScale, Math.min(width - keep, panX + dx));
+            panY = Math.max(keep - worldH * fitScale, Math.min(height - keep, panY + dy));
+            moved = true;
+        }
+        onFitScaleChanged: if (!moved) Qt.callLater(fit)
+        onWorldWChanged: if (!moved) Qt.callLater(fit)
+        onWorldHChanged: if (!moved) Qt.callLater(fit)
+        onWidthChanged: if (!moved) Qt.callLater(fit)
+        onHeightChanged: if (!moved) Qt.callLater(fit)
+        onVisibleChanged: if (visible)
+            Qt.callLater(fit)
 
-                            StyledText {
-                                id: labelMeasure
-                                visible: false
-                                text: "M"
-                                font.pixelSize: Theme.fontSizeSmall
-                            }
+        FontMetrics {
+            id: labelMeasure
+            font: labelProbe.font
+        }
+        StyledText {
+            id: labelProbe
+            visible: false
+            font.pixelSize: Theme.fontSizeSmall
+        }
 
-                            // The dot pattern follows the pan modulo one cell. The mask clips its rounded corners.
-                            Rectangle {
-                                id: gridMask
-                                anchors.fill: parent
-                                radius: space.radius
-                                visible: false
-                                layer.enabled: true
-                            }
-                            Item {
-                                anchors.fill: parent
-                                layer.enabled: true
-                                layer.effect: MultiEffect {
-                                    maskEnabled: true
-                                    maskSource: gridMask
-                                    maskThresholdMin: 0.5
-                                    maskSpreadAtMin: 1
-                                }
+        // The dot pattern follows the drag modulo one cell
+        Shape {
+            id: grid
+            anchors.fill: parent
+            visible: space.count > 0
+            preferredRendererType: Shape.CurveRenderer
+            readonly property real cell: Theme.spacingXL
+            ShapePath {
+                strokeWidth: -1
+                fillColor: Theme.withAlpha(Theme.outlineVariant, 0.4)
+                PathSvg {
+                    path: {
+                        let d = "";
+                        const c = grid.cell, r = Theme.outlineWidth;
+                        const x = (Math.round(space.panX) % c + c) % c, y = (Math.round(space.panY) % c + c) % c;
+                        const arc = " a " + r + " " + r + " 0 1 0 ";
+                        for (let gy = y; gy <= grid.height; gy += c) {
+                            for (let gx = x; gx <= grid.width; gx += c)
+                                d += " M " + (gx - r) + " " + gy + arc + (2 * r) + " 0" + arc + (-2 * r) + " 0 Z";
+                        }
+                        return d;
+                    }
+                }
+            }
+        }
 
-                                Shape {
-                                    id: grid
-                                    anchors.fill: parent
-                                    readonly property real cell: Theme.spacingXL * 2
-                                    ShapePath {
-                                        strokeWidth: -1
-                                        fillColor: Theme.withAlpha(Theme.outlineVariant, 0.125)
-                                        PathSvg {
-                                            path: {
-                                                let d = "";
-                                                const c = grid.cell;
-                                                const r = Theme.outlineWidth;
-                                                const x = ((Math.round(space.panX) + r) % c + c) % c - r;
-                                                const y = ((Math.round(space.panY) + r) % c + c) % c - r;
-                                                const arc = " a " + r + " " + r + " 0 1 0 ";
-                                                for (let gy = y; gy <= grid.height + r; gy += c) {
-                                                    for (let gx = x; gx <= grid.width + r; gx += c)
-                                                        d += " M " + (gx - r) + " " + gy + arc + (2 * r) + " 0" + arc + (-2 * r) + " 0 Z";
-                                                }
-                                                return d;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+        // Drag to pan, double-click to center again
+        MouseArea {
+            anchors.fill: parent
+            enabled: space.count > 0
+            cursorShape: !enabled ? Qt.ArrowCursor : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property real lx: 0
+            property real ly: 0
+            onPressed: mouse => {
+                lx = mouse.x;
+                ly = mouse.y;
+            }
+            onPositionChanged: mouse => {
+                space.pan(mouse.x - lx, mouse.y - ly);
+                lx = mouse.x;
+                ly = mouse.y;
+            }
+            onDoubleClicked: space.fit()
+        }
 
-                            // background: drag to pan, click to close the details, double-click to center again
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                                property real lx: 0
-                                property real ly: 0
-                                onPressed: mouse => {
-                                    lx = mouse.x;
-                                    ly = mouse.y;
-                                }
-                                onPositionChanged: mouse => {
-                                    space.panX += mouse.x - lx;
-                                    space.panY += mouse.y - ly;
-                                    lx = mouse.x;
-                                    ly = mouse.y;
-                                    space.moved = true;
-                                }
-                                onDoubleClicked: space.fit()
-                            }
+        Item {
+            id: world
+            x: space.panX
+            y: space.panY
+            scale: space.fitScale
+            transformOrigin: Item.TopLeft
+            width: space.worldW
+            height: space.worldH
 
-                            Item {
-                                id: world
-                                x: space.panX
-                                y: space.panY
-                                scale: space.fitScale
-                                transformOrigin: Item.TopLeft
-                                width: space.worldW
-                                height: space.worldH
-
-                                Shape {
-                                    anchors.fill: parent
-                                    preferredRendererType: Shape.CurveRenderer
-                                    ShapePath {
-                                        strokeColor: Theme.outlineVariant
-                                        strokeWidth: Theme.outlineWidth
-                                        fillColor: "transparent"
-                                        PathSvg {
-                                            path: {
-                                                let d = "";
-                                                const cw = space.colW, rh = space.rowH;
-                                                const centerX = n => (n.col + 0.5) * cw;
-                                                for (const branch of root.agentLayout.branches) {
-                                                    const p = branch.parent, kids = branch.children;
-                                                    const ax = centerX(p);
-                                                    const ay = p.depth * rh + space.nodeSize + space.labelH + Theme.spacingXS * 2;
-                                                    const by = kids[0].depth * rh - Theme.spacingXS;
-                                                    d += " M " + ax + " " + ay;
-                                                    if (kids.length === 1) {
-                                                        d += " V " + by;
-                                                        continue;
-                                                    }
-                                                    const barY = by - Theme.spacingM;
-                                                    d += " V " + barY + " M " + centerX(kids[0]) + " " + barY + " H " + centerX(kids[kids.length - 1]);
-                                                    for (const k of kids)
-                                                        d += " M " + centerX(k) + " " + barY + " V " + by;
-                                                }
-                                                return d;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Repeater {
-                                    model: root.agentLayout.nodes
-                                    Item {
-                                        id: slot
-                                        required property var modelData
-                                        readonly property var node: modelData.node
-                                        x: modelData.col * space.colW
-                                        y: modelData.depth * space.rowH
-                                        width: space.colW
-                                        height: space.rowH
-
-                                        AgentNode {
-                                            id: dot
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            node: slot.node
-                                            size: space.nodeSize
-                                        }
-                                        Column {
-                                            anchors.top: dot.bottom
-                                            anchors.topMargin: Theme.spacingXS
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            width: parent.width - Theme.spacingM
-                                            spacing: Theme.spacingXS
-                                            StyledText {
-                                                width: parent.width
-                                                height: space.labelLineH
-                                                horizontalAlignment: Text.AlignHCenter
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 1
-                                                wrapMode: Text.NoWrap
-                                                textFormat: Text.PlainText
-                                                text: root.nodeCaption(slot.node)
-                                                font.pixelSize: Theme.fontSizeSmall
-                                                color: Theme.surfaceText
-                                            }
-                                        }
-                                        MouseArea {
-                                            id: dotHover
-                                            anchors.fill: dot
-                                            hoverEnabled: true
-                                            acceptedButtons: Qt.NoButton
-                                        }
-                                        DTooltipHost {
-                                            target: dot
-                                            hoverArea: dotHover
-                                            multiline: true
-                                            text: root.agentDetail(slot.node)
-                                        }
-                                    }
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: Theme.outlineVariant
+                    strokeWidth: Theme.outlineWidth
+                    fillColor: "transparent"
+                    PathSvg {
+                        path: {
+                            let d = "";
+                            const cw = space.colW, rh = space.rowH;
+                            const centerX = n => (n.col + 0.5) * cw;
+                            for (const branch of space.arrangement.branches) {
+                                const ax = centerX(branch.parent);
+                                let from = branch.parent.row * rh + space.nodeSize + space.labelH + Theme.spacingXS * 2;
+                                // One line down from the parent, a bar over each row of its children
+                                for (const kids of branch.rows) {
+                                    const by = kids[0].row * rh - Theme.spacingXS, barY = by - Theme.spacingM;
+                                    d += " M " + ax + " " + from + " V " + barY;
+                                    from = barY;
+                                    if (kids.length > 1)
+                                        d += " M " + centerX(kids[0]) + " " + barY + " H " + centerX(kids[kids.length - 1]);
+                                    for (const k of kids)
+                                        d += " M " + centerX(k) + " " + barY + " V " + by;
                                 }
                             }
+                            return d;
+                        }
+                    }
+                }
+            }
 
-                            // The empty canvas says so in cards/KotaAgentsCanvasCard.qml (KotaEmptyState)
+            Repeater {
+                // A count, not the array: a new state updates the nodes in place, so an open hover box stays
+                model: space.count
+                Item {
+                    id: slot
+                    required property int index
+                    readonly property var place: space.arrangement.nodes[index] ?? null
+                    readonly property var node: place?.node ?? ({})
+                    x: (place?.col ?? 0) * space.colW
+                    y: (place?.row ?? 0) * space.rowH
+                    width: space.colW
+                    height: space.rowH
+
+                    AgentNode {
+                        id: dot
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        node: slot.node
+                        size: space.nodeSize
+                    }
+                    StyledText {
+                        anchors.top: dot.bottom
+                        anchors.topMargin: Theme.spacingXS
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: parent.width - Theme.spacingM
+                        height: space.labelH
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        text: root.nodeCaption(slot.node)
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceText
+                    }
+                    MouseArea {
+                        id: dotHover
+                        anchors.fill: dot
+                        hoverEnabled: true
+                        acceptedButtons: Qt.NoButton
+                    }
+                    DTooltipHost {
+                        target: dot
+                        hoverArea: dotHover
+                        multiline: true
+                        text: root.agentDetail(slot.node)
+                    }
+                }
+            }
+        }
     }
 }

@@ -68,9 +68,6 @@
     "Offline": {
         "Offline": "Çevrimdışı"
     },
-    "Offline · no current value": {
-        "Offline · no current value": "Çevrimdışı · güncel değer yok"
-    },
     "Reset · waiting for a new value": {
         "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
     },
@@ -305,8 +302,8 @@
     "No agents running": {
         "No agents running": "Çalışan agent yok"
     },
-    "+%1 more in the Agent tab": {
-        "+%1 more in the Agent tab": "Agent sekmesinde +%1 tane daha"
+    "+%1 more": {
+        "+%1 more": "+%1 tane daha"
     },
     "5 hours": {
         "5 hours": "5 saat"
@@ -316,18 +313,6 @@
     },
     "1 month": {
         "1 month": "1 ay"
-    },
-    "Subagent": {
-        "Subagent": "Alt agent"
-    },
-    "Codex session": {
-        "Codex session": "Codex oturumu"
-    },
-    "Claude Code session": {
-        "Claude Code session": "Claude Code oturumu"
-    },
-    "Claude Code worker": {
-        "Claude Code worker": "Claude Code işçisi"
     },
     "finished": {
         "finished": "bitti"
@@ -421,6 +406,9 @@
     },
     "Usage streak": {
         "Usage streak": "Kullanım serisi"
+    },
+    "Longest: %1": {
+        "Longest: %1": "En uzun: %1"
     },
     "Longest streak: %1": {
         "Longest streak: %1": "En uzun seri: %1"

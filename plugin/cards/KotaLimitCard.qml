@@ -11,11 +11,12 @@ import qs.Modules.Sysmon
 // row units high), with a third step at three columns:
 //   1×1          one ring and nothing else: its short top arc is the 5-hour window, its long bottom arc
 //                the weekly one, the 5-hour % inside; the account and the values are in the tooltip
-//   2×1 / 1×2    a second ring (weekly); 2×1 also lists compact reset times
-//   2×2          each ring also shows its reset ("2 h 10 min → 14:30") under it
+//   2×1 / 1×2    a second ring (weekly); 2×1 also lists the time left
+//   2×2          each ring also shows its time left under its name
 //   3+ wide      bars instead of rings: one row per window (name, %, bar, reset), extra windows
 //                (weekly:<model>) included, as Dux's SystemMonitorCard draws its meters
-// A stale value is grey (KotaWidget.levelColor); its measurement age is in the card's tooltip.
+// A stale value is grey (KotaWidget.levelColor). What is wrong with a reading (offline, old, limit
+// reached) is said once, for the whole card, in its caption. The tooltip has every window in full.
 Card {
     id: card
 
@@ -53,11 +54,14 @@ Card {
     Accessible.name: cardTitle
 
     readonly property string tipText: kota && provider && hasWindows ? kota.limitTip(provider, windows) : ""
+    // The account picked for this card is gone while others are followed; with none at all the card
+    // says there is no login
+    readonly property bool accountMissing: !!kota && !provider && kota.providers.length > 0 && (widgetOptions.account ?? "") !== ""
     // Why there are no values, in full: the empty state's title may be shortened or cut
     readonly property string emptyReason: {
         if (!kota || !kota.state)
             return I18n.trFor("kotaBar", "Loading…");
-        if (!provider && (widgetOptions.account ?? "") !== "")
+        if (accountMissing)
             return I18n.trFor("kotaBar", "Account not found");
         if (!provider)
             return I18n.trFor("kotaBar", "No Claude or Codex login found");
@@ -85,22 +89,34 @@ Card {
         return kota && w ? kota.windowDetail(w, provider) : "";
     }
 
+    // What the reading suffers from, or "" for a fresh one (KotaWidget.providerStatus)
+    readonly property string status: kota ? kota.providerStatus(provider) : ""
+    readonly property color statusColor: provider?.limit_reached ? Theme.error : provider?.stale ? Theme.warning : mutedColor
+    // The logo names the provider: the account's name is needed only to tell several apart
+    readonly property bool named: !!kota && !!provider && kota.multiAccount(provider.id)
+    readonly property string smallCaption: [named ? accountName : "", status].filter(Boolean).join(" · ")
+    readonly property string caption: !hasWindows ? "" : status !== "" ? smallCaption
+        : [named ? accountName : "", barsShown && kota ? kota.planName(provider?.plan) : ""].filter(Boolean).join(" · ")
+
+    // The time left alone, for a line as narrow as a ring; the reset's clock time is in the tooltip
+    function shortDetail(w) {
+        if (!kota || !w || w.not_started || !w.resets_at)
+            return "";
+        return w.reset_passed ? I18n.trFor("kotaBar", "Reset") : kota.untilText(w.resets_at);
+    }
+
     function meterRowHeight(w) {
         return mediumProbe.implicitHeight + Theme.spacingXS + DashMetrics.meterBarThickness
             + (detailFor(w) ? Theme.spacingXS + smallProbe.implicitHeight : 0);
     }
 
-    // A window's line beside the 2×1 rings: the time left, "Offline" or "Reset". Without rings (no
-    // room for them) the line carries the percentage too.
+    // A window's line beside the 2×1 rings: the time left. Without rings (no room for them) the line
+    // carries the percentage too.
     function sideText(win, ringsShown) {
-        let left = "";
-        if (win.offline)
-            left = I18n.trFor("kotaBar", "Offline");
-        else if (win.resets_at && !win.not_started)
-            left = win.reset_passed ? I18n.trFor("kotaBar", "Reset") : kota.untilText(win.resets_at);
+        const left = shortDetail(win);
         if (ringsShown)
             return left ? shortLabel(win) + " · " + left : "";
-        const pct = known(win) ? kota.pctText(win.percent) : win.offline ? "" : "—";
+        const pct = known(win) ? kota.pctText(win.percent) : "—";
         return [shortLabel(win), pct, left].filter(x => x).join(" · ");
     }
 
@@ -110,50 +126,20 @@ Card {
 
     // ---------- pieces ----------
 
-    component AccountCaption: Row {
-        id: caption
-        spacing: Theme.spacingXS
-
-        DIcon {
-            id: reached
-            visible: !!card.provider?.limit_reached
-            name: "block"
-            size: Theme.iconSizeSmall
-            color: Theme.error
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        StyledText {
-            width: Math.max(0, caption.width - (reached.visible ? reached.width + caption.spacing : 0))
-            text: [card.accountName, card.barsShown && card.kota ? card.kota.planName(card.provider?.plan) : "",
-                card.kota ? card.kota.ageText(card.provider) : ""].filter(Boolean).join(" · ")
-            font.pixelSize: Theme.fontSizeSmall
-            color: card.provider?.stale ? Theme.warning : card.mutedColor
-            horizontalAlignment: Text.AlignRight
-            wrapMode: Text.NoWrap
-            elide: Text.ElideLeft
-            anchors.verticalCenter: parent.verticalCenter
-        }
-    }
-
     // Every size and the empty state start with the same title row.
     KotaCardHead {
         id: head
         visible: !single.visible
         anchors.left: parent.left
         anchors.top: parent.top
-        width: pairWide.visible ? sideHead.width : caption.visible ? parent.width / 2 : parent.width
+        width: pairWide.visible ? sideHead.width : parent.width
         iconName: "speed"
         iconSource: card.kota && card.provider ? card.kota.logoFor(card.provider.id) : ""
         title: card.cardTitle
         accentColor: (card.kota ? card.kota.provTint(card.provider) : null) || card.accentColor
         contentColor: card.contentColor
-    }
-    AccountCaption {
-        id: caption
-        visible: card.hasWindows && (card.resetsShown || card.barsShown)
-        anchors.right: parent.right
-        anchors.verticalCenter: head.verticalCenter
-        width: Math.max(0, parent.width / 2 - Theme.spacingS)
+        detail: card.resetsShown || card.barsShown ? card.caption : ""
+        detailColor: card.status !== "" ? card.statusColor : card.mutedColor
     }
 
     // One ring (Dux's DRingGauge) with the percentage inside, its short name and, on the 2×2 step,
@@ -181,10 +167,11 @@ Card {
             trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
 
             StyledText {
-                // The text box is the space inside the ring stroke, so "100%" shrinks to fit it
+                // The text box is the space inside the ring stroke less a little air, so "100%"
+                // shrinks before it touches the ring
                 anchors.centerIn: parent
-                width: gauge.innerSize
-                height: gauge.innerSize
+                width: gauge.innerSize - Theme.spacingS
+                height: gauge.innerSize - Theme.spacingS
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.NoWrap
@@ -212,10 +199,9 @@ Card {
             visible: cell.showDetail && text !== ""
             width: cell.width
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
+            wrapMode: Text.NoWrap
             elide: Text.ElideRight
-            text: card.detailFor(cell.win)
+            text: card.shortDetail(cell.win)
             font.pixelSize: Theme.fontSizeSmall
             color: card.mutedColor
         }
@@ -320,9 +306,10 @@ Card {
 
             StyledText {
                 width: parent.width
-                text: card.accountName
+                visible: text !== ""
+                text: card.smallCaption
                 font.pixelSize: Theme.fontSizeSmall
-                color: card.mutedColor
+                color: card.status !== "" ? card.statusColor : card.mutedColor
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
             }
@@ -368,21 +355,22 @@ Card {
         anchors.bottom: parent.bottom
         visible: card.hasWindows && card.tall && !card.wide && !card.barsShown
         readonly property int count: Math.max(1, card.ringWindows.length)
-        readonly property real cellRoom: (height - tallName.height - Theme.spacingS - Theme.spacingS * (count - 1)) / count
+        readonly property real nameRoom: tallName.visible ? tallName.height + Theme.spacingXS : Theme.spacingXS
+        readonly property real cellRoom: (height - nameRoom - Theme.spacingS * (count - 1)) / count
         readonly property real ringSize: Math.max(0, Math.min(width, cellRoom - smallProbe.implicitHeight - Theme.spacingXXS))
 
         StyledText {
             id: tallName
             width: parent.width
-            text: card.accountName
+            visible: text !== ""
+            text: card.smallCaption
             font.pixelSize: Theme.fontSizeSmall
-            color: card.contentColor
+            color: card.status !== "" ? card.statusColor : card.mutedColor
             wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }
         Column {
-            anchors.top: tallName.bottom
-            anchors.topMargin: Theme.spacingS
+            y: pairTall.nameRoom
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.spacingS
             Repeater {
@@ -397,7 +385,7 @@ Card {
         }
     }
 
-    // 2×2: the account and the reading's age on top, the rings side by side, each with its reset
+    // 2×2: the rings side by side, each with its name and time left
     Item {
         id: pairBig
         anchors.left: parent.left
@@ -408,7 +396,7 @@ Card {
         visible: card.hasWindows && card.resetsShown && !card.barsShown
         readonly property int count: Math.max(1, card.ringWindows.length)
         readonly property real cellWidth: (width - Theme.spacingM * (count - 1)) / count
-        readonly property real detailHeight: card.ringWindows.some(w => card.detailFor(w) !== "") ? smallProbe.implicitHeight * 2 + Theme.spacingXXS : 0
+        readonly property real detailHeight: card.ringWindows.some(w => card.shortDetail(w) !== "") ? smallProbe.implicitHeight + Theme.spacingXXS : 0
         readonly property real ringSize: Math.max(0, Math.min(cellWidth, height - smallProbe.implicitHeight - detailHeight - Theme.spacingXXS))
 
         Row {
@@ -446,20 +434,14 @@ Card {
         readonly property real oneLineHeight: Math.max(mediumProbe.implicitHeight, DashMetrics.meterBarThickness)
         readonly property bool twoLines: card.tall && twoLineTotalHeight + (count - 1) * Theme.spacingS <= room
         readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
-        // Windows with no row are counted ("+2") after the last one; every row leaves the count's room,
-        // so the bars still end at the same place
-        readonly property int hiddenCount: Math.max(0, count - shown)
-        readonly property real moreWidth: hiddenCount > 0 ? moreText.implicitWidth + Theme.spacingS : 0
         readonly property real rowHeight: (room - Theme.spacingXS * (shown - 1)) / shown
         readonly property real labelWidth: width / 3
         // One-line rows: every row's reset column is as wide as the widest a reset reads ("Tue 12:00"), so
         // the bars end at the same place whatever each row's text
         readonly property real resetWidth: Math.min(resetProbe.implicitWidth, labelWidth)
-        // Two-line rows share the room left over: the gap grows (up to a step of the spacing scale) so
-        // the rows do not leave the bottom of a tall card empty
-        readonly property real twoLineGap: count > 1 && twoLines
-            ? Math.max(Theme.spacingS, Math.min(Theme.spacingXL, (room - twoLineTotalHeight) / (count - 1)))
-            : Theme.spacingS
+        // Two-line rows share the room left over evenly, above, between and below them
+        readonly property real twoLineGap: twoLines
+            ? Math.max(0, Math.floor((room - twoLineTotalHeight - Theme.spacingS * (count - 1)) / (count + 1))) : 0
 
         // The percentage column likewise: "9%" and "67%" must not move the bar's end
         readonly property real pctWidth: pctProbe.implicitWidth
@@ -481,7 +463,8 @@ Card {
         Column {
             anchors.left: parent.left
             anchors.right: parent.right
-            spacing: bars.twoLines ? bars.twoLineGap : Theme.spacingXS
+            y: bars.twoLineGap
+            spacing: bars.twoLines ? bars.twoLineGap + Theme.spacingS : Theme.spacingXS
 
             // Count model: rows and their bars update in place on new data
             Repeater {
@@ -513,7 +496,6 @@ Card {
                     StyledText {
                         id: rowPct
                         anchors.right: parent.right
-                        anchors.rightMargin: bars.moreWidth
                         y: bars.twoLines ? 0 : (parent.height - height) / 2
                         // The widest a percentage reads ("%100"), never its own implicitWidth (a loop)
                         width: bars.pctWidth
@@ -546,13 +528,11 @@ Card {
                     StyledText {
                         id: rowReset
                         visible: text !== ""
-                        anchors.left: bars.twoLines ? parent.left : undefined
-                        anchors.right: bars.twoLines ? parent.right : rowPct.left
-                        anchors.rightMargin: bars.twoLines ? 0 : Theme.spacingS
-                        anchors.bottom: bars.twoLines ? parent.bottom : undefined
-                        anchors.verticalCenter: bars.twoLines ? undefined : parent.verticalCenter
-                        // Two lines: the row's width through its anchors. Never the text's own
-                        // implicitWidth: an eliding text then loops on its width.
+                        // Placed by x and y: anchors switched between the two forms leave the text where the
+                        // other form had put it (the reset was drawn over the window's name)
+                        x: bars.twoLines ? 0 : rowPct.x - Theme.spacingS - width
+                        y: bars.twoLines ? parent.height - height : (parent.height - height) / 2
+                        // Never the text's own implicitWidth: an eliding text then loops on its width.
                         width: bars.twoLines ? parent.width : bars.resetWidth
                         horizontalAlignment: bars.twoLines ? Text.AlignLeft : Text.AlignRight
                         text: {
@@ -560,8 +540,6 @@ Card {
                                 return "";
                             if (bars.twoLines)
                                 return card.detailFor(row.win);
-                            if (row.win.offline)
-                                return I18n.trFor("kotaBar", "Offline");
                             if (row.win.reset_passed)
                                 return I18n.trFor("kotaBar", "Reset");
                             return row.win.resets_at && !row.win.not_started ? card.kota.clockText(row.win.resets_at) : "";
@@ -574,19 +552,6 @@ Card {
                 }
             }
         }
-
-        StyledText {
-            id: moreText
-            visible: bars.hiddenCount > 0
-            anchors.right: parent.right
-            // Beside the last row
-            y: (bars.shown - 1) * (bars.rowHeight + Theme.spacingXS) + (bars.rowHeight - height) / 2
-            text: I18n.trFor("kotaBar", "+%1").arg(bars.hiddenCount)
-            font.pixelSize: Theme.fontSizeSmall
-            color: card.mutedColor
-            wrapMode: Text.NoWrap
-        }
-
 
     }
 
@@ -605,17 +570,17 @@ Card {
         visible: !card.hasWindows
         face: card.provider ? "(;_;)" : "(-_-)"
         iconName: card.provider ? "cloud_off" : "person_off"
-        subtitle: card.provider ? card.accountName : ""
+        subtitle: card.provider && card.named ? card.accountName : ""
         inkColor: card.mutedColor
         titleColor: card.contentColor
         title: {
             if (!card.kota || !card.kota.state)
                 return I18n.trFor("kotaBar", "Loading…");
-            if (!card.provider && (card.widgetOptions.account ?? "") !== "")
+            if (card.accountMissing)
                 return I18n.trFor("kotaBar", "Account not found");
             if (!card.provider)
                 return card.wide ? I18n.trFor("kotaBar", "No Claude or Codex login found") : I18n.trFor("kotaBar", "No login");
-            return (card.barsShown || card.resetsShown ? card.kota.errorText(card.provider) : card.kota.shortErrorText(card.provider)) || "—";
+            return ((card.barsShown || card.resetsShown) && !empty.line ? card.kota.errorText(card.provider) : card.kota.shortErrorText(card.provider)) || "—";
         }
     }
 

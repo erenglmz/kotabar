@@ -87,6 +87,52 @@ function calendarDays(today, weeks, firstDay) {
     };
 }
 
+// Whole-pixel columns that end exactly (or nearly) at the right edge of `room`, so the squares line up
+// with the card's title on the left and its edge on the right: a gap up to 2 px wider or squares up to
+// 4 px narrower than asked. `count` 0: as many columns as fit. `rows` of them must fit in `height`.
+// → { side, gap, rowGap, count }
+function fillColumns(room, side, gap, count, rows = 0, height = 0) {
+    let best = null, bestScore = Infinity;
+    for (let g = gap; g <= gap + 2; g++) {
+        for (let s = side; s > 0 && s >= side - 4; s--) {
+            const n = count || Math.floor((room + g) / (s + g));
+            const left = room - (n * s + (n - 1) * g);
+            if (n < 1 || left < 0 || (rows && rows * s + (rows - 1) * gap > height))
+                continue;
+            const score = left * 2 + (side - s) + (g - gap) / 2;
+            if (score < bestScore) {
+                // The rows keep the same gap where the height has room for it
+                const rowGap = rows > 1 ? Math.max(gap, Math.min(g, Math.floor((height - rows * s) / (rows - 1)))) : g;
+                best = {side: s, gap: g, rowGap: rowGap, count: n};
+                bestScore = score;
+            }
+        }
+    }
+    return best ?? {side: 0, gap: gap, rowGap: gap, count: 0};
+}
+
+// The whole-pixel left edge of a column when `count` of them go from edge to edge: the few pixels
+// fillColumns leaves over are spread between the columns
+function columnX(column, count, side, room) {
+    return count > 1 ? Math.round(column * (room - side) / (count - 1)) : 0;
+}
+
+// Where the months begin in a strip of weeks starting on day number `start`: [{ week, day }], the week
+// that holds the month's first day and that day's number. The strip's own first month is named at its
+// first week when the next one leaves room for the word (`space` weeks).
+function monthStarts(start, weeks, space) {
+    if (!Number.isInteger(start))
+        return [];
+    const out = [];
+    for (let i = 0; i < weeks * 7; i++) {
+        if (new Date((start + i) * millisecondsPerDay).getUTCDate() === 1)
+            out.push({week: Math.floor(i / 7), day: start + i});
+    }
+    if (!out.length || out[0].week >= space)
+        out.unshift({week: 0, day: start});
+    return out.filter(m => m.week + space <= weeks);
+}
+
 // The square side for a view: what fits `count` squares across `room`, never above `cap`
 function fitSide(room, count, gap, cap) {
     return Math.max(0, Math.floor(Math.min(cap, (room - gap * (count - 1)) / count)));

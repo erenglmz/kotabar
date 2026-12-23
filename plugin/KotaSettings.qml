@@ -31,7 +31,8 @@ PluginSettings {
 
     function accent(slot) {
         const a = Theme.accents ? Theme.accents[slot] : null;
-        return a ? a.container : Theme.primary;
+        // On a light surface the slot's own dark tone: its light one can hardly be seen there
+        return a ? (Theme.isLightMode ? a.onContainer : a.container) : Theme.primary;
     }
 
     function providerName(p) {
@@ -149,7 +150,7 @@ PluginSettings {
                 readonly property bool open: root.editing === acc.id
                 readonly property bool problem: !acc.logged_in || !!acc.duplicate_of
 
-                title: acc.name + "  ·  " + root.providerName(acc.provider)
+                title: acc.name === root.providerName(acc.provider) ? acc.name : acc.name + "  ·  " + root.providerName(acc.provider)
                 subtitle: root.subtitle(acc)
                 titleColor: acc.enabled ? Theme.surfaceText : Theme.surfaceVariantText
                 leading: AccountDot {

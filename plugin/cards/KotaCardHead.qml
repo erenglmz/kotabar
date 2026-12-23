@@ -6,7 +6,8 @@ import qs.DCommon.Widgets
 // a medium icon in the accent color, then the title in the medium size and weight. Where the card is too
 // narrow for both elements, the card can give the title the full width (showIcon: false).
 // The height and baseline depend only on the theme's icon and title font metrics.
-// An optional detail follows the title on the same row. The row's width comes from the card.
+// An optional detail ends the same row at the card's right edge, so side-by-side cards read alike; the
+// title keeps its full width first. The row's width comes from the card.
 Row {
     id: head
 
@@ -14,6 +15,7 @@ Row {
     property string iconSource: ""
     property string title: ""
     property string detail: ""
+    property color detailColor: Theme.surfaceVariantText
     property bool showTitle: true
     property bool showIcon: true
     property color accentColor: Theme.primary
@@ -64,9 +66,10 @@ Row {
         visible: head.showTitle && head.detail !== ""
         anchors.baseline: titleLabel.baseline
         width: Math.max(0, head.textWidth - titleLabel.width - head.spacing)
-        text: "· " + head.detail
+        horizontalAlignment: Text.AlignRight
+        text: head.detail
         font.pixelSize: Theme.fontSizeSmall
-        color: Theme.surfaceVariantText
+        color: head.detailColor
         wrapMode: Text.NoWrap
         elide: Text.ElideRight
     }

@@ -33,6 +33,8 @@ Item {
     // drawn on top and named in the tooltip; a click highlights it. Away from every line the highlighted
     // one (focusId) stays in front.
     readonly property string hoverId: area.containsMouse && !area.pressed ? lineNear(area.mouseX, area.mouseY) : ""
+    // Nothing is measured past now: over the time to come the cursor stays at now
+    readonly property real cursorX: Math.min(area.mouseX, now > t0 ? xOf(now) : area.mouseX)
     readonly property string frontId: hoverId || focusId
     function lineNear(mx, my) {
         let best = "", bestD = Theme.spacingS;
@@ -82,6 +84,9 @@ Item {
     }
     function yOf(p) {
         return plot.height * (1 - Math.max(0, Math.min(100, p)) / 100);
+    }
+    function isToday(t) {
+        return new Date(t * 1000).toDateString() === new Date(now * 1000).toDateString();
     }
     function timeAt(x) {
         return t0 + x / Math.max(1, plot.width) * span;
@@ -274,7 +279,7 @@ Item {
         Rectangle {
             id: cursorLine
             visible: area.containsMouse && !area.pressed
-            x: area.mouseX
+            x: chart.cursorX
             width: Theme.dividerWidth
             height: parent.height
             color: Theme.outline
@@ -284,7 +289,7 @@ Item {
     // Each tooltip row shows its own measurement time.
     StyledRect {
         id: tip
-        readonly property real at: chart.timeAt(area.mouseX)
+        readonly property real at: chart.timeAt(chart.cursorX)
         readonly property var readings: cursorLine.visible ? chart.lines.map(line => ({
             line: line,
             point: chart.pointAt(line.points, at)
@@ -297,7 +302,9 @@ Item {
             : Math.min(3, Math.max(0, Math.floor((contentRoom - moreReadings.implicitHeight) / rowStep)))
         readonly property int hiddenCount: readings.length - shownCount
         visible: readings.length > 0 && (allFit || contentRoom >= moreReadings.implicitHeight)
-        x: Math.max(0, Math.min(chart.width - width, chart.axisWidth + area.mouseX + Theme.spacingS))
+        // Beside the cursor, on its left where the right has no room: never over the pointer
+        readonly property real rightX: chart.axisWidth + Math.max(area.mouseX, chart.cursorX) + Theme.spacingM
+        x: rightX + width <= chart.width ? rightX : Math.max(0, chart.axisWidth + chart.cursorX - Theme.spacingS - width)
         y: Theme.spacingXS
         // Dux's tooltip box (DTooltipV2): its surface, corner and padding. The line's color is a dot, as
         // the line's own color is not made to be read on the tooltip's surface.
@@ -352,7 +359,7 @@ Item {
                     StyledText {
                         width: Math.min(implicitWidth, reading.maxWidth)
                         height: moreReadings.implicitHeight
-                        text: new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), "ddd d MMM HH:mm")
+                        text: new Date(reading.pt[0] * 1000).toLocaleString(I18n.locale(), chart.isToday(reading.pt[0]) ? "HH:mm" : "ddd d MMM HH:mm")
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: Theme.fontWeight
                         color: Theme.tooltipText

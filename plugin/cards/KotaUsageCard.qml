@@ -7,12 +7,12 @@ import "KotaUsageData.js" as UsageData
 
 // Usage card: the Claude Code usage grid. Its squares keep one size (at most Dux's large icon size): a
 // bigger card shows more days, never bigger squares.
-//   pages     (up to 3 columns, up to 2 rows) one billing period per page, 7 columns × 5 rows (35
+//   pages     (2 columns, 2 rows) one billing period per page, 7 columns × 5 rows (35
 //             days): the first row starts on the period's first day and the last squares are the
 //             next period's first days (dimmed). The arrows are Dux's calendar month buttons.
-//   calendar  (up to 3 columns, 3 rows) a calendar of whole weeks, weekdays across, the weeks down
+//   calendar  (2 columns, 3 rows) a calendar of whole weeks, weekdays across, the weeks down
 //             to today's week: as many weeks as fit
-//   strip     (4+ columns) as GitHub's contribution graph: weekdays down, the weeks across to
+//   strip     (3+ columns) as GitHub's contribution graph: weekdays down, the weeks across to
 //             today's week, periods running into each other: as many weeks as fit
 //
 // Pages and squares are built from counts: new data does not recreate squares, an open tooltip stays
@@ -32,7 +32,10 @@ Card {
     readonly property real gap: Theme.spacingXS
     readonly property real cellCap: Theme.iconSizeLarge
     readonly property var geometry: UsageData.gridLayout(body.width, body.height, gap, cellCap)
-    readonly property string view: (widgetOptions.w ?? 2) >= 4 ? "strip" : (widgetOptions.h ?? 2) >= 3 ? "calendar" : "pages"
+    readonly property string view: (widgetOptions.w ?? 2) >= 3 ? "strip" : (widgetOptions.h ?? 2) >= 3 ? "calendar" : "pages"
+    // The paged squares are as tall as five rows allow; their width fills the card's
+    readonly property var columns: UsageData.fillColumns(body.width, geometry.side + gap, gap, 7)
+    readonly property real cellWidth: columns.side || geometry.side
     readonly property bool paged: view === "pages"
     property bool ready: false
 
@@ -86,7 +89,9 @@ Card {
         anchors.top: header.bottom
         anchors.topMargin: Theme.spacingXXS
         width: header.width
-        visible: card.grid !== null
+        visible: card.grid !== null && card.view !== "strip"     // the strip has its months instead
+        // Not the text's own height: the calendar's room, and so its dates, would depend on it
+        height: visible ? Math.ceil(monthFont.height) : 0
         readonly property var dates: card.kota ? card.kota.periodDates(pager.currentIndex) : null
         readonly property bool estimated: card.grid?.renewal_source !== "resubscribed"
         text: {
@@ -104,7 +109,7 @@ Card {
     Row {
         id: nav
         visible: card.grid !== null && card.paged
-        anchors.top: parent.top
+        anchors.verticalCenter: header.verticalCenter
         anchors.right: parent.right
         // The arrows' glyphs, not their round touch areas, line up with the card's edge
         anchors.rightMargin: -(DashMetrics.monthNavSize - DashMetrics.monthNavIconSize) / 2
@@ -131,7 +136,7 @@ Card {
         id: body
         anchors.top: dateLabel.bottom
         // Reserve room for the navigation touch areas independently of the title row.
-        anchors.topMargin: Math.max(0, nav.y + nav.height - dateLabel.y - dateLabel.height)
+        anchors.topMargin: Math.max(Theme.spacingXS, nav.visible ? nav.y + nav.height - dateLabel.y - dateLabel.height : 0)
         anchors.bottom: parent.bottom
         width: parent.width
         visible: card.grid !== null
@@ -140,9 +145,9 @@ Card {
             id: pager
             visible: card.paged
             // One gap larger than the grid on each side: a hovered square at the edge is not cut
-            x: card.geometry.x - card.gap
+            x: -card.gap
             y: card.geometry.y - card.gap
-            width: card.geometry.gridWidth + card.gap * 2
+            width: parent.width + card.gap * 2
             height: card.geometry.gridHeight + card.gap * 2
             orientation: ListView.Horizontal
             snapMode: ListView.SnapOneItem
@@ -165,11 +170,9 @@ Card {
                 width: pager.width
                 height: pager.height
 
-                Grid {
+                Item {
                     x: card.gap
                     y: card.gap
-                    columns: 7
-                    spacing: card.gap
 
                     Repeater {
                         model: card.dayCount
@@ -180,8 +183,10 @@ Card {
                             readonly property var cell: pageItem.page?.cells?.[index] ?? null
                             readonly property bool today: cell?.today === true
 
-                            width: card.geometry.side
-                            height: width
+                            x: UsageData.columnX(index % 7, 7, card.cellWidth, body.width)
+                            y: Math.floor(index / 7) * (card.geometry.side + card.gap)
+                            width: card.cellWidth
+                            height: card.geometry.side
                             radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares
                             color: card.dayColor(cell)
                             // Today is outlined as in Dux's month grid
@@ -224,26 +229,46 @@ Card {
         anchors.fill: body
         visible: card.grid !== null && !card.paged
         readonly property bool strip: card.view === "strip"
+        // The strip's month names stand over their first weeks
+        readonly property real monthsHeight: strip ? Math.ceil(monthFont.height) + Theme.spacingXS : 0
+        readonly property real weekRoom: height - monthsHeight
         // The side follows the short way (seven weekdays), the long way takes as many weeks as fit
-        readonly property real side: UsageData.fitSide(strip ? height : width, 7, card.gap, card.cellCap)
-        readonly property int weeks: side > 0 ? Math.max(1, Math.floor(((strip ? width : height) + card.gap) / (side + card.gap))) : 0
+        readonly property var fill: UsageData.fillColumns(width, UsageData.fitSide(strip ? weekRoom : width, 7, card.gap, card.cellCap),
+                                                          card.gap, strip ? 0 : 7, strip ? 7 : 0, weekRoom)
+        readonly property real side: fill.side
+        readonly property int weeks: side <= 0 ? 0 : strip ? fill.count : Math.max(1, Math.floor((height + card.gap) / (side + card.gap)))
+        // Down the weeks the gap is the columns' where the height has room for it
+        readonly property real rowGap: strip || weeks < 2 ? fill.rowGap : Math.min(fill.gap, Math.floor((height - weeks * side) / (weeks - 1)))
         readonly property var span: card.kota && visible ? UsageData.calendarDays(card.kota.usageToday, weeks, I18n.locale().firstDayOfWeek % 7) : {"start": null, "days": []}
         readonly property string firstDate: span.start === null ? "" : isoOf(span.start)
         readonly property string lastDate: card.kota && Number.isFinite(card.kota.usageToday) ? isoOf(card.kota.usageToday) : ""
-        readonly property real gridWidth: strip ? weeks * (side + card.gap) - card.gap : side * 7 + card.gap * 6
-        readonly property real gridHeight: strip ? side * 7 + card.gap * 6 : weeks * (side + card.gap) - card.gap
 
+        function columnX(column) {
+            return UsageData.columnX(column, fill.count, side, width);
+        }
         function isoOf(day) {
             return new Date(day * 86400000).toISOString().slice(0, 10);
         }
 
-        Grid {
-            x: Math.max(0, Math.round((calendar.width - calendar.gridWidth) / 2))
-            y: Math.max(0, Math.round((calendar.height - calendar.gridHeight) / 2))
-            flow: calendar.strip ? Grid.TopToBottom : Grid.LeftToRight
-            rows: calendar.strip ? 7 : 0
-            columns: calendar.strip ? 0 : 7
-            spacing: card.gap
+        FontMetrics {
+            id: monthFont
+            font: dateLabel.font
+        }
+        Repeater {
+            model: calendar.strip && calendar.side > 0 ? UsageData.monthStarts(calendar.span.start, calendar.weeks,
+                Math.ceil((monthFont.advanceWidth("MMM") + Theme.spacingS) / (calendar.side + calendar.fill.gap))) : []
+            StyledText {
+                required property var modelData
+                x: calendar.columnX(modelData.week)
+                text: card.kota.longDate(calendar.isoOf(modelData.day), "MMM")
+                font.pixelSize: Theme.fontSizeSmall
+                wrapMode: Text.NoWrap
+                color: card.mutedColor
+            }
+        }
+
+        Item {
+            y: calendar.monthsHeight
 
             Repeater {
                 model: calendar.span.days.length
@@ -254,7 +279,10 @@ Card {
                     readonly property var number: calendar.span.days[index]
                     readonly property var cell: number === null || !card.kota ? null : card.kota.usageDays.get(number) ?? null
                     readonly property bool today: number !== null && number === card.kota?.usageToday
+                    readonly property int week: Math.floor(index / 7)
 
+                    x: calendar.columnX(calendar.strip ? week : index % 7)
+                    y: (calendar.strip ? index % 7 : week) * (calendar.side + calendar.rowGap)
                     width: calendar.side
                     height: width
                     radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares

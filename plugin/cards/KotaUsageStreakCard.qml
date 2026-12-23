@@ -21,7 +21,7 @@ Card {
     readonly property var streak: kota?.claudeGrid?.streak
     readonly property var activeDays: kota?.currentUsagePage?.active_days
     readonly property var periodDays: UsageData.dayCount(kota?.currentUsagePage)
-    readonly property var recentDays: detailed && kota
+    readonly property var recentDays: tall && kota
         ? UsageData.windowCells(kota.usageDays, kota.usageToday - 13, kota.usageToday + 1) : []
     readonly property bool hasRecentDays: recentDays.some(cell => cell?.state === "used" || UsageData.isIdle(cell))
     readonly property string noData: I18n.trFor("kotaBar", "No data")
@@ -35,6 +35,10 @@ Card {
     tone: widgetOptions.tone ?? ""
     pad: Theme.spacingM
     clipContent: true
+
+    function days(count) {
+        return (count === 1 && !atLeast ? I18n.trFor("kotaBar", "%1 day") : I18n.trFor("kotaBar", "%1 days")).arg(atLeast + count);
+    }
 
     // The icon and, where there is room, the title; the figure sits at the bottom left as in Dux's MetricCard
     KotaCardHead {
@@ -54,7 +58,8 @@ Card {
 
         StyledText {
             width: parent.width
-            text: UsageData.isCount(card.streak?.current) ? card.atLeast + card.streak.current : card.noData
+            text: !UsageData.isCount(card.streak?.current) ? card.noData
+                : card.wide ? card.days(card.streak.current) : card.atLeast + card.streak.current
             font.pixelSize: !UsageData.isCount(card.streak?.current) ? Theme.fontSizeMedium
                 : card.detailed ? Theme.fontSizeDisplay : card.wide ? Theme.fontSizeXXLarge : DashMetrics.tileValueSizeCompact
             font.weight: Theme.fontWeightMedium
@@ -76,10 +81,9 @@ Card {
         }
         StyledText {
             width: parent.width
-            visible: card.wide
-            text: I18n.trFor("kotaBar", "Longest streak: %1").arg(UsageData.isCount(card.streak?.longest)
-                ? (card.streak.longest === 1 && !card.atLeast ? I18n.trFor("kotaBar", "%1 day") : I18n.trFor("kotaBar", "%1 days"))
-                    .arg(card.atLeast + card.streak.longest) : card.noData)
+            visible: card.wide || card.tall
+            text: card.wide ? I18n.trFor("kotaBar", "Longest streak: %1").arg(UsageData.isCount(card.streak?.longest) ? card.days(card.streak.longest) : card.noData)
+                : I18n.trFor("kotaBar", "Longest: %1").arg(UsageData.isCount(card.streak?.longest) ? card.atLeast + card.streak.longest : "—")
             font.pixelSize: Theme.fontSizeSmall
             elide: Text.ElideRight
             color: card.mutedColor
@@ -100,11 +104,15 @@ Card {
             height: Theme.spacingXS
             visible: dots.visible
         }
-        Row {
+        // The last two weeks: one row, or two of seven in a narrow card, from edge to edge
+        Grid {
             id: dots
+            readonly property real side: Math.max(0, Math.min(Theme.spacingM, Math.floor((width - Theme.spacingXS * (columns - 1)) / columns)))
             width: parent.width
-            spacing: Theme.spacingXS
-            visible: card.detailed && card.hasRecentDays
+            columns: card.wide ? 14 : 7
+            columnSpacing: (width - side * columns) / (columns - 1)
+            rowSpacing: Theme.spacingXS
+            visible: card.tall && card.hasRecentDays
 
             Repeater {
                 model: card.recentDays
@@ -114,7 +122,7 @@ Card {
                     readonly property bool used: modelData?.state === "used"
                     readonly property bool idle: UsageData.isIdle(modelData)
 
-                    width: Math.min(Theme.spacingS, Math.max(0, (dots.width - dots.spacing * 13) / 14))
+                    width: dots.side
                     height: width
                     radius: Math.min(Theme.cornerRadiusS, width / 2)
                     color: used ? card.accentColor : idle ? Theme.withAlpha(card.contentColor, Theme.stateLayerHover) : "transparent"

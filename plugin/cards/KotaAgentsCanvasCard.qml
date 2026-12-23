@@ -41,15 +41,9 @@ Card {
     KotaEmptyState {
         anchors.fill: canvas
         anchors.margins: Theme.spacingM
-        visible: !!card.kota && (card.kota.agentLayout?.nodes?.length ?? 0) === 0 && !card.listBeside
+        visible: !!card.kota && (canvas.item?.count ?? 0) === 0 && !card.listBeside
         face: "(-_-) zzz"
         iconName: "smart_toy"
         title: !card.kota?.ag ? I18n.trFor("kotaBar", "Loading…") : I18n.trFor("kotaBar", "No agents running")
-    }
-    Binding {
-        target: canvas.item
-        property: "color"
-        value: "transparent"
-        when: canvas.item !== null && card.tinted
     }
 }
