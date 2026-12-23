@@ -245,6 +245,17 @@ class TwoAccountsTest(Home):
             self.assertEqual(json.load(fh)["five"], 61.0)
         self.assertFalse(os.path.exists(os.path.join(self.root, "claude-usage.json")))   # main untouched
 
+    def test_statusline_keeps_a_reset_that_is_left_out(self):
+        claude_login(self.alt)
+        aid = self.run_cmd("accounts", "add", "claude", self.alt).stdout.strip()
+        reset = int(time.time()) + 600
+        for pct, at in ((80, reset), (81, None), (3, None)):
+            payload = json.dumps({"rate_limits": {"five_hour": {"used_percentage": pct, "resets_at": at}}})
+            self.run_cmd("statusline", env={**self.env, "CLAUDE_CONFIG_DIR": self.alt}, stdin=payload)
+        with open(os.path.join(self.root, f"claude-usage.{aid}.json")) as fh:
+            saved = json.load(fh)
+        self.assertEqual((saved["five"], saved["five_reset"]), (81, reset))
+
     def test_claude_agents_keep_their_account_when_quota_is_disabled(self):
         claude_login(self.alt, uid="u-alt")
         added = self.run_cmd("accounts", "add", "claude", self.alt)

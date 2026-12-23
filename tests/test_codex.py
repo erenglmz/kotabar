@@ -405,6 +405,17 @@ class CollectTests(unittest.TestCase):
                 session = next(w for w in s["reading"]["windows"] if w["id"] == "session")
                 self.assertEqual((session["percent"], session["source"], session["measured_at"]),
                                  (80, "api", reading["measured_at"] - 2))
+            # Without network the kept API value goes at once: Codex's own log is what gets a grace period
+            s["error"] = {"code": "network", "at": NOW + 5}
+            v = codex.view(s, NOW + 5)
+            shown = {w["id"]: w["offline"] for w in v["windows"]}
+            self.assertEqual((shown["session"], shown["weekly"], v["offline"]), (True, False, True))
+            # The same line read again after the reset does not say that the new window is unused
+            f.t = old["resets_at"] + 1
+            s["error"] = None
+            codex.collect(s, f.deps())
+            session = next(w for w in codex.view(dict(s, error=None), f.t)["windows"] if w["id"] == "session")
+            self.assertEqual((session["percent"], session.get("reset_passed")), (None, True))
 
     def test_reset_window_and_empty_primary_remain_a_session_offline(self):
         full = load("wham_full.json")

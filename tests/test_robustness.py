@@ -397,12 +397,31 @@ class CollectRoundTests(Isolated):
         self.assertEqual(write.call_count, 1)      # once more, and not again when it worked
 
     def test_a_damaged_saved_reading_does_not_stop_collecting(self):
-        for reading in ({"windows": [None]}, {"windows": [{"percent": 3}]}, {"windows": "x"}, "text", [1]):
+        for reading in ({"windows": [None]}, {"windows": [{"percent": 3}]}, {"windows": [{"id": "session", "percent": "80"}]}, {"windows": "x"}, "text", [1]):
             with self.subTest(reading=reading):
                 kotabar.write_json(kotabar.store_path("claude"), {"present": True, "reading": reading})
                 stores = {"claude": kotabar.load_store("claude")}
                 kotabar._collect_round({"claude": self.Provider()}, stores, {}, {"claude"}, 1)
                 self.assertEqual(stores["claude"]["value"], 1)
+                self.assertFalse((stores["claude"].get("reading") or {}).get("windows"))
+
+    def test_a_failed_offline_mark_is_written_later(self):
+        p, stores, unsaved = self.Provider(), {"x": {}}, set()
+        p.mark_offline = lambda store, now: store.update(error=1)
+        p.due = lambda store, now: (False, False)
+        with mock.patch.object(kotabar, "write_json", side_effect=OSError):
+            kotabar._network_change({"x": p}, stores, True, 1, route=lambda: False, unsaved=unsaved)
+        with mock.patch.object(kotabar, "write_json") as write:
+            kotabar._collect_round({"x": p}, stores, {"x": None, "unsaved": unsaved}, set(), 2)
+        self.assertEqual(write.call_args.args[1], {"error": 1})
+
+    def test_an_account_change_never_starts_from_a_guess(self):
+        kotabar.save_accounts([{"id": "claude-work", "provider": "claude", "name": "Work", "dir": "/w", "color": "blue", "enabled": True}])
+        before = kotabar.read_json(kotabar.config_path())
+        with mock.patch.object(kotabar.accts, "load_config", side_effect=kotabar.accts.ConfigUnreadable):
+            with self.assertRaises(kotabar.accts.ConfigUnreadable):
+                kotabar.accounts_cmd(["set", "claude", "--name", "x"])
+        self.assertEqual(kotabar.read_json(kotabar.config_path()), before)
 
     def test_two_account_changes_at_once_are_both_kept(self):
         import threading

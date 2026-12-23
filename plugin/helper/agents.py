@@ -887,6 +887,10 @@ def collect(store, deps=None, force=False):
         path = pids.get(key)
         hits = deps.rollouts_of(w["pid"])
         infos = {h: scan_codex_rollout(h, _cache("rollouts", h, now)) for h in hits}
+        if path and (infos.get(path) or {}).get("parent_thread"):
+            # Its first line was not there yet when it was taken: a subagent's log after all
+            del pids[key]
+            path = None
         if not path:
             # The main thread's log: the one with no parent thread (subagent logs open beside it). While
             # only a subagent's log is open yet, the worker has none: taking it would stick.
@@ -911,7 +915,8 @@ def collect(store, deps=None, force=False):
         # Multi-agent subagents of this worker: each open subagent log is a running child, under the
         # thread that started it (the worker itself or another subagent)
         main_thread = info.get("thread")
-        subs = {i["thread"]: i for h, i in infos.items() if h != path and i.get("thread") and i.get("parent_thread")}
+        subs = {i["thread"]: dict(i, rollout=h) for h, i in infos.items()
+                if h != path and i.get("thread") and i.get("parent_thread")}
         for tid, si in subs.items():
             pt, hops = si["parent_thread"], 0
             # Its log stays open after its task: a finished subagent is done, and what it started
@@ -924,7 +929,7 @@ def collect(store, deps=None, force=False):
                         status="done" if si.get("life") == "complete" else "running",
                         started_at=si.get("start"), tokens=si.get("tokens"),
                         parent=node["id"] if pt == main_thread or pt not in subs else f"codex-sub:{pt}",
-                        account=node.get("account"))
+                        rollout=si["rollout"], account=node.get("account"))
             if sub["status"] == "done":
                 sub["finished_at"] = si.get("last_ts") or now
             live[sub["id"]] = sub
@@ -980,7 +985,7 @@ def _settle(store, live, deps, now, turns_done=()):
                 if not mid_turn:
                     continue
                 # What it wrote after the last round (often its last reply) counts too
-                path = old.get("transcript")
+                path = old.get("transcript") or deps.transcript(aid.split(":", 1)[1])
                 info = scan_claude_transcript(path, _cache("transcripts", path, now)) if path else {}
                 last = info.get("last_ts")
                 end = last if last is not None and old["started_at"] <= last <= now else now
@@ -1003,12 +1008,19 @@ def _settle(store, live, deps, now, turns_done=()):
         if final["kind"] == "codex" and final.get("rollout"):
             info = scan_codex_rollout(final["rollout"], _cache("rollouts", final["rollout"], now))
             final["tokens"] = info.get("tokens", final.get("tokens"))
+            if info.get("parent_thread") and info.get("life") == "complete":
+                final["finished_at"] = info.get("last_ts") or now
         final["status"] = "done"
         final["finished_at"] = final.get("finished_at") or now
         if aid not in done_ids:
             done.append(final)
     # Subagents seen as "done" for the first time (e.g. finished while the watcher was off, but new)
     for aid, n in live.items():
+        if n["status"] == "done" and n["kind"] == "codex" and aid in done_ids:
+            # Started and finished again between two rounds: the later end is the one to show
+            for d in done:
+                if d["id"] == aid and (n.get("finished_at") or 0) > (d.get("finished_at") or 0):
+                    d.update(n)
         if n["status"] == "done" and aid not in done_ids and aid not in prev \
                 and n.get("finished_at") and now - n["finished_at"] < 6 * 3600:
             if not any(d["id"] == aid for d in done):

@@ -197,7 +197,8 @@ def load_store(name):
     reading = st.get("reading") or {}
     if isinstance(reading, dict) and isinstance(reading.get("windows") or [], list):
         if reading.get("windows"):
-            reading["windows"] = [w for w in reading["windows"] if isinstance(w, dict) and isinstance(w.get("id"), str)]
+            reading["windows"] = [w for w in reading["windows"] if isinstance(w, dict) and isinstance(w.get("id"), str)
+                                  and (w.get("percent") is None or num(w["percent"]) == w["percent"])]
         for window in reading.get("windows") or []:
             _clean_timing(window, ("resets_at",))
     else:
@@ -350,7 +351,7 @@ def _collect_round(collectors, stores, sigs, forced, now):
             _log(name, e)
 
 
-def _network_change(collectors, stores, was, now, route=default_route):
+def _network_change(collectors, stores, was, now, route=default_route, unsaved=None):
     """→ (route now, forced names). When the default route goes away every account is marked offline
     at once (its old values are withheld without waiting for the next request); when it comes back
     every account is asked again (one still waiting after a 429 gets its wait's error back). Unknown
@@ -359,6 +360,7 @@ def _network_change(collectors, stores, was, now, route=default_route):
     if up is None or was is None or up == was:
         return (was if up is None else up), set()
     mark = "mark_online" if up else "mark_offline"
+    unsaved = set() if unsaved is None else unsaved      # written by _collect_round when it fails here
     for name, mod in collectors.items():
         if not hasattr(mod, mark):
             continue     # a local collector (agents, activity): nothing measured over the network
@@ -366,7 +368,9 @@ def _network_change(collectors, stores, was, now, route=default_route):
             before = json.dumps(stores[name], sort_keys=True)
             getattr(mod, mark)(stores[name], now)
             if json.dumps(stores[name], sort_keys=True) != before:
+                unsaved.add(name)
                 write_json(store_path(name), stores[name])
+                unsaved.discard(name)
         except Exception as e:
             _log(name, e)
     return up, (set(collectors) if up else set())
@@ -383,7 +387,7 @@ def _loop(collectors, stop, interval, wake_gap, after_round=None):
         now = time.time()
         if now - last_tick > wake_gap:
             forced = set(collectors)  # wake from sleep or a clock jump
-        net, back = _network_change(collectors, stores, net, now)
+        net, back = _network_change(collectors, stores, net, now, unsaved=sigs.setdefault("unsaved", set()))
         forced |= back
         if forced and phase:
             if stop.wait(phase):
@@ -649,6 +653,10 @@ def statusline(argv):
                 claude._verdict({"percent": num(old.get(k)), "resets_at": old.get(f"{k}_reset")},
                                 obs[k], obs[f"{k}_reset"]) == "stale"
                 for k in ("five", "seven") if k in obs)
+            for k in ("five", "seven"):
+                known = epoch(old.get(f"{k}_reset"))
+                if k in obs and obs[f"{k}_reset"] is None and known and known > time.time():
+                    obs[f"{k}_reset"] = known     # left out this time, but still known
             if path and not older and old != obs:  # only on change: epoch = real measurement
                 obs["epoch"] = int(time.time())
                 write_json(path, obs)
@@ -695,8 +703,10 @@ def accounts_cmd(args):
 def _accounts_cmd(args):
     """`accounts` subcommands. Only kotabar's own list changes; login folders are never written.
     Errors go to stderr as `error: CODE: message`; the settings page translates the code."""
-    items = account_list()
     sub = args[0] if args else "list"
+    # A change starts from the file as it is or not at all: written from the default accounts of an
+    # unreadable moment it would delete the others
+    items = accts.from_config(accts.load_config()) if sub in ("add", "set", "remove") else account_list()
     if sub in ("list", "--json"):
         data = accts.listing(items)
         if "--json" in args:

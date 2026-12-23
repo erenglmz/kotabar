@@ -393,6 +393,48 @@ class CollectTests(Tmp):
         self.assertEqual((run["codex:9200@7"]["rollout"], run["codex:9200@7"]["tokens"]), (main, 140))
         self.assertEqual((run["codex-sub:T1"]["parent"], run["codex-sub:T1"]["tokens"]), ("codex:9200@7", 18))
 
+    def test_a_subagents_log_taken_while_still_empty_is_given_back(self):
+        main, child, _ = self.codex_threads()
+        with open(child) as fh:
+            text = fh.read()
+        open(child, "w").close()
+        self.f.rollouts[9200] = [child]
+        agents.collect(self.store, self.f.deps())
+        self.file("rollout-child.jsonl", text)
+        self.f.rollouts[9200] = [child, main]
+        agents.collect(self.store, self.f.deps())
+        run = self.store["running"]
+        self.assertEqual((run["codex:9200@7"]["rollout"], run["codex:9200@7"]["tokens"]), (main, 140))
+        self.assertIn("codex-sub:T1", run)
+
+    def test_a_subagents_last_tokens_and_later_ends_count(self):
+        main, child, _ = self.codex_threads()
+        self.f.rollouts[9200] = [main, child]
+        agents.collect(self.store, self.f.deps())
+        end = lambda ts, n: jl({"timestamp": ts, "type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": n, "output_tokens": 0}}}},
+            {"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete"}})
+        done = lambda: next((d["tokens"], d["finished_at"]) for d in self.store["done"] if d["id"] == "codex-sub:T1")
+        self.file("rollout-child.jsonl", end("2026-11-17T15:59:50Z", 50))
+        self.f.rollouts[9200] = [main]          # closed before the next round
+        agents.collect(self.store, self.f.deps())
+        self.assertEqual(done(), (50, agents.parse_iso("2026-11-17T15:59:50Z")))
+        self.file("rollout-child.jsonl", end("2026-11-17T15:59:55Z", 70))
+        self.f.rollouts[9200] = [main, child]
+        agents.collect(self.store, self.f.deps())
+        self.assertEqual(done(), (70, agents.parse_iso("2026-11-17T15:59:55Z")))
+
+    def test_a_session_closed_before_its_log_was_found_keeps_its_tokens(self):
+        self.store = {}
+        self.session("busy")
+        log = self.f.transcripts.pop("S1")
+        agents.collect(self.store, self.f.deps())
+        self.f.transcripts["S1"] = log
+        self.f.sessions = []
+        for _ in range(agents.MISSING_ROUNDS):
+            agents.collect(self.store, self.f.deps())
+        self.assertEqual(self.store["done"][-1]["tokens"], 220)
+
     def test_the_last_reply_of_a_closed_session_counts(self):
         self.store = {}
         self.session("busy")

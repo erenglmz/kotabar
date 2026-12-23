@@ -546,7 +546,8 @@ def collect(store, deps=None, force=False):
     # a line with the same timestamp (updated within the same round) is accepted too.
     if rollout and (current is None or rollout["measured_at"] > current["measured_at"]
                     or (current.get("source") == "rollout" and rollout["measured_at"] == current["measured_at"])):
-        _keep_unfinished(current, rollout, now)
+        # As of the log line's own time: read again after the reset, it still says nothing about the new window
+        _keep_unfinished(current, rollout, rollout["measured_at"])
         store["reading"] = rollout
     return store
 
@@ -606,11 +607,14 @@ def view(store, now=None):
     # log line written just before is still shown. `error` (not `last_error`) is the current one:
     # a successful request clears it.
     cur = store.get("error")
-    grace = OFFLINE_GRACE if reading.get("source") == "rollout" else 0
-    offline = bool(cur) and cur.get("code") == "network" and (measured is None or measured <= cur.get("at", 0) - grace)
+    lost = cur.get("at", 0) if cur and cur.get("code") == "network" else None
     windows, full_window_open = [], False
     for w in reading.get("windows") or []:
         out = dict(w)
+        # A window kept from an older reading (_keep_unfinished) carries its own source and measurement.
+        w_measured = w.get("measured_at", measured)
+        grace = OFFLINE_GRACE if w.get("source", reading.get("source")) == "rollout" else 0
+        offline = lost is not None and (w_measured is None or w_measured <= lost - grace)
         out["offline"] = offline
         reset = w.get("resets_at")
         if offline:
@@ -621,8 +625,6 @@ def view(store, now=None):
         elif (out.get("percent") or 0) >= LIMIT_FULL:
             full_window_open = True
         out["resets_at"] = iso(reset)
-        # A window kept from an older reading (_keep_unfinished) carries its own measurement.
-        w_measured = w.get("measured_at", measured)
         w_stale = stale if w_measured is measured else (w_measured is None or now - w_measured > STALE_AFTER)
         out.update(source=w.get("source", reading.get("source")), measured_at=iso(w_measured), stale=w_stale)
         windows.append(out)
@@ -651,7 +653,7 @@ def view(store, now=None):
         "status": ("stale" if stale else "ok") if windows else "error",
         "measured_at": iso(measured),
         "stale": stale,
-        "offline": offline and bool(windows),
+        "offline": any(w["offline"] for w in windows),
         "limit_reached": bool(reading.get("limit_reached_at")) and full_window_open,
         "reset_credits": store.get("reset_credits"),
         "windows": windows,
