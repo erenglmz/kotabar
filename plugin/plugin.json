@@ -1,10 +1,10 @@
 {
     "id": "kotaBar",
     "name": "kotabar",
-    "description": "Claude and Codex quota (5-hour and weekly), running agents and a Claude Code usage grid. Updates on its own; click for the panel.",
-    "version": "0.4.1",
+    "description": "Claude and Codex limits, whether they will last, and every running agent (Claude, Codex, Hermes). Updates on its own; click for the panel.",
+    "version": "0.5.0",
     "author": "Eren",
-    "requires_dms": ">=2.1.2",
+    "requires_dms": ">=2.2.0",
     "type": "composite",
     "capabilities": [
         "daemon",

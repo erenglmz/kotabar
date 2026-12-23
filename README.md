@@ -1,37 +1,79 @@
-# kotabar
+<p align="center"><img src="assets/logo.svg" alt="" width="112"></p>
 
-Claude and Codex usage limits, running agents and a Claude Code usage grid, right on your Dux Shell bar.
+<h1 align="center">kotabar</h1>
 
-kotabar is a plugin for [Dux Shell](https://github.com/duxlabs-dev/dux-shell), a Material 3 desktop shell for Wayland compositors on Linux (Hyprland, niri, Sway and others).
+<p align="center">
+  <b>Will my limit last? What are my agents doing?</b><br>
+  Both answers, on your <a href="https://github.com/duxlabs-dev/dux-shell">Dux Shell</a> bar.
+</p>
 
-<p align="center"><img src="assets/demo.webp" alt="Clicking the kotabar pill opens the panel with the Claude quota and the usage grid; a Claude session starts, the panel widens, and its subagents appear under it and then move to recently finished" width="780"></p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Dux_Shell-2.2%2B-2d4c54" alt="Dux Shell 2.2 or newer">
+  <img src="https://img.shields.io/badge/dependencies-only_python3-b59a68" alt="No dependencies besides python3">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555" alt="MIT license"></a>
+</p>
 
-## What it shows
+<p align="center"><img src="assets/demo.webp" alt="A click on the bar opens the panel. No agents are running. Then a Claude session starts, its subagents and a Codex worker appear under it, a Codex terminal and Hermes join, and one subagent moves to recently finished." width="100%"></p>
 
-### Quota
-Your Claude and Codex subscription limits (5-hour and weekly windows), updating on their own. The bar shows the 5-hour percentage, and the weekly one too once it passes 90%.
+You start a big task, open a second terminal, hand something to Codex, and an hour later you are locked out until 18:40. kotabar puts what is left, how fast it is going and who is using it one glance away. It follows **Claude Code**, **Codex** and **Hermes**, and reads the logins you already have: nothing to sign in to, no API key.
 
-### Agents
-Claude sessions, subagents and `codex exec` workers running in the background, as a tree with model, effort, duration and tokens. The panel widens when the first agent starts; finished ones stay until you have seen them.
+**[Install](#installation)** · **[The bar](#one-glance-the-bar)** · **[Will it last?](#will-it-last)** · **[Agents](#every-agent-wherever-you-started-it)** · **[Privacy](#privacy)**
 
-### Usage grid
-Daily Claude Code usage per billing period, like GitHub's contribution squares. Hover a day for its token count; the arrows move between periods.
+## One glance: the bar
 
-<p align="center"><img src="assets/grid.webp" alt="Hovering days on the usage grid shows the date and token count; the left arrow goes back to the previous billing period" width="780"></p>
+<p align="center"><img src="assets/bar.png" alt="The bar shows Claude at 46% with a down arrow and Codex at 72% with an up arrow; the tooltip has both windows of Claude with their reset times" width="620"></p>
 
-## Follows your theme
+| You see | It means |
+|---|---|
+| **46%** | how much of the 5-hour window is used. The weekly one joins it once it passes 90%. |
+| **↓** | you are using it slower than time passes. Relax. |
+| **↑** | you are using it faster than time passes. |
+| a logo in the theme color | one of its agents is running |
 
-Colors, shapes and motion all come from the Dux theme, so kotabar changes with your wallpaper like the rest of your shell. The interface follows your Dux Shell language (Settings → Locale): English by default, Turkish included.
+## Will it last?
 
-<p align="center"><img src="assets/themes.png" alt="The same panel on a photo wallpaper with orange tones, and on a green and a purple wallpaper" width="100%"></p>
+A percentage does not tell you whether to slow down. This card does: **It lasts**, **Close call**, or **Full around ~18:40**.
 
-## Requirements
+It takes your real speed over the last hour (two days for the weekly window) and carries it to the reset. It is careful about crying wolf: it only names a time when at least half the limit is gone and the window's average agrees, and it says nothing about a week that has just begun. Estimates always carry a `~`.
 
-- Dux Shell
-- `python3` (standard library only; no extra packages)
-- Claude Code and/or the Codex CLI, logged in at least once. A provider you are not logged in to simply does not appear.
+On the Limits card the same idea is a small mark on each bar: the time passed in the window. Fill behind the mark, and you are fine.
+
+## Every agent, wherever you started it
+
+| | Shown |
+|---|---|
+| **Claude Code** | sessions, their subagents, and whoever is waiting for your approval |
+| **Codex** | terminal and app conversations, `codex exec` workers and their subagents |
+| **Hermes** | running turns |
+
+Each one comes with its model, effort, time and tokens, under the agent that started it: as a list, or as a tree on the **Agent canvas**. Finished ones wait at the bottom of the list until you have seen them. An open session that is doing nothing is not listed.
+
+If you want to be told, turn on notifications: an agent waits for you, a limit passes 90%, a full limit resets. All three are off until you ask for them.
+
+## Put it together your way
+
+<p align="center"><img src="assets/edit.webp" alt="In edit mode a card is stretched and shows both windows instead of one, then another card is dragged to the top and the rest make room" width="100%"></p>
+
+Click the icon at the top of the panel, then drag, stretch and add cards, just as in Dux's own dashboard. A bigger card shows more, not the same thing larger. Add tabs for more room.
+
+| Card | |
+|---|---|
+| **Limits** | one account's 5-hour and weekly use, as rings or bars |
+| **Limit chart** | how the limits moved over time |
+| **Will it last?** | the forecast above |
+| **Agents**, **Agent canvas** | what is running, as a list or a tree |
+| **Usage** | a square for each day of Claude Code use, like GitHub's contribution graph |
+| **Token total** | Claude Code tokens today, in the last 7 days or in this billing period |
+
+## It wears your wallpaper
+
+<p align="center"><img src="assets/themes.png" alt="One panel cut into four slanted strips, each on another wallpaper: teal and sand, dusk, forest, and a light theme on blue" width="100%"></p>
+
+One panel, four wallpapers. Every color, shape and motion comes from your Dux theme, dark or light. The interface speaks your Dux language: English or Turkish so far, and [adding one](#translations) is a single file.
 
 ## Installation
+
+You need Dux Shell 2.2 or newer, `python3`, and Claude Code and/or Codex logged in at least once.
 
 ```sh
 git clone https://github.com/erenglmz/kotabar ~/kotabar
@@ -39,13 +81,37 @@ ln -s ~/kotabar/plugin ~/.config/dms/plugins/kotaBar
 dms restart
 ```
 
-Then enable **kotabar** under Settings → Plugins and add the widget to your bar from the bar editor. On startup the plugin checks for `python3` and at least one login, and tells you why if something is missing.
+Then enable **kotabar** under Settings → Plugins and add it to your bar in the bar editor. If something is missing, it tells you what. A provider you are not logged in to simply does not appear.
+
+To update: `git -C ~/kotabar pull && dms restart`.
+
+## Privacy
+
+- **Your logins are borrowed, never touched.** kotabar reads the files Claude Code and Codex already keep. It never writes to them and never stores or prints a token.
+- **It asks two addresses only:** Anthropic's and OpenAI's own usage pages, under its own name. No telemetry, no server of ours.
+- **Everything else stays on your disk**, in `~/.local/state/kotabar/`, readable by you alone.
+
+<details>
+<summary>Details</summary>
+
+- Only the Claude CLI itself refreshes the Claude login.
+- Error logs record the type of error, never a token.
+- Claude Code, Codex and Hermes logs and databases are only read. A process's environment is inspected only to find which session started an orphaned worker; nothing else is kept from it.
+- The state files may contain session titles and agent descriptions. The folder is 700 and the files 600.
+
+</details>
 
 ## Settings
 
-Settings → Plugins → kotabar: **Claude** and **Codex** can be turned on and off separately (both on by default). A disabled provider disappears from the bar and the panel, and no request is ever sent for it (including token refresh and `codex app-server`). With Claude off, the usage grid is hidden too. Agent tracking is not affected by these settings.
+Settings → Plugins → kotabar.
 
-## Optional: instant updates for Claude (status line)
+- **Accounts**: every Claude Code and Codex login it follows, each with its own name, color and switch. No request is ever sent for an account that is off. Several accounts of one provider work side by side.
+- **Bar**: hide unused accounts, color the logo while an agent runs, tell accounts apart by a letter, show pace arrows, and pick which accounts are on the bar.
+- **Notifications**: the three above.
+- **Tabs**: names, order and position.
+
+<details>
+<summary><b>Optional: instant Claude updates through the status line</b></summary>
 
 Claude Code passes the current quota to the status line command on every reply. If the plugin can read it, the Claude value updates instantly on every reply without asking the server.
 
@@ -62,59 +128,45 @@ Prepend the wrapper to the status line command in `~/.claude/settings.json`. You
 
 If you have no status line, leave out `--` and everything after it. If your status line already writes `{"epoch", "five", "seven", "five_reset", "seven_reset"}` to `$XDG_RUNTIME_DIR/claude-usage.json`, you don't need to do anything. For a different path, use the `KOTABAR_CLAUDE_OBSERVATION` environment variable.
 
-## Privacy
-
-Credentials are borrowed read-only (`~/.claude/.credentials.json`, `~/.codex/auth.json`): the plugin never writes to them, has no login flow of its own, and never stores or prints a token. Requests go only to the two usage endpoints.
-
-<details>
-<summary>Details</summary>
-
-- Only the Claude CLI itself refreshes the Claude login.
-- Tokens are never written to any file or printed anywhere; error logs only record the type of error.
-- The plugin identifies itself as `kotabar` in its requests.
-- Claude Code and Codex logs are only read. A process's environment is inspected only to find the session of an orphaned `codex exec` worker; only `CLAUDE_CODE_SESSION_ID` is taken, nothing else is kept.
-- State files live in `~/.local/state/kotabar/` (no tokens; they may contain session titles and agent descriptions). The folder is 700 and the files 600: readable by your user only.
-
 </details>
 
 ## How it works
 
-When the shell starts, the plugin launches a single helper process in the background (`plugin/helper/kotabar.py watch`). The bar only displays; the helper collects the data. Network work (quota queries) runs on a separate thread, so a slow network never holds up agent tracking.
+The bar only displays. One helper process (`plugin/helper/kotabar.py watch`), started with the shell, collects everything, and the network has its own thread, so a slow connection never holds up the agents.
 
 <details>
-<summary>Quota</summary>
+<summary>Limits</summary>
 
 | Provider | Source | How fresh |
 |---|---|---|
-| Claude | `api.anthropic.com/api/oauth/usage`, using Claude Code's own login | Once a minute; instantly on every reply if the status line is hooked up |
-| Codex | `chatgpt.com/backend-api/wham/usage`, falling back to `codex app-server`, using Codex's own login | Instantly from the session log while Codex runs; otherwise every 3 minutes |
+| Claude | `api.anthropic.com/api/oauth/usage`, with Claude Code's own login | Every 2 minutes; instantly on every reply with the status line hooked up |
+| Codex | `chatgpt.com/backend-api/wham/usage`, falling back to `codex app-server`, with Codex's own login | Instantly from the session log while Codex runs; otherwise every 3 minutes |
 
-- **At startup:** the first round runs right away. If there is no internet yet, it retries every 20 seconds. It also asks again immediately after waking from sleep.
-- **If the Claude login has expired** (happens after ~8 hours with the computer off), the helper runs `claude -p` with empty input. Claude Code refreshes its old login on startup, and since there is no input it exits without calling a model. No usage is spent, no transcript is written, and no hooks or MCP servers run. An expired login is never sent to the server.
-- **If the server says "slow down" (429):** the helper backs off exponentially, starting at 1 minute (at most 15 minutes, or longer if the server asks for it). Meanwhile the bar keeps showing the last known value.
-- **The percentage never goes down within the same window:** a reading lower than the known value for a window with the same reset time is treated as stale. Idle Claude Code sessions keep running the status line with their own old quota; without this rule the value would jump back and forth between sessions.
-- **When a value is stale,** the panel shows how old the reading is (after 10 minutes; after 15 minutes it reads "last known · N ago"). An old percentage from a window whose reset time has passed is never shown.
+- **At startup** the first round runs right away. Without internet it retries every 20 seconds, and it asks again right after waking from sleep.
+- **If the Claude login has expired**, the helper runs `claude -p` with empty input. Claude Code refreshes its login on startup and exits without calling a model: no usage is spent and no transcript is written.
+- **If the server says "slow down" (429)**, the helper backs off, longer each time, and the last known value stays.
+- **The percentage never goes down within a window.** A lower reading for the same reset time is an old one, for example from an idle session's status line.
+- **A stale value never looks fresh.** After 10 minutes the panel says how old it is, and a percentage from a window that has already reset is never shown.
 
 </details>
 
 <details>
 <summary>Agents</summary>
 
-- **Sources** (read-only): Claude Code session logs (`~/.claude/sessions/`, `~/.claude/projects/`), subagent metadata files, `codex exec` processes in `/proc` and their Codex session logs.
-- **Tree:** a `codex exec` worker appears under the Claude session that started it (from the process tree; if it has been orphaned, from the session ID in its environment).
-- **A main session** only appears while it is working or has agents running under it. Its name is `folder-xx · session title`; duration and tokens are for the current turn (since its last message).
-- **Finished** agents and turns move to "recently finished" with their duration and tokens, and are cleared once the panel has been opened and closed. Turns that never call a model (commands like `/effort`) are not listed.
-- **Tokens** = new input + cache writes + output (cache reads excluded). They are not converted into a quota percentage.
-- While an agent runs, its provider logo pulses on the bar; a single agent reads "Opus · 2 min", an orchestration reads "1+4" (one main session and four agents under it).
+- **Claude Code**: session logs (`~/.claude/sessions/`, `~/.claude/projects/`) and subagent metadata.
+- **Codex**: `codex exec` processes with their session logs, and the turns Codex records in its own database for terminal and app conversations.
+- **Hermes**: the running turns in `~/.hermes/state.db`.
+- **Tree**: a worker hangs under the session that started it, found from the process tree, or from the session ID in its environment if it was orphaned.
+- **Tokens** are new input + cache writes + output, without cache reads. They are never converted into a limit percentage.
 
 </details>
 
 <details>
-<summary>Usage grid</summary>
+<summary>Usage</summary>
 
-- **Source:** Claude Code session logs (`~/.claude/projects/**/*.jsonl`); web and mobile usage are not included. Daily totals persist in `activity.json`, so history survives even after Claude Code deletes old logs.
-- **One page = one billing period** (5×7 squares; the first row starts on the first day of the period). Use the arrows to move between periods. The period is detected automatically: the most recent resubscription day (a "payment is past due" error in the logs followed by the first successful reply), otherwise the original subscription day.
-- **Color:** four levels relative to your own days, as on GitHub. Hover for the date and token count. Days whose logs were deleted are drawn as "no record", not as "0".
+- **Source**: Claude Code session logs; web and mobile use are not included. Daily totals are kept, so the history survives after Claude Code deletes old logs.
+- **Color**: each day against the busiest day of its billing period. Days whose logs were already gone are "no record", not 0.
+- **Billing period**: found from your subscription day, or from the day you last resubscribed. While it is an assumption, it carries a `~`.
 
 </details>
 
@@ -124,28 +176,32 @@ When the shell starts, the plugin launches a single helper process in the backgr
 python3 ~/.config/dms/plugins/kotaBar/helper/kotabar.py status
 ```
 
-Prints each provider's value, source, reading age and any error in the terminal. This separates "is the data wrong, or the display?". `kotabar.py json` prints the full state the panel receives. For the shell log: `qs log -p /run/user/$UID/dms-shell/<id> | grep -i kota`. After a Dux or Claude Code update it is worth glancing at the panel: the plugin relies on their undocumented file formats and components.
+prints each value with its source, age and any error, which separates "is the data wrong, or the display?". `kotabar.py json` prints everything the panel receives. For the shell log: `qs log -p /run/user/$UID/dms-shell/<id> | grep -i kota`.
+
+kotabar relies on undocumented files of Claude Code, Codex and Hermes. If something looks off after one of them updates, please [open an issue](https://github.com/erenglmz/kotabar/issues).
 
 ## Development
 
 ```
-plugin/               the installed plugin (plugin.json, KotaDaemon.qml, KotaWidget.qml, KotaSettings.qml, StartupCheck.qml, icons/)
-plugin/helper/        helper process: kotabar.py (entry point), claude.py, codex.py (quota), agents.py (agents),
-                      activity.py + grid.py (usage grid), common.py
-plugin/translations/  interface translations (tr.json); English is the source text in the QML
+plugin/               the installed plugin: bar widget, panel, settings
+plugin/cards/         the panel's cards
+plugin/helper/        the helper process (Python, standard library only)
+plugin/translations/  interface translations; English is the source text in the QML
 tests/                tests and fixtures taken from real responses
 ```
 
-Tests run offline and never touch real accounts:
+The tests run offline and never touch real accounts:
 
 ```sh
 python3 -m unittest discover -s tests
 ```
 
+[AGENTS.md](AGENTS.md) has the rules for changing the code.
+
 ### Translations
 
-Every user-facing string in the QML is wrapped in `I18n.trFor("kotaBar", "...")` with English as the source text. To add a language, copy `plugin/translations/tr.json` to `<locale>.json` (for example `de.json`) and translate the values. Reload with `dms ipc call plugins reload kotaBar` and switch languages under Settings → Locale; missing terms fall back to English.
+Copy `plugin/translations/tr.json` to `<locale>.json` (for example `de.json`), translate the values and run `dms restart`. Missing terms fall back to English.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The pictures show sample data on a real Dux Shell.

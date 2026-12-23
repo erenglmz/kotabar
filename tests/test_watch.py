@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
@@ -54,6 +55,12 @@ class GridCacheTests(unittest.TestCase):
             json.dump({"days": {"2026-12-01": {"tokens": tokens, "responses": 1}}, "since": "2026-11-20"}, fh)
         os.utime(path, (mtime, mtime))
 
+    def test_grid_hidden_when_every_claude_account_is_off(self):
+        now = time.time()
+        self.write_activity(100, now - 60)
+        kotabar.save_accounts([dict(a, enabled=a["provider"] != "claude") for a in kotabar.account_list()])
+        self.assertIsNone(kotabar._usage_grid(now))
+
     def test_grid_rebuilt_only_when_activity_changes(self):
         now = time.time()
         self.write_activity(100, now - 60)
@@ -69,3 +76,99 @@ class GridCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkChangeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def write_routes(self, v4, v6=""):
+        head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+        with open(os.path.join(self.dir, "route"), "w") as fh:
+            fh.write(head + v4)
+        with open(os.path.join(self.dir, "ipv6_route"), "w") as fh:
+            fh.write(v6)
+
+    def test_default_route(self):
+        import common
+        default = "wlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
+        local = "docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+        self.write_routes(local + default)
+        self.assertTrue(common.default_route(self.dir))
+        self.write_routes(local, "fe800000000000000000000000000000 40 " + "0" * 32 + " 00 " + "0" * 32
+                          + " 00000100 00000001 00000000 00000001 wlan0\n")
+        self.assertFalse(common.default_route(self.dir))
+        self.write_routes(local, "0" * 32 + " 00 " + "0" * 32 + " 00 fe800000000000000000000000000001"
+                          + " 00000400 00000001 00000000 00000003 wlan0\n")
+        self.assertTrue(common.default_route(self.dir))       # IPv6-only network
+        self.assertIsNone(common.default_route(os.path.join(self.dir, "missing")))
+
+    def test_route_loss_withholds_values_at_once_and_return_forces_a_round(self):
+        import claude
+
+        class Mod:
+            def __init__(self):
+                self.marked = []
+
+            def mark_offline(self, store, now):
+                claude.mark_offline(store, now)
+                self.marked.append(now)
+
+        now = 1797294400.0
+        store = {"present": True, "error": None, "reading": {
+            "windows": [{"id": "session", "label": "5h", "percent": 40.0, "resets_at": now + 3600}],
+            "measured_at": now - 20, "source": "api"}}
+        mod = Mod()
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        net, forced = kotabar._network_change({"claude": mod}, {"claude": store}, True, now, route=lambda: False)
+        self.assertEqual((net, forced, mod.marked), (False, set(), [now]))
+        w = claude.view(store, now + 1)["windows"][0]
+        self.assertEqual((w["offline"], w["percent"]), (True, None))   # 20 s old, hidden at once
+        net, forced = kotabar._network_change({"claude": mod}, {"claude": store}, False, now + 30, route=lambda: True)
+        self.assertEqual((net, forced), (True, {"claude"}))
+        # Unknown route state, or no change: nothing happens
+        self.assertEqual(kotabar._network_change({"claude": mod}, {"claude": store}, True, now, route=lambda: None),
+                         (True, set()))
+        self.assertEqual(len(mod.marked), 1)
+
+    def test_route_return_during_a_429_wait_shows_the_values_again(self):
+        # No request is sent while a 429 wait runs, so nothing else would clear the outage error:
+        # the values stayed withheld until the wait ended (Retry-After can be an hour).
+        import claude
+        import codex
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        now = 1797294400.0
+        for mod in (claude, codex):
+            store = {"present": True, "backoff_until": now + 3600, "backoff_n": 1,
+                     "error": {"code": "rate_limited", "message": "", "at": now - 60},
+                     "reading": {"windows": [{"id": "session", "label": "5h", "percent": 40.0,
+                                              "resets_at": now + 3600, "window_seconds": 18000}],
+                                 "measured_at": now - 120, "source": "api"}}
+            name = mod.__name__
+            kotabar._network_change({name: mod}, {name: store}, True, now, route=lambda: False)
+            self.assertIsNone(mod.view(store, now + 1)["windows"][0]["percent"])
+            net, forced = kotabar._network_change({name: mod}, {name: store}, False, now + 30, route=lambda: True)
+            self.assertEqual((net, forced), (True, {name}))
+            v = mod.view(store, now + 31)
+            self.assertEqual((v["windows"][0]["percent"], v["offline"], v["error"]["code"]),
+                             (40.0, False, "rate_limited"), name)
+            # Without a wait the error stays for the forced round's request to settle
+            store["backoff_until"] = 0
+            kotabar._network_change({name: mod}, {name: store}, True, now + 40, route=lambda: False)
+            kotabar._network_change({name: mod}, {name: store}, False, now + 50, route=lambda: True)
+            self.assertEqual(store["error"]["code"], "network", name)
+
+    def test_route_loss_skips_local_collectors_quietly(self):
+        # The local loop (agents, activity) watches the route too; those have nothing to withhold
+        # and no mark_offline: losing the network must not log an error for them.
+        import agents
+        os.environ["XDG_STATE_HOME"] = self.dir
+        self.addCleanup(os.environ.pop, "XDG_STATE_HOME")
+        with mock.patch.object(kotabar, "_log") as log:
+            net, forced = kotabar._network_change({"agents": agents}, {"agents": {}}, True, 1797294400.0,
+                                                  route=lambda: False)
+        self.assertEqual((net, forced), (False, set()))
+        log.assert_not_called()

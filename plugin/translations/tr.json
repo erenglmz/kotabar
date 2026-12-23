@@ -1,9 +1,9 @@
 {
-    "Show and query the Claude quota": {
-        "Show and query the Claude quota": "Claude kotasını göster ve sorgula"
+    "+%1": {
+        "+%1": "+%1"
     },
-    "Show and query the Codex (ChatGPT) quota": {
-        "Show and query the Codex (ChatGPT) quota": "Codex (ChatGPT) kotasını göster ve sorgula"
+    "%1 token": {
+        "%1 token": "%1 token"
     },
     "%1 tokens": {
         "%1 tokens": "%1 token"
@@ -20,6 +20,15 @@
     "%1 d %2 h": {
         "%1 d %2 h": "%1 g %2 sa"
     },
+    "%1d": {
+        "%1d": "%1g"
+    },
+    "%1h": {
+        "%1h": "%1sa"
+    },
+    "%1m": {
+        "%1m": "%1dk"
+    },
     "%1 min ago": {
         "%1 min ago": "%1 dk önce"
     },
@@ -28,6 +37,9 @@
     },
     "%1 d ago": {
         "%1 d ago": "%1 gün önce"
+    },
+    "just now": {
+        "just now": "az önce"
     },
     "last known · %1": {
         "last known · %1": "son bilinen · %1"
@@ -41,20 +53,26 @@
     "Weekly · %1": {
         "Weekly · %1": "Haftalık · %1"
     },
-    "%1 days": {
-        "%1 days": "%1 gün"
+    "%1-day": {
+        "%1-day": "%1 günlük"
     },
-    "%1 hours": {
-        "%1 hours": "%1 saat"
+    "%1-hour": {
+        "%1-hour": "%1 saatlik"
+    },
+    "Offline": {
+        "Offline": "Çevrimdışı"
     },
     "Reset · waiting for a new value": {
         "Reset · waiting for a new value": "Sıfırlandı · yeni değer bekleniyor"
     },
-    "Not used · the %1 window starts on first use": {
-        "Not used · the %1 window starts on first use": "Kullanılmadı · ilk kullanımda %1 başlar"
+    "The %1 window starts on first use": {
+        "The %1 window starts on first use": "%1 pencere ilk kullanımda başlar"
     },
     "Claude login is invalid. Run `claude` in a terminal and log in once.": {
         "Claude login is invalid. Run `claude` in a terminal and log in once.": "Claude girişi geçersiz. Terminalde `claude` ile bir kez giriş yap."
+    },
+    "Codex login file could not be read.": {
+        "Codex login file could not be read.": "Codex giriş dosyası okunamadı."
     },
     "Codex login is invalid. Run `codex` in a terminal and log in once.": {
         "Codex login is invalid. Run `codex` in a terminal and log in once.": "Codex girişi geçersiz. Terminalde `codex` ile bir kez giriş yap."
@@ -101,23 +119,17 @@
     "Limit reached": {
         "Limit reached": "Limit doldu"
     },
-    "%1 full reset credits": {
-        "%1 full reset credits": "%1 tam sıfırlama hakkı"
-    },
     "Awaiting approval": {
         "Awaiting approval": "Onay bekliyor"
     },
     "Agents": {
         "Agents": "Agent'lar"
     },
-    "%1 running": {
-        "%1 running": "%1 çalışıyor"
+    "Agent canvas": {
+        "Agent canvas": "Agent alanı"
     },
     "Recently finished": {
-        "Recently finished": "Yeni biten"
-    },
-    "Quota": {
-        "Quota": "Kota"
+        "Recently finished": "Yeni bitenler"
     },
     "No Claude or Codex login found": {
         "No Claude or Codex login found": "Claude ya da Codex girişi bulunamadı"
@@ -136,5 +148,365 @@
     },
     "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": {
         "The plugin reads your quota from Claude Code's and Codex's own logins. Install either one, log in once, then re-enable the plugin.": "Eklenti kotayı Claude Code'un ve Codex'in kendi girişinden okur. İkisinden birini kurup bir kez giriş yap, sonra eklentiyi yeniden aç."
+    },
+    "Accounts": {
+        "Accounts": "Hesaplar"
+    },
+    "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": {
+        "Every Claude Code or Codex login has its own folder. kotabar only reads these folders; it never logs in or changes them.": "Her Claude Code ya da Codex girişinin kendi klasörü vardır. kotabar bu klasörleri yalnızca okur; giriş yapmaz, onları değiştirmez."
+    },
+    "Name and color": {
+        "Name and color": "İsim ve renk"
+    },
+    "Stop following": {
+        "Stop following": "Takibi bırak"
+    },
+    "Not logged in. Log in once in a terminal:": {
+        "Not logged in. Log in once in a terminal:": "Giriş yapılmamış. Terminalde bir kez giriş yap:"
+    },
+    "Same login as another account; its usage would be counted twice.": {
+        "Same login as another account; its usage would be counted twice.": "Başka bir hesapla aynı giriş; kullanımı iki kez sayılır."
+    },
+    "Name": {
+        "Name": "İsim"
+    },
+    "Found on this computer": {
+        "Found on this computer": "Bu bilgisayarda bulunanlar"
+    },
+    "Add": {
+        "Add": "Ekle"
+    },
+    "Add an account": {
+        "Add an account": "Hesap ekle"
+    },
+    "Login folder": {
+        "Login folder": "Giriş klasörü"
+    },
+    "Bar": {
+        "Bar": "Bar"
+    },
+    "Hide unused accounts": {
+        "Hide unused accounts": "Kullanılmayan hesapları gizle"
+    },
+    "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": {
+        "Hide an account whose 5-hour and weekly use are both 0% or unknown, unless one of its agents is running": "5 saatlik ve haftalık kullanımı sıfır olan ya da bilinmeyen hesabı gizle; çalışan agent'ı varsa gizlenmez"
+    },
+    "Color the logo and percentages while an agent runs": {
+        "Color the logo and percentages while an agent runs": "Agent çalışırken logoyu ve yüzdeleri renklendir"
+    },
+    "The logo and percentages of an account with a running agent take the theme color": {
+        "The logo and percentages of an account with a running agent take the theme color": "Çalışan agent'ı olan hesabın logosu ve yüzdeleri tema rengini alır"
+    },
+    "Tell accounts apart": {
+        "Tell accounts apart": "Hesapları ayırt et"
+    },
+    "With several accounts of one provider, show the first letter of each account's name beside its logo": {
+        "With several accounts of one provider, show the first letter of each account's name beside its logo": "Bir sağlayıcının birden çok hesabı varsa her hesabın adının ilk harfini logosunun yanında göster"
+    },
+    "Accounts on the bar": {
+        "Accounts on the bar": "Barda görünen hesaplar"
+    },
+    "Another login folder, e.g. ~/.claude-work": {
+        "Another login folder, e.g. ~/.claude-work": "Başka bir giriş klasörü, ör. ~/.claude-is"
+    },
+    "There is no Claude Code or Codex login in this folder.": {
+        "There is no Claude Code or Codex login in this folder.": "Bu klasörde Claude Code ya da Codex girişi yok."
+    },
+    "This folder is already followed.": {
+        "This folder is already followed.": "Bu klasör zaten takip ediliyor."
+    },
+    "The settings file could not be read; fix or remove it and try again.": {
+        "The settings file could not be read; fix or remove it and try again.": "Ayar dosyası okunamadı; düzeltip ya da silip yeniden dene."
+    },
+    "The account list could not be changed.": {
+        "The account list could not be changed.": "Hesap listesi değiştirilemedi."
+    },
+    "To follow a second Claude subscription, log in to it once in a folder of its own:": {
+        "To follow a second Claude subscription, log in to it once in a folder of its own:": "İkinci bir Claude aboneliğini takip etmek için ona kendi klasöründe bir kez giriş yap:"
+    },
+    "Usage": {
+        "Usage": "Kullanım"
+    },
+    "Support": {
+        "Support": "Destek"
+    },
+    "Dashboard": {
+        "Dashboard": "Pano"
+    },
+    "No Claude Code usage found yet": {
+        "No Claude Code usage found yet": "Henüz Claude Code kullanımı bulunamadı"
+    },
+    "Free and open source. A star, a bug report or an idea on GitHub helps.": {
+        "Free and open source. A star, a bug report or an idea on GitHub helps.": "Özgür ve açık kaynak. GitHub'da bir yıldız, hata bildirimi ya da fikir işe yarar."
+    },
+    "Open on GitHub": {
+        "Open on GitHub": "GitHub'da aç"
+    },
+    "Report a problem": {
+        "Report a problem": "Sorun bildir"
+    },
+    "No cards": {
+        "No cards": "Kart yok"
+    },
+    "Add widget": {
+        "Add widget": "Kart ekle"
+    },
+    "Options": {
+        "Options": "Seçenekler"
+    },
+    "Default account": {
+        "Default account": "Varsayılan hesap"
+    },
+    "%1 (%2)": {
+        "%1 (%2)": "%1 (%2)"
+    },
+    "Edit": {
+        "Edit": "Düzenle"
+    },
+    "No tabs enabled": {
+        "No tabs enabled": "Açık sekme yok"
+    },
+    "Settings": {
+        "Settings": "Ayarlar"
+    },
+    "Tabs": {
+        "Tabs": "Sekmeler"
+    },
+    "Position": {
+        "Position": "Konum"
+    },
+    "Auto": {
+        "Auto": "Otomatik"
+    },
+    "Left": {
+        "Left": "Sol"
+    },
+    "Right": {
+        "Right": "Sağ"
+    },
+    "Bottom": {
+        "Bottom": "Alt"
+    },
+    "Center": {
+        "Center": "Orta"
+    },
+    "Evenly space tabs": {
+        "Evenly space tabs": "Sekmeleri eşit aralıkla diz"
+    },
+    "No agents running": {
+        "No agents running": "Çalışan agent yok"
+    },
+    "+%1 more": {
+        "+%1 more": "+%1 tane daha"
+    },
+    "5 hours": {
+        "5 hours": "5 saat"
+    },
+    "1 week": {
+        "1 week": "1 hafta"
+    },
+    "1 month": {
+        "1 month": "1 ay"
+    },
+    "finished": {
+        "finished": "bitti"
+    },
+    "waiting": {
+        "waiting": "bekliyor"
+    },
+    "running": {
+        "running": "çalışıyor"
+    },
+    "idle": {
+        "idle": "boşta"
+    },
+    "unknown account": {
+        "unknown account": "bilinmeyen hesap"
+    },
+    "Account": {
+        "Account": "Hesap"
+    },
+    "Limits": {
+        "Limits": "Limitler"
+    },
+    "Reset to default": {
+        "Reset to default": "Varsayılana dön"
+    },
+    "5h": {
+        "5h": "5 sa"
+    },
+    "stale": {
+        "stale": "bayat"
+    },
+    "No login": {
+        "No login": "Giriş yok"
+    },
+    "Reset": {
+        "Reset": "Sıfırlandı"
+    },
+    "Login invalid": {
+        "Login invalid": "Giriş geçersiz"
+    },
+    "Login expired": {
+        "Login expired": "Giriş süresi doldu"
+    },
+    "Rate limited": {
+        "Rate limited": "Hız sınırında"
+    },
+    "Access denied": {
+        "Access denied": "Erişim reddedildi"
+    },
+    "Server unreachable": {
+        "Server unreachable": "Sunucuya ulaşılamadı"
+    },
+    "Unreadable response": {
+        "Unreadable response": "Yanıt okunamadı"
+    },
+    "Login unreadable": {
+        "Login unreadable": "Giriş okunamadı"
+    },
+    "All accounts": {
+        "All accounts": "Tüm hesaplar"
+    },
+    "Limit chart": {
+        "Limit chart": "Limit grafiği"
+    },
+    "Range": {
+        "Range": "Aralık"
+    },
+    "No measurements yet": {
+        "No measurements yet": "Henüz ölçüm yok"
+    },
+    "No data": {
+        "No data": "Veri yok"
+    },
+    "Token total": {
+        "Token total": "Token toplamı"
+    },
+    "Period": {
+        "Period": "Dönem"
+    },
+    "This period": {
+        "This period": "Bu dönem"
+    },
+    "Today": {
+        "Today": "Bugün"
+    },
+    "Last 7 days": {
+        "Last 7 days": "Son 7 gün"
+    },
+    "%1 vs previous": {
+        "%1 vs previous": "Önceki aralığa göre %1"
+    },
+    "%1%": {
+        "%1%": "%%1"
+    },
+    "Account not found": {
+        "Account not found": "Hesap bulunamadı"
+    },
+    "History could not be read": {
+        "History could not be read": "Geçmiş okunamadı"
+    },
+    "Tab": {
+        "Tab": "Sekme"
+    },
+    "Tab options": {
+        "Tab options": "Sekme seçenekleri"
+    },
+    "Icon": {
+        "Icon": "Simge"
+    },
+    "New tab": {
+        "New tab": "Yeni sekme"
+    },
+    "Tab %1": {
+        "Tab %1": "Sekme %1"
+    },
+    "The Dashboard is always there. Add a tab with + while editing the panel.": {
+        "The Dashboard is always there. Add a tab with + while editing the panel.": "Pano hep yerinde. Paneli düzenlerken + ile sekme eklenir."
+    },
+    "Remove tab": {
+        "Remove tab": "Sekmeyi kaldır"
+    },
+    "Show pace arrows": {
+        "Show pace arrows": "Hız oklarını göster"
+    },
+    "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": {
+        "An arrow beside a percentage whose use runs 10 points or more ahead of (up) or behind (down) the time passed in its window": "Kullanım, penceresinde geçen sürenin 10 puan ya da daha fazla önündeyse (yukarı) ya da gerisindeyse (aşağı) yüzdenin yanında bir ok çıkar"
+    },
+    "Will it last?": {
+        "Will it last?": "Yeter mi?"
+    },
+    "Full": {
+        "Full": "Dolu"
+    },
+    "Full around ~%1": {
+        "Full around ~%1": "~%1 gibi dolar"
+    },
+    "Close call": {
+        "Close call": "Sınırda"
+    },
+    "It lasts": {
+        "It lasts": "Yeter"
+    },
+    "Not clear yet": {
+        "Not clear yet": "Henüz belli değil"
+    },
+    "resets in %1": {
+        "resets in %1": "%1 sonra sıfırlanır"
+    },
+    "resets at %1": {
+        "resets at %1": "sıfırlanma %1"
+    },
+    "%1 at reset": {
+        "%1 at reset": "sıfırlanınca %1"
+    },
+    "Too few measurements": {
+        "Too few measurements": "Yeterli ölçüm yok"
+    },
+    "An estimate from the current speed": {
+        "An estimate from the current speed": "Şu anki hıza göre tahmin"
+    },
+    "Notifications": {
+        "Notifications": "Bildirimler"
+    },
+    "An agent waits for you": {
+        "An agent waits for you": "Agent seni bekliyor"
+    },
+    "When an agent has been waiting for an approval or an answer for a few seconds": {
+        "When an agent has been waiting for an approval or an answer for a few seconds": "Bir agent birkaç saniyedir onay ya da yanıt bekliyorsa"
+    },
+    "A limit is almost full": {
+        "A limit is almost full": "Limit dolmak üzere"
+    },
+    "When a limit passes 90 percent": {
+        "When a limit passes 90 percent": "Bir limit yüzde 90'ı geçince"
+    },
+    "A full limit resets": {
+        "A full limit resets": "Dolan limit sıfırlandı"
+    },
+    "Only for a limit that had passed 90 percent": {
+        "Only for a limit that had passed 90 percent": "Yalnız yüzde 90'ı geçmiş limit için"
+    },
+    "An agent is waiting for you": {
+        "An agent is waiting for you": "Bir agent seni bekliyor"
+    },
+    "%1 limit is almost full": {
+        "%1 limit is almost full": "%1 limiti dolmak üzere"
+    },
+    "%1 limit has reset": {
+        "%1 limit has reset": "%1 limiti sıfırlandı"
+    },
+    "No fresh reading": {
+        "No fresh reading": "Güncel ölçüm yok"
+    },
+    "The mark: time passed in the window": {
+        "The mark: time passed in the window": "Çizgi: pencerede geçen süre"
+    },
+    "At this speed the %1 limit may fill up": {
+        "At this speed the %1 limit may fill up": "Bu hızla %1 limit dolabilir"
+    },
+    "the week has just begun": {
+        "the week has just begun": "hafta yeni başladı"
     }
 }

@@ -1,0 +1,12 @@
+{
+  "accounts": [
+    {"id": "claude", "provider": "claude", "name": "Claude", "dir": "", "color": "orange", "enabled": true},
+    {"id": "claude-b", "provider": "claude", "name": "b", "dir": "~/.claude-b", "color": "blue", "enabled": true},
+    {"id": "claude-c", "provider": "claude", "name": "c", "dir": "~/.claude-c", "color": "purple", "enabled": true},
+    {"id": "codex", "provider": "codex", "name": "Codex", "dir": "", "color": "teal", "enabled": true},
+    {"id": "codex-b", "provider": "codex", "name": "b", "dir": "~/.codex-b", "color": "green", "enabled": true},
+    {"id": "codex-c", "provider": "codex", "name": "c", "dir": "~/.codex-c", "color": "pink", "enabled": true},
+    {"id": "codex-d", "provider": "codex", "name": "d", "dir": "~/.codex-d", "color": "yellow", "enabled": true},
+    {"id": "codex-e", "provider": "codex", "name": "e", "dir": "~/.codex-e", "color": "red", "enabled": true}
+  ]
+}

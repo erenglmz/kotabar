@@ -1,7 +1,7 @@
 """Daily Claude Code activity: the source of the usage grid.
 
-Source: Claude Code's own session logs (read-only)
-    <CLAUDE_CONFIG_DIR | ~/.claude>/projects/**/*.jsonl   (sessions and subagents)
+Source: Claude Code's own session logs (read-only), for every followed Claude account
+    <account folder>/projects/**/*.jsonl   (sessions and subagents)
 Every reply line has a timestamp, a message id and `usage`. Web and mobile usage are not here.
 Not converted into a quota percentage; Anthropic does not publish a ratio.
 
@@ -11,6 +11,8 @@ Measure (same definition as agents.py):
 - reply = a single model reply (message id). Claude splits one reply over several lines and
   writes the same `usage` on each; deduplicated by id, taking the largest value per id.
 - Day = the local day of the reply's timestamp. `<synthetic>` (local error message) is not counted.
+- Per model (`by_model`): each day also keeps model id (`message.model`) → tokens. A reply without a
+  model id counts in the day's total but in no model, so the split never names a model that was not read.
 
 Subscription gap: when an account without a subscription writes to Claude Code, Claude Code logs a
 local error reply (`<synthetic>`, `isApiErrorMessage`, "can't use your Claude subscription, usually because
@@ -30,6 +32,12 @@ message AFTER the last modification of the oldest remaining file is here: days f
 it are complete. Older days may be incomplete; the grid draws them as "no record", not "0".
 Coverage is persisted (a day scanned completely once stays complete).
 
+Several accounts: each account's daily totals are kept on their own (`accounts.<id>`, merged as
+above) and the grid draws their sum (`days`; a day used by more than one account also carries
+`by_account`). The primary account (the one in the default folder, else the first followed one)
+defines the billing period, the subscription gap and the coverage: an account added later adds the
+days it has logs for, and its older days, if any were deleted, are not in the sum.
+
 Scanning is incremental: the position in each file is kept in memory and only appended bytes are
 read. A forced round (watcher startup, wake from sleep, `refresh`) reads everything pending (213 MB
 of logs in 0.6 s today; lines are filtered by a cheap byte search before JSON decoding). A normal
@@ -41,7 +49,8 @@ import json
 import os
 import time
 
-from agents import _read_lines, claude_dir
+import accounts
+from agents import _read_lines
 from common import num, parse_iso
 
 VERSION = 1
@@ -53,8 +62,8 @@ TOKEN_KEYS = ("input_tokens", "cache_creation_input_tokens", "output_tokens")
 # In-memory scan state (not persisted; if the watcher restarts, logs are reread from the start
 # and merged with the persisted totals as "the larger one wins").
 _files = {}                  # path → {"offset", "ino", ...} (_read_lines cache)
-_entries = {}                # message id → [day, tokens, time]
-_errors = {}                 # subscription error time → day
+_entries = {}                # account id → {message id → [day, tokens, time, model]}
+_errors = {}                 # account id → {subscription error time → day}
 _state = {"pending": True, "last_scan": 0.0}
 
 
@@ -66,20 +75,27 @@ def reset():
     _state.update(pending=True, last_scan=0.0)
 
 
-def projects_dir():
-    return os.path.join(claude_dir(), "projects")
+def projects_dir(folder=None):
+    return os.path.join(folder or accounts.default_dir("claude"), "projects")
 
 
 def local_day(ts):
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
-def transcripts():
-    return glob.glob(os.path.join(projects_dir(), "**", "*.jsonl"), recursive=True)
+def transcripts(folder=None):
+    return glob.glob(os.path.join(projects_dir(folder), "**", "*.jsonl"), recursive=True)
+
+
+def claude_accounts():
+    """[(account id, folder)] of the followed Claude accounts, the primary one first."""
+    items = accounts.folders("claude")
+    home = os.path.realpath(accounts.default_dir("claude"))
+    return sorted(items, key=lambda it: os.path.realpath(it[1]) != home)
 
 
 def _line(raw):
-    """A log line → ("ok", id, day, tokens, time) | ("err", day, time) | None."""
+    """A log line → ("ok", id, day, tokens, time, model) | ("err", day, time) | None."""
     if b'"assistant"' not in raw or (b'"usage"' not in raw and b"isApiErrorMessage" not in raw):
         return None  # cheap prefilter: skip without decoding JSON
     try:
@@ -105,12 +121,13 @@ def _line(raw):
     if not isinstance(mid, str) or not mid or not isinstance(usage, dict):
         return None
     tokens = sum(int(num(usage.get(k)) or 0) for k in TOKEN_KEYS)
-    return "ok", mid, local_day(ts), tokens, ts
+    return "ok", mid, local_day(ts), tokens, ts, (model if isinstance(model, str) and model else None)
 
 
-def _scan(paths, budget):
-    """Read files from where they left off. → (changed, bytes still to read)."""
+def _scan(paths, budget, aid):
+    """Read one account's files from where they left off. → (changed, bytes still to read, budget left)."""
     changed, left = False, budget
+    entries, errors = _entries.setdefault(aid, {}), _errors.setdefault(aid, {})
     for path in paths:
         try:
             st = os.stat(path)
@@ -123,31 +140,31 @@ def _scan(paths, budget):
         if st.st_size == cache.get("offset", 0):
             continue
         if left <= 0:
-            return changed, True
+            return changed, True, left
         start = cache.get("offset", 0)
         for raw in _read_lines(path, cache, budget=left):
             hit = _line(raw)
             if hit is None:
                 continue
             if hit[0] == "err":
-                if hit[2] not in _errors:
-                    _errors[hit[2]] = hit[1]
+                if hit[2] not in errors:
+                    errors[hit[2]] = hit[1]
                     changed = True
                 continue
-            _, mid, day, tokens, ts = hit
-            prev = _entries.get(mid)
+            _, mid, day, tokens, ts, model = hit
+            prev = entries.get(mid)
             if prev is None or tokens > prev[1]:
-                _entries[mid] = [prev[0], tokens, prev[2]] if prev else [day, tokens, ts]
+                entries[mid] = [prev[0], tokens, prev[2], prev[3] or model] if prev else [day, tokens, ts, model]
                 changed = True
         left -= cache.get("offset", 0) - start
         if left <= 0 and cache.get("offset", 0) < st.st_size:
-            return changed, True     # budget used up; the rest waits for the next round
+            return changed, True, left   # budget used up; the rest waits for the next round
         # Bytes left while budget remains = an unfinished half line (Claude Code is writing it now):
         # not pending work; it is read in the next round once the line is complete.
     for path in list(_files):
         if path not in paths and not os.path.exists(path):
             del _files[path]         # deleted log: its totals stay in _entries and the persisted state
-    return changed, False
+    return changed, False, left
 
 
 def coverage_since(paths):
@@ -164,22 +181,28 @@ def coverage_since(paths):
     return (dt.date.fromtimestamp(oldest) + dt.timedelta(days=1)).isoformat()
 
 
-def fresh_days():
+def fresh_days(aid):
     out = {}
-    for day, tokens, ts in _entries.values():
+    for day, tokens, ts, model in _entries.get(aid, {}).values():
         d = out.setdefault(day, {"tokens": 0, "responses": 0})
         d["tokens"] += tokens
         d["responses"] += 1
+        if model:
+            by_model = d.setdefault("by_model", {})
+            by_model[model] = by_model.get(model, 0) + tokens
         d["last_ok"] = max(d.get("last_ok", ts), ts)
-    for ts, day in _errors.items():
+    for ts, day in _errors.get(aid, {}).items():
         d = out.setdefault(day, {"tokens": 0, "responses": 0})
         d["last_err"] = max(d.get("last_err", ts), ts)
     return out
 
 
 def merge(store, fresh, since):
-    """Merge with the persisted totals: per day the larger one wins (tokens/replies together), times
-    take the latest; coverage only extends backwards."""
+    """Merge with the persisted totals: the larger daily total wins with its per-model split.
+
+    Matching token and reply counts can fill in a missing split. Keep the latest times
+    and extend coverage only backwards.
+    """
     days = store.setdefault("days", {})
     for day, rec in fresh.items():
         old = days.get(day) or {}
@@ -187,6 +210,13 @@ def merge(store, fresh, since):
         if not old or rec["tokens"] > old.get("tokens", 0) or (
                 rec["tokens"] == old.get("tokens", 0) and rec["responses"] > old.get("responses", 0)):
             new["tokens"], new["responses"] = rec["tokens"], rec["responses"]
+            if rec.get("by_model"):
+                new["by_model"] = dict(rec["by_model"])
+            else:
+                new.pop("by_model", None)    # the old split belonged to the old total
+        elif ("by_model" not in old and "by_model" in rec
+              and rec["tokens"] == old.get("tokens") and rec["responses"] == old.get("responses")):
+            new["by_model"] = dict(rec["by_model"])
         for k in ("last_ok", "last_err"):
             if rec.get(k) is not None:
                 new[k] = max(old.get(k, rec[k]), rec[k])
@@ -232,23 +262,103 @@ def subscription(days, today):
     return nosub, resub
 
 
+def _default_id():
+    for a in accounts.configured():
+        if a["provider"] == "claude" and accounts.is_default(a):
+            return a["id"]
+    return "claude"
+
+
+def _migrate(store, items):
+    """Before accounts, `days`/`since` were the default folder's own record: they become that account's
+    (or, if the default folder is not in the list, the primary account's), so days whose logs Claude
+    Code has deleted keep their totals."""
+    if isinstance(store.get("accounts"), dict):
+        return
+    store["accounts"] = {}
+    if store.get("days"):
+        owner = _default_id()
+        if owner not in {a["id"] for a in accounts.configured()} and items:
+            owner = items[0][0]
+        store["accounts"][owner] = {"days": store["days"], "since": store.get("since")}
+
+
+def combine(store, ids):
+    """`days` (what the grid draws) = the followed accounts' sum; times and coverage from the primary."""
+    by = store["accounts"]
+    days = {}
+    for aid in ids:
+        for day, rec in (by.get(aid) or {}).get("days", {}).items():
+            d = days.setdefault(day, {"tokens": 0, "responses": 0})
+            d["tokens"] += rec.get("tokens", 0)
+            d["responses"] += rec.get("responses", 0)
+            for model, tokens in (rec.get("by_model") or {}).items():
+                by_model = d.setdefault("by_model", {})
+                by_model[model] = by_model.get(model, 0) + tokens
+            if len(ids) > 1 and rec.get("tokens", 0) > 0:
+                d.setdefault("by_account", {})[aid] = rec["tokens"]
+            if aid == ids[0]:
+                for k in ("last_ok", "last_err"):
+                    if rec.get(k) is not None:
+                        d[k] = rec[k]
+    store["days"] = days
+    store["since"] = (by.get(ids[0]) or {}).get("since")
+    store["combined"] = list(ids)
+
+
 def collect(store, deps=None, force=False):
+    if accounts.read_config() is None:
+        # config.json is unreadable and this process has no good copy of it: the account list is
+        # unknown, so this round is skipped; guessing could delete a followed account's totals below.
+        return store
     store.setdefault("version", VERSION)
-    paths = transcripts()
-    changed, pending = _scan(paths, ROUND_BUDGET)
-    while force and pending:
-        more, pending = _scan(paths, ROUND_BUDGET)
-        changed = changed or more
-    _state.update(pending=pending, last_scan=time.time())
-    since = coverage_since(paths)
-    if store.get("since") is None and since is None and not paths:
-        since = local_day(time.time())   # no logs: activity is known from today on
-    if changed or (since and since != store.get("since")):
-        merge(store, fresh_days(), since)
-        _, resub = subscription(store["days"], local_day(time.time()))
-        if resub and resub > (store.get("resubscribed") or ""):
-            store["resubscribed"] = resub   # persisted: the period stays known even if that day's log is pruned
-    store["complete"] = not pending      # totals may be incomplete until the first scan finishes
+    items = claude_accounts()
+    _migrate(store, items)
+    if not items:                        # every Claude account turned off: keep what is known
+        _state.update(pending=False, last_scan=time.time())
+        return store
+    by, ids = store["accounts"], [aid for aid, _ in items]
+    if "resubscribed_by" not in store:
+        # A day recorded before it was kept per account belongs to the primary account of that time
+        owner = (store.get("combined") or ids)[0]
+        if store.get("resubscribed"):
+            by.setdefault(owner, {})["resubscribed"] = store["resubscribed"]
+        store["resubscribed_by"] = owner
+    left, pending_any, dirty = ROUND_BUDGET, False, False
+    for aid, folder in items:
+        paths = transcripts(folder)
+        changed, pending, left = _scan(paths, left, aid)
+        while force and pending:
+            more, pending, _ = _scan(paths, ROUND_BUDGET, aid)
+            changed = changed or more
+        pending_any = pending_any or pending
+        rec = by.setdefault(aid, {})
+        since = coverage_since(paths)
+        if rec.get("since") is None and since is None and not paths:
+            since = local_day(time.time())   # no logs: activity is known from today on
+        if changed or (since and since != rec.get("since")):
+            merge(rec, fresh_days(aid), since)
+            dirty = True
+    known = {a["id"] for a in accounts.configured()} | set(ids)   # ids: also the no-list fallback
+    for aid in [a for a in by if a not in known]:
+        del by[aid]                      # a removed account no longer counts
+    if dirty or store.get("combined") != ids:
+        combine(store, ids)
+        today = local_day(time.time())
+        for aid in ids:
+            rec = by.get(aid) or {}
+            _, resub = subscription(rec.get("days") or {}, today)
+            if resub and resub > (rec.get("resubscribed") or ""):
+                rec["resubscribed"] = resub   # persisted: known even after that day's log is pruned
+        # The billing period is the primary account's: another account's day must not stay behind
+        store["resubscribed_by"] = ids[0]
+        resub = (by.get(ids[0]) or {}).get("resubscribed")
+        if resub:
+            store["resubscribed"] = resub
+        else:
+            store.pop("resubscribed", None)
+    _state.update(pending=pending_any, last_scan=time.time())
+    store["complete"] = not pending_any  # totals may be incomplete until the first scan finishes
     return store
 
 

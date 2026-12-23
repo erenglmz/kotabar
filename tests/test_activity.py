@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "plugin", "helper"))
 
 import activity  # noqa: E402
+import agents  # noqa: E402
 
 
 def asst(mid, ts, inp=10, cache_w=0, cache_r=1000, out=5, model="claude-opus-5-5", typ="assistant"):
@@ -23,8 +24,9 @@ def asst(mid, ts, inp=10, cache_w=0, cache_r=1000, out=5, model="claude-opus-5-5
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self._env = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "TZ")}
+        self._env = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "TZ", "XDG_STATE_HOME")}
         os.environ["CLAUDE_CONFIG_DIR"] = self.tmp
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp, "state")   # no account list: the default folder
         os.environ["TZ"] = "Europe/Istanbul"
         time.tzset()
         self.proj = os.path.join(self.tmp, "projects", "-home-x")
@@ -58,6 +60,23 @@ class Base(unittest.TestCase):
 
 
 class ParseTest(Base):
+    def test_model_picker_has_no_daily_usage(self):
+        with open(os.path.join(HERE, "fixtures", "claude", "model_picker.jsonl")) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.write("picker.jsonl", rows[:4])
+        store = self.collect()
+        self.assertEqual((store["days"]["2026-12-20"]["tokens"], store["days"]["2026-12-20"]["responses"]),
+                         (261, 1))
+        self.write("picker.jsonl", rows[4:7], mode="a")
+        self.collect(store)
+        self.assertEqual((store["days"]["2026-12-20"]["tokens"], store["days"]["2026-12-20"]["responses"]),
+                         (261, 1))
+        self.write("picker.jsonl", rows[7:], mode="a")
+        self.collect(store)
+        day = store["days"]["2026-12-20"]
+        self.assertEqual((day["tokens"], day["responses"], day["by_model"]),
+                         (55216, 2, {"claude-opus-5-5": 261, "claude-haiku-4-5-20251001": 54955}))
+
     def test_dedupe_same_message_split_over_lines(self):
         """Claude splits a reply into one line per content block; the same id once, with the largest value."""
         self.write("s1.jsonl", [
@@ -93,7 +112,95 @@ class ParseTest(Base):
         self.assertIn("2026-12-01", self.collect()["days"])
 
 
+class ByModelTest(Base):
+    """Per-model daily tokens: the split always sums to the day's total and moves with it."""
+
+    def test_two_models_sum_to_the_day(self):
+        self.write("s1.jsonl", [
+            asst("msg_a", "2026-12-01T08:00:01Z", out=1, model="claude-opus-5-5"),
+            asst("msg_a", "2026-12-01T08:00:02Z", out=5, model="claude-opus-5-5"),   # same reply, larger
+            asst("msg_b", "2026-12-01T08:01:00Z", inp=3, cache_w=100, out=7, model="claude-haiku-5-5"),
+            asst("msg_c", "2026-12-01T09:00:00Z", inp=20, out=0, model="claude-opus-5-5"),
+            asst("msg_s", "2026-12-01T09:01:00Z", inp=999, model="<synthetic>"),       # not counted
+        ])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual(d["by_model"], {"claude-opus-5-5": (10 + 5) + 20, "claude-haiku-5-5": 3 + 100 + 7})
+        self.assertEqual(sum(d["by_model"].values()), d["tokens"])
+
+    def test_merge_keeps_the_split_with_its_total(self):
+        store = {"days": {"2026-12-01": {"tokens": 100, "responses": 2, "by_model": {"m-old": 100}}}}
+        activity.merge(store, {"2026-12-01": {"tokens": 40, "responses": 1, "by_model": {"m-new": 40}}}, None)
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"m-old": 100})    # smaller scan loses
+        activity.merge(store, {"2026-12-01": {"tokens": 150, "responses": 3,
+                                              "by_model": {"m-old": 100, "m-new": 50}}}, None)
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 150)
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"m-old": 100, "m-new": 50})
+        activity.merge(store, {"2026-12-01": {"tokens": 200, "responses": 4}}, None)
+        self.assertNotIn("by_model", store["days"]["2026-12-01"])                     # no stale split
+
+    def test_merge_fills_missing_split_when_counts_match(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2}}}
+        fresh = {day: {"tokens": 100, "responses": 2, "by_model": {"a": 60, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day]["by_model"], {"a": 60, "b": 40})
+        self.assertIsNot(store["days"][day]["by_model"], fresh[day]["by_model"])
+
+    def test_merge_keeps_existing_split_when_counts_match(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2, "by_model": {"a": 100}}}}
+        fresh = {day: {"tokens": 100, "responses": 2, "by_model": {"a": 60, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day]["by_model"], {"a": 100})
+
+    def test_merge_leaves_split_missing_when_token_total_is_smaller(self):
+        day = "2026-12-01"
+        store = {"days": {day: {"tokens": 100, "responses": 2}}}
+        fresh = {day: {"tokens": 90, "responses": 2, "by_model": {"a": 50, "b": 40}}}
+        activity.merge(store, fresh, None)
+        self.assertEqual(store["days"][day], {"tokens": 100, "responses": 2})
+
+    def test_survives_the_persisted_store_and_restart(self):
+        p = self.write("old.jsonl", [asst("m1", "2026-11-20T08:00:00Z", model="claude-opus-5-5"),
+                                     asst("m2", "2026-11-20T09:00:00Z", model="claude-sonnet-5-5")])
+        self.write("new.jsonl", [asst("m3", "2026-12-01T08:00:00Z")])
+        store = json.loads(json.dumps(self.collect()))                                # through JSON
+        os.remove(p)
+        activity.reset()
+        self.collect(store)
+        self.assertEqual(store["days"]["2026-11-20"]["by_model"],
+                         {"claude-opus-5-5": 15, "claude-sonnet-5-5": 15})
+
+    def test_old_store_without_by_model_loads(self):
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        store = self.collect(dict(old))
+        self.assertEqual(store["days"]["2026-10-02"]["tokens"], 999)
+        self.assertNotIn("by_model", store["days"]["2026-10-02"])
+        self.assertEqual(store["days"]["2026-12-01"]["by_model"], {"claude-opus-5-5": 100})
+
+    def test_reply_without_a_model_counts_only_in_the_total(self):
+        x = asst("m1", "2026-12-01T08:00:00Z", inp=7, out=0)
+        del x["message"]["model"]
+        self.write("s1.jsonl", [x, asst("m2", "2026-12-01T09:00:00Z", inp=3, out=0)])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual((d["tokens"], d["by_model"]), (10, {"claude-opus-5-5": 3}))
+
+
 class IncrementalTest(Base):
+    def test_oversized_line_at_budget_boundary_keeps_scan_moving(self):
+        path = self.write("oversized.jsonl", ["x" * (2 * agents.MAX_LINE + 1),
+                                              asst("m1", "2026-12-01T08:00:00Z")])
+        self.assertEqual(activity.ROUND_BUDGET, agents.MAX_LINE)
+        store = self.collect(force=False)
+        self.assertGreaterEqual(activity._files[path].get("offset", 0), agents.MAX_LINE)
+        self.assertFalse(store["complete"])
+        for _ in range(3):
+            self.collect(store, force=False)
+        self.assertTrue(store["complete"])
+        self.assertEqual(activity._files[path]["offset"], os.path.getsize(path))
+        self.assertEqual(store["days"]["2026-12-01"]["responses"], 1)
+
     def test_append_and_half_line(self):
         p = self.write("s1.jsonl", [asst("msg_1", "2026-12-01T08:00:00Z")])
         store = self.collect()
@@ -239,6 +346,94 @@ class CoverageTest(Base):
         store = self.collect()
         self.assertEqual(store["since"], activity.local_day(time.time()))
         self.assertEqual(store.get("days"), {})
+
+
+class AccountsTest(Base):
+    """Several Claude accounts: the grid draws their sum; the primary account keeps the period."""
+
+    def setUp(self):
+        super().setUp()
+        self.alt = os.path.join(self.tmp, "alt")
+        self.alt_proj = os.path.join(self.alt, "projects", "-home-y")
+        os.makedirs(self.alt_proj)
+        state = os.path.join(self.tmp, "state", "kotabar")
+        os.makedirs(state)
+        self.config = os.path.join(state, "config.json")
+        self.follow(alt_enabled=True)
+
+    def follow(self, alt_enabled=True, alt=True):
+        items = [{"id": "claude", "provider": "claude", "name": "main", "dir": "", "color": "orange",
+                  "enabled": True}]
+        if alt:
+            items.append({"id": "claude-alt", "provider": "claude", "name": "alt", "dir": self.alt,
+                          "color": "blue", "enabled": alt_enabled})
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": items}, fh)
+
+    def write_alt(self, lines):
+        with open(os.path.join(self.alt_proj, "s.jsonl"), "w") as fh:
+            fh.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_sum_with_per_account_breakdown(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0),
+                        asst("a2", "2026-12-02T11:00:00Z", inp=7, out=0)])
+        store = self.collect()
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 140)
+        self.assertEqual(store["days"]["2026-12-01"]["responses"], 2)
+        self.assertEqual(store["days"]["2026-12-01"]["by_account"], {"claude": 100, "claude-alt": 40})
+        self.assertEqual(store["days"]["2026-12-02"]["tokens"], 7)
+        self.assertEqual(store["accounts"]["claude-alt"]["days"]["2026-12-02"]["tokens"], 7)
+
+    def test_combine_sums_per_model(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0, model="claude-opus-5-5")])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0, model="claude-opus-5-5"),
+                        asst("a2", "2026-12-01T12:00:00Z", inp=7, out=0, model="claude-haiku-5-5")])
+        d = self.collect()["days"]["2026-12-01"]
+        self.assertEqual(d["by_model"], {"claude-opus-5-5": 140, "claude-haiku-5-5": 7})
+        self.assertEqual(sum(d["by_model"].values()), d["tokens"])
+
+    def test_turning_an_account_off_leaves_it_out_and_removing_forgets_it(self):
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        self.write_alt([asst("a1", "2026-12-01T11:00:00Z", inp=40, out=0)])
+        store = self.collect()
+        self.follow(alt_enabled=False)
+        self.collect(store, force=False)
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 100)
+        self.assertNotIn("by_account", store["days"]["2026-12-01"])
+        self.assertIn("claude-alt", store["accounts"])      # kept while it is only turned off
+        self.follow(alt=False)
+        self.collect(store, force=False)
+        self.assertNotIn("claude-alt", store["accounts"])
+
+    def test_the_primary_account_keeps_the_period_and_coverage(self):
+        self.write("a.jsonl", [asst("m1", "2026-11-20T10:00:00Z")])
+        self.write_alt([past_due("2026-11-25T09:00:00Z")])   # alt's lapse is not main's
+        store = self.collect()
+        self.assertEqual(store["since"], store["accounts"]["claude"]["since"])
+        self.assertNotIn("last_err", store["days"].get("2026-11-25", {}))
+        nosub, _ = activity.subscription(store["days"], "2026-11-26")
+        self.assertNotIn("2026-11-25", nosub)
+
+    def test_no_claude_account_in_the_list_falls_back_to_the_default_folder(self):
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": [{"id": "codex", "provider": "codex", "dir": ""}]}, fh)
+        self.write("a.jsonl", [asst("m1", "2026-12-01T10:00:00Z", inp=100, out=0)])
+        store = self.collect()                         # used to raise KeyError: 'claude'
+        self.assertEqual(store["days"]["2026-12-01"]["tokens"], 100)
+
+    def test_old_record_goes_to_the_primary_when_the_default_folder_is_not_followed(self):
+        with open(self.config, "w") as fh:
+            json.dump({"accounts": [{"id": "claude-alt", "provider": "claude", "dir": self.alt}]}, fh)
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        store = self.collect(dict(old))
+        self.assertEqual(store["accounts"]["claude-alt"]["days"]["2026-10-02"]["tokens"], 999)
+
+    def test_old_single_account_record_moves_to_the_default_account(self):
+        old = {"version": 1, "since": "2026-10-01", "days": {"2026-10-02": {"tokens": 999, "responses": 3}}}
+        store = self.collect(dict(old))
+        self.assertEqual(store["accounts"]["claude"]["days"]["2026-10-02"]["tokens"], 999)
+        self.assertEqual(store["days"]["2026-10-02"]["tokens"], 999)     # a deleted log's day survives
 
 
 if __name__ == "__main__":

@@ -47,16 +47,17 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual((e - s).days, 31)   # 23 October → 23 November
 
 
-class LevelTest(unittest.TestCase):
-    def test_quartiles_of_own_days(self):
-        ranked = [100, 200, 300, 400, 500, 600, 700, 800]
-        self.assertEqual([grid.level(x, ranked) for x in (None, 0, 100, 200, 300, 400, 500, 700, 800, 9000)],
-                         [0, 0, 1, 1, 2, 2, 3, 4, 4, 4])
+class ShareTest(unittest.TestCase):
+    def test_proportional_to_the_busiest_day(self):
+        # A 1.1M day next to a 6.7M peak must look clearly weaker (quartile levels hid this)
+        self.assertEqual(grid.share(6_700_000, 6_700_000), 1)
+        self.assertAlmostEqual(grid.share(1_100_000, 6_700_000), 0.164, places=3)
+        self.assertEqual([grid.share(x, 800) for x in (None, 0, -5)], [0, 0, 0])
 
-    def test_no_history(self):
-        self.assertEqual(grid.level(50, []), 0)
-        self.assertEqual(grid.level(50, [50]), 4)
-        self.assertEqual(grid.level(10, [50, 60]), 1)          # below the minimum: still 1
+    def test_no_peak_and_clamp(self):
+        self.assertEqual(grid.share(50, 0), 0)
+        self.assertEqual(grid.share(50, None), 0)
+        self.assertEqual(grid.share(900, 300), 1)               # a tail day above the period's peak
 
 
 def ts(y, m, d, hh=12, mm=0):
@@ -101,10 +102,26 @@ class BuildTest(TZ):
         for d in ("2026-11-25", "2026-11-26", "2026-11-29"):
             self.assertEqual(c[d]["state"], "idle", d)                 # no subscription = not used
         self.assertEqual((c["2026-11-30"]["state"], c["2026-11-30"]["partial"]), ("used", False))
-        self.assertEqual(c["2026-12-01"]["level"], 4)                   # busiest day
+        self.assertEqual(c["2026-12-01"]["share"], 1)                   # busiest day
+        self.assertAlmostEqual(c["2026-11-30"]["share"], 0.333, places=3)
         self.assertEqual(c["2026-12-02"]["state"], "idle")
         self.assertTrue(c["2026-12-03"]["today"])
         self.assertEqual(c["2026-12-04"]["state"], "future")
+
+    def test_cell_carries_by_model(self):
+        a = self.act(_2026_12_01={"tokens": 30, "responses": 2, "by_model": {"m-a": 20, "m-b": 10}},
+                     _2026_12_02={"tokens": 5, "responses": 1})                     # old record: no split
+        c = self.cells(grid.build(a, at(2026, 12, 3)))
+        self.assertEqual(c["2026-12-01"]["by_model"], {"m-a": 20, "m-b": 10})
+        self.assertIsNone(c["2026-12-02"]["by_model"])
+        self.assertIsNone(c["2026-12-03"]["by_model"])                               # idle
+
+    def test_active_days_per_page(self):
+        a = self.act(_2026_11_10={"tokens": 5}, _2026_11_29={"tokens": 1},
+                     _2026_11_30={"tokens": 3}, _2026_12_01={"tokens": 0, "last_err": 1.0},
+                     _2026_12_02={"tokens": 7}, _2026_12_05={"tokens": 9})         # 5th: after today
+        g = grid.build(a, at(2026, 12, 3))
+        self.assertEqual([p["active_days"] for p in g["pages"]], [2, 2, 0])
 
     def test_new_period_after_late_renewal(self):
         """Ended on 30 December, resubscribed on 6 January: no manual setting, the period shifts on its own."""
@@ -125,11 +142,24 @@ class BuildTest(TZ):
         self.assertEqual(len(g["pages"]), grid.MAX_PAGES)
         self.assertEqual(g["current_page"], grid.MAX_PAGES - 2)        # last page = next period
 
-    def test_every_renewal_day_and_date_is_consistent(self):
-        """Every renewal day (1–31) and every day of two years: pages are contiguous, today is in the
+    # Four tests, so a runner can work on them at the same time
+    def test_renewal_days_1_to_8_are_consistent(self):
+        self.check_renewal_days(range(1, 9))
+
+    def test_renewal_days_9_to_16_are_consistent(self):
+        self.check_renewal_days(range(9, 17))
+
+    def test_renewal_days_17_to_24_are_consistent(self):
+        self.check_renewal_days(range(17, 25))
+
+    def test_renewal_days_25_to_31_are_consistent(self):
+        self.check_renewal_days(range(25, 32))
+
+    def check_renewal_days(self, days):
+        """These renewal days on every day of two years: pages are contiguous, today is in the
         current period, the last page is the next period."""
         import datetime as dt
-        for rday in range(1, 32):
+        for rday in days:
             a = self.act(since="2025-12-01", resub=f"2026-01-{rday:02d}", _2026_01_01={"tokens": 1})
             d = dt.date(2026, 1, 1)
             while d < dt.date(2028, 1, 1):

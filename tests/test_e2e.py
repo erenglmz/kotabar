@@ -156,7 +156,8 @@ class E2E(unittest.TestCase):
         d = os.path.join(self.state, "kotabar")
         self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
         for name in os.listdir(d):
-            self.assertEqual(os.stat(os.path.join(d, name)).st_mode & 0o777, 0o600, name)
+            path = os.path.join(d, name)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700 if os.path.isdir(path) else 0o600, name)
 
     def test_disabled_provider_is_hidden_and_not_collected(self):
         self.codex_rollout(10.0)
@@ -171,7 +172,20 @@ class E2E(unittest.TestCase):
         st = json.loads(self.run_cmd("json").stdout)            # the other commands obey the setting too
         self.assertEqual(st["providers"], [])
         self.assertIn("disabled: codex", self.run_cmd("status").stdout)
-        # Re-enabled (the plugin starts with an empty --disable)
+        # The plugin now always starts with an empty --disable: the old provider switch is carried
+        # over as the provider's accounts turned off, so Codex is still never queried.
+        p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch", "--disable", ""], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(3)
+        p.terminate()
+        p.communicate(timeout=5)
+        st = json.loads(self.run_cmd("json").stdout)
+        self.assertEqual(st["providers"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "kotabar", "codex.json")))
+        accounts = json.loads(self.run_cmd("accounts", "--json").stdout)["accounts"]
+        self.assertEqual([a["enabled"] for a in accounts if a["provider"] == "codex"], [False])
+        # Turned back on per account in Settings
+        self.run_cmd("accounts", "set", "codex", "--enabled", "true")
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch", "--disable", ""], env=self.env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(3)
@@ -207,7 +221,7 @@ class E2E(unittest.TestCase):
             self.assertLess(time.time() - t0, 9)    # idle round (6 s) + margin
         finally:
             p.terminate()
-            p.wait(timeout=5)
+            p.communicate(timeout=5)                # reaps the process and closes both pipes
 
     def test_statusline_wrapper(self):
         payload = json.dumps({"model": {"display_name": "Opus"}, "rate_limits": {
@@ -260,7 +274,7 @@ class E2E(unittest.TestCase):
             self.assertEqual([p["id"] for p in first["providers"]], ["codex"])
         finally:
             leader.terminate()
-            leader.wait(timeout=5)
+            leader.communicate(timeout=5)           # reaps the process and closes its pipe
 
 
 if __name__ == "__main__":
