@@ -546,6 +546,7 @@ def collect(store, deps=None, force=False):
     # a line with the same timestamp (updated within the same round) is accepted too.
     if rollout and (current is None or rollout["measured_at"] > current["measured_at"]
                     or (current.get("source") == "rollout" and rollout["measured_at"] == current["measured_at"])):
+        _keep_unfinished(current, rollout, now)
         store["reading"] = rollout
     return store
 

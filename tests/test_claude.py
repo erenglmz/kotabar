@@ -337,6 +337,18 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual((ws["weekly:Fable"]["percent"], ws["weekly:Fable"]["source"]), (12, "api"))
         self.assertEqual(v["status"], "ok")
 
+    def test_a_reading_without_a_reset_keeps_the_known_one(self):
+        reset = NOW + 30
+        window = lambda pct, at: {"id": "session", "percent": pct, "resets_at": at}
+        old = {"windows": [dict(window(80, reset), measured_at=NOW)], "measured_at": NOW, "source": "api"}
+        api = claude._monotonic_api(old, [window(81, None)], NOW + 5)
+        self.assertEqual((api[0]["percent"], api[0]["resets_at"]), (81, reset))
+        s = {"reading": old}
+        claude.merge_observation(s, self.obs(NOW + 5, five=81), NOW + 5)
+        claude.merge_observation(s, self.obs(NOW + 10, five=3), NOW + 10)     # an idle session's old value
+        w = s["reading"]["windows"][0]
+        self.assertEqual((w["percent"], w["resets_at"]), (81, reset))
+
     def test_idle_session_stale_value_does_not_flip(self):
         # An idle session writes its old quota (39) with the current time every 5 s
         reset = parse_iso("2026-11-17T02:50:00+00:00")

@@ -156,7 +156,8 @@ class E2E(unittest.TestCase):
         d = os.path.join(self.state, "kotabar")
         self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
         for name in os.listdir(d):
-            self.assertEqual(os.stat(os.path.join(d, name)).st_mode & 0o777, 0o600, name)
+            path = os.path.join(d, name)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700 if os.path.isdir(path) else 0o600, name)
 
     def test_disabled_provider_is_hidden_and_not_collected(self):
         self.codex_rollout(10.0)

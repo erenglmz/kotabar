@@ -41,6 +41,7 @@ State: $XDG_STATE_HOME/kotabar/ (default ~/.local/state/kotabar/)
 Standard Python only. A lock guarantees a single collector; a `watch` started while the lock is
 held becomes a follower: it does not collect, it only forwards the state file to stdout as it changes.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -83,7 +84,22 @@ def disabled_providers():
     return set(read_config().get("disabled", ()))
 
 
+@contextlib.contextmanager
+def _config_lock():
+    """Held from reading config.json to writing it: of two changes at the same moment the second
+    would otherwise write the first one's old value back (e.g. an account just turned off)."""
+    os.makedirs(state_dir(), mode=0o700, exist_ok=True)
+    with open(os.path.join(state_dir(), "config.lock"), "w", opener=lambda p, f: os.open(p, f, 0o600)) as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
 def set_config(disabled=None):
+    with _config_lock():
+        _set_config(disabled)
+
+
+def _set_config(disabled):
     """The plugin setting is written at watcher startup; a field given as None stays as it is.
     Raises accts.ConfigUnreadable (nothing written) when config.json exists but cannot be read."""
     cfg = accts.load_config()
@@ -179,10 +195,13 @@ def load_store(name):
     else:
         st.pop("renew", None)
     reading = st.get("reading") or {}
-    if isinstance(reading, dict) and isinstance(reading.get("windows"), list):
-        for window in reading["windows"]:
-            if isinstance(window, dict):
-                _clean_timing(window, ("resets_at",))
+    if isinstance(reading, dict) and isinstance(reading.get("windows") or [], list):
+        if reading.get("windows"):
+            reading["windows"] = [w for w in reading["windows"] if isinstance(w, dict) and isinstance(w.get("id"), str)]
+        for window in reading.get("windows") or []:
+            _clean_timing(window, ("resets_at",))
+    else:
+        st.pop("reading", None)     # damaged: every round would fail on it before measuring anew
     return st
 
 
@@ -311,6 +330,7 @@ def _follow(parent, interval=1.0):
 
 def _collect_round(collectors, stores, sigs, forced, now):
     """One round: run the collectors whose signature changed, whose time has come, or that are forced."""
+    unsaved = sigs.setdefault("unsaved", set())
     for name, mod in collectors.items():
         store = stores[name]
         try:
@@ -322,7 +342,10 @@ def _collect_round(collectors, stores, sigs, forced, now):
                 before = json.dumps(store, sort_keys=True)
                 mod.collect(store, force=force or name in forced)
                 if json.dumps(store, sort_keys=True) != before:
-                    write_json(store_path(name), store)
+                    unsaved.add(name)
+            if name in unsaved:
+                write_json(store_path(name), store)     # a failed write (full disk) is tried again next round
+                unsaved.discard(name)
         except Exception as e:  # one provider's error must not bring the watcher down
             _log(name, e)
 
@@ -663,6 +686,13 @@ def _opt(args, name):
 
 
 def accounts_cmd(args):
+    if args and args[0] in ("add", "set", "remove"):
+        with _config_lock():
+            return _accounts_cmd(args)
+    return _accounts_cmd(args)
+
+
+def _accounts_cmd(args):
     """`accounts` subcommands. Only kotabar's own list changes; login folders are never written.
     Errors go to stderr as `error: CODE: message`; the settings page translates the code."""
     items = account_list()

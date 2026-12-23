@@ -45,7 +45,7 @@ CHUNK = 1 << 20              # log read chunk
 ROUND_BUDGET = 32 << 20      # max bytes read from one log per round; the rest in the next round
 MAX_LINE = 8 << 20           # longer lines (huge tool output) are skipped without loading them into memory
 ANCESTOR_DEPTH = 32
-TRANSCRIPT_CACHE_V = 5       # logs are reread when the cache format changes (5: Claude turn boundaries)
+TRANSCRIPT_CACHE_V = 6       # logs are reread when the cache format changes (6: tokens per reply)
 PROMPT_MARKS = 30            # last prompt markers kept (per-turn token counter)
 
 _CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -308,11 +308,13 @@ def _claude_line(x, cache):
             new = sum(int(num(u.get(k)) or 0) for k in
                       ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
             mid = msg.get("id") if isinstance(msg.get("id"), str) else None
-            if mid and mid == cache.get("last_id"):
-                cache["tokens"] = cache.get("tokens", 0) - cache.get("last_tok", 0) + new
-            else:
-                cache["tokens"] = cache.get("tokens", 0) + new
-            cache["last_id"], cache["last_tok"] = mid, new
+            # A reply is split over several lines, not always next to each other: its largest count is
+            # its count, as in activity.py
+            replies = cache.setdefault("replies", {})
+            counted = replies.get(mid, 0) if mid else 0
+            cache["tokens"] = cache.get("tokens", 0) + max(0, new - counted)
+            if mid:
+                replies[mid] = max(counted, new)
     eff = _dict(_dict(x.get("params")).get("output_config")).get("effort")
     if isinstance(eff, str):
         cache["effort"] = eff
@@ -340,7 +342,7 @@ def _task_ends(line, cache):
 
 
 def scan_claude_transcript(path, cache):
-    """Read from where it left off. cache: offset, tokens, last_id, last_tok, model, effort, first_ts, last_ts,
+    """Read from where it left off. cache: offset, tokens, replies, model, effort, first_ts, last_ts,
     prompts and turn_ends ([time, total at that moment]), turn_open, local_command_ts."""
     if cache.get("v") != TRANSCRIPT_CACHE_V:
         cache.clear()
@@ -591,7 +593,8 @@ class Deps:
                  env_session=_env_session, rollouts_of=None, mtime=None, env_codex_home=_env_codex_home):
         self.now, self.sessions, self.transcript, self.subagents = now, sessions, transcript, subagents
         self.workers, self.ancestors, self.env_session = workers, ancestors, env_session
-        self.rollouts_of = rollouts_of or _rollouts_of_tree
+        children = {}       # one Deps, one round: the process table is read once for all workers
+        self.rollouts_of = rollouts_of or (lambda pid: _rollouts_of_tree(pid, children))
         self.mtime = mtime or _mtime
         self.env_codex_home = env_codex_home
 
@@ -603,16 +606,19 @@ def _mtime(path):
         return None
 
 
-def _rollouts_of_tree(pid):
-    """Open log files of the process and its direct children."""
+def _rollouts_of_tree(pid, children):
+    """Open log files of the process and its direct children. `children` ({parent pid: [pid]}) is
+    filled at the first need."""
     hits = _proc_rollouts(pid)
     if hits:
         return hits
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            st = _proc_stat(int(d))
-            if st and st[0] == pid:
-                hits += _proc_rollouts(int(d))
+    if not children:
+        for d in os.listdir("/proc"):
+            st = _proc_stat(int(d)) if d.isdigit() else None
+            if st:
+                children.setdefault(st[0], []).append(int(d))
+    for child in children.get(pid, ()):
+        hits += _proc_rollouts(child)
     return hits
 
 
@@ -882,9 +888,10 @@ def collect(store, deps=None, force=False):
         hits = deps.rollouts_of(w["pid"])
         infos = {h: scan_codex_rollout(h, _cache("rollouts", h, now)) for h in hits}
         if not path:
-            # The main thread's log: the one with no parent thread (subagent logs open beside it)
+            # The main thread's log: the one with no parent thread (subagent logs open beside it). While
+            # only a subagent's log is open yet, the worker has none: taking it would stick.
             mains = [h for h in hits if not infos[h].get("parent_thread")]
-            path = (mains or hits or [None])[0]
+            path = (mains or [None])[0]
             if path:
                 pids[key] = path
         info = infos.get(path) or (scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {})
@@ -906,13 +913,20 @@ def collect(store, deps=None, force=False):
         main_thread = info.get("thread")
         subs = {i["thread"]: i for h, i in infos.items() if h != path and i.get("thread") and i.get("parent_thread")}
         for tid, si in subs.items():
-            pt = si["parent_thread"]
+            pt, hops = si["parent_thread"], 0
+            # Its log stays open after its task: a finished subagent is done, and what it started
+            # hangs under its nearest running ancestor
+            while pt in subs and subs[pt].get("life") == "complete" and hops < ANCESTOR_DEPTH:
+                pt, hops = subs[pt]["parent_thread"], hops + 1
             # kind "codex" (logo, account, process lifetime); the id marks it as a subagent
             sub = _node("codex", f"codex-sub:{tid}", name=si.get("agent_name"),
                         model=si.get("model") or node.get("model"), effort=si.get("effort"),
-                        status="running", started_at=si.get("start"), tokens=si.get("tokens"),
+                        status="done" if si.get("life") == "complete" else "running",
+                        started_at=si.get("start"), tokens=si.get("tokens"),
                         parent=node["id"] if pt == main_thread or pt not in subs else f"codex-sub:{pt}",
                         account=node.get("account"))
+            if sub["status"] == "done":
+                sub["finished_at"] = si.get("last_ts") or now
             live[sub["id"]] = sub
 
     _settle(store, live, deps, now, turns_done)
@@ -965,7 +979,9 @@ def _settle(store, live, deps, now, turns_done=()):
                 missing.pop(aid, None)
                 if not mid_turn:
                     continue
-                info = _mem["transcripts"].get(old.get("transcript")) or {}
+                # What it wrote after the last round (often its last reply) counts too
+                path = old.get("transcript")
+                info = scan_claude_transcript(path, _cache("transcripts", path, now)) if path else {}
                 last = info.get("last_ts")
                 end = last if last is not None and old["started_at"] <= last <= now else now
                 fin = _finish_turn(aid.split(":", 1)[1], old, info, end)

@@ -356,7 +356,7 @@ class ProviderStoreTests(Isolated):
         cases = (
             ({"last_fetch": "invalid"}, {}),
             ({"backoff_until": None, "backoff_n": True, "app_server_off_until": []}, {}),
-            ({"reading": {"windows": [{"resets_at": "invalid"}]}}, {"reading": {"windows": [{}]}}),
+            ({"reading": {"windows": [{"id": "session", "resets_at": "invalid"}]}}, {"reading": {"windows": [{"id": "session"}]}}),
             ({"token_expires_at": {}, "renew": []}, {}),
             ({"renew": {"last_attempt": [], "attempted_for": {}, "failures": "invalid"}},
              {"renew": {}}),
@@ -369,6 +369,59 @@ class ProviderStoreTests(Isolated):
                     store = kotabar.load_store(name)
                     self.assertEqual(provider.due(store, CLAUDE_NOW), (True, False))
                     self.assertEqual(store, expected)
+
+
+class CollectRoundTests(Isolated):
+    class Provider:
+        def __init__(self):
+            self.value = 1
+
+        def signature(self):
+            return None
+
+        def due(self, store, now):
+            for w in (store.get("reading") or {}).get("windows") or []:
+                w.get("resets_at")
+            return True, False
+
+        def collect(self, store, force=False):
+            store["value"] = self.value
+
+    def test_a_failed_write_is_tried_again(self):
+        p, stores, sigs = self.Provider(), {"x": {}}, {}
+        with mock.patch.object(kotabar, "write_json", side_effect=OSError):
+            kotabar._collect_round({"x": p}, stores, sigs, set(), 1)
+        with mock.patch.object(kotabar, "write_json") as write:
+            kotabar._collect_round({"x": p}, stores, sigs, set(), 2)
+            kotabar._collect_round({"x": p}, stores, sigs, set(), 3)
+        self.assertEqual(write.call_count, 1)      # once more, and not again when it worked
+
+    def test_a_damaged_saved_reading_does_not_stop_collecting(self):
+        for reading in ({"windows": [None]}, {"windows": [{"percent": 3}]}, {"windows": "x"}, "text", [1]):
+            with self.subTest(reading=reading):
+                kotabar.write_json(kotabar.store_path("claude"), {"present": True, "reading": reading})
+                stores = {"claude": kotabar.load_store("claude")}
+                kotabar._collect_round({"claude": self.Provider()}, stores, {}, {"claude"}, 1)
+                self.assertEqual(stores["claude"]["value"], 1)
+
+    def test_two_account_changes_at_once_are_both_kept(self):
+        import threading
+        save, both = kotabar.save_accounts, [{"id": i, "provider": i, "name": i, "dir": "", "color": "orange", "enabled": True}
+                                             for i in ("claude", "codex")]
+        save(both)
+
+        def slow(items):
+            threading.Event().wait(0.1)
+            save(items)
+        with mock.patch.object(kotabar, "save_accounts", slow):
+            threads = [threading.Thread(target=kotabar.accounts_cmd, args=(a,)) for a in
+                       (["set", "claude", "--enabled", "false"], ["set", "codex", "--name", "Work"])]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        items = {a["id"]: a for a in kotabar.account_list()}
+        self.assertEqual((items["claude"]["enabled"], items["codex"]["name"]), (False, "Work"))
 
 
 class BackoffTests(unittest.TestCase):

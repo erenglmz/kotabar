@@ -68,6 +68,11 @@ class LabelTests(unittest.TestCase):
 
 
 class TranscriptTests(Tmp):
+    def test_a_split_reply_counts_once_with_others_between(self):
+        p = self.file("s.jsonl", jl(*(assistant(m, "claude-opus-5-5", n, 0, 0) for m, n in
+                                      (("a", 30), ("b", 10), ("a", 35), ("a", 20)))))
+        self.assertEqual(agents.scan_claude_transcript(p, {})["tokens"], 45)
+
     def test_dedupe_split_message_and_incremental(self):
         # The same reply split over three lines with the same usage on each → must be counted once
         p = self.file("t.jsonl", jl(
@@ -350,6 +355,62 @@ class CollectTests(Tmp):
         self.assertEqual((run["codex-sub:T1"]["parent"], run["codex-sub:T1"]["name"]), (w["id"], "qml"))
         self.assertEqual(run["codex-sub:T2"]["parent"], "codex-sub:T1")
         self.assertEqual(run["codex-sub:T1"]["kind"], "codex")
+
+    def codex_threads(self):
+        meta = lambda tid, parent: {"timestamp": "2026-11-17T15:59:35Z", "type": "session_meta",
+                                    "payload": {"id": tid, "timestamp": "2026-11-17T15:59:35Z", "cwd": "/w",
+                                                "parent_thread_id": parent}}
+        tokens = lambda n: {"timestamp": "2026-11-17T15:59:40Z", "type": "event_msg", "payload": {
+            "type": "token_count", "info": {"total_token_usage": {"input_tokens": n, "output_tokens": 0}}}}
+        self.store = {}
+        self.f.workers = [{"pid": 9200, "ppid": 1, "start_ticks": 7, "args": ["exec", "x"]}]
+        return (self.file("rollout-main.jsonl", jl(meta("T0", None), tokens(140))),
+                self.file("rollout-child.jsonl", jl(meta("T1", "T0"), tokens(18))),
+                self.file("rollout-deep.jsonl", jl(meta("T2", "T1"), tokens(5))))
+
+    def test_a_finished_codex_subagent_is_done_until_it_starts_again(self):
+        main, child, deep = self.codex_threads()
+        self.f.rollouts[9200] = [main, child, deep]
+        event = lambda kind: jl({"timestamp": "2026-11-17T15:59:50Z", "type": "event_msg", "payload": {"type": kind}})
+        seen = []
+        for kind in ("task_started", "task_complete", "task_started"):
+            self.file("rollout-child.jsonl", event(kind))
+            agents.collect(self.store, self.f.deps())
+            seen.append(sorted(k for k in self.store["running"] if k.startswith("codex-sub:")))
+            if kind == "task_complete":
+                self.assertIn("codex-sub:T1", [d["id"] for d in self.store["done"]])
+                self.assertEqual(self.store["running"]["codex-sub:T2"]["parent"], "codex:9200@7")
+        self.assertEqual(seen, [["codex-sub:T1", "codex-sub:T2"], ["codex-sub:T2"], ["codex-sub:T1", "codex-sub:T2"]])
+        self.assertNotIn("codex-sub:T1", [d["id"] for d in self.store["done"]])
+
+    def test_a_subagents_log_seen_first_is_not_taken_for_the_workers(self):
+        main, child, _ = self.codex_threads()
+        self.f.rollouts[9200] = [child]
+        agents.collect(self.store, self.f.deps())
+        self.f.rollouts[9200] = [child, main]
+        agents.collect(self.store, self.f.deps())
+        run = self.store["running"]
+        self.assertEqual((run["codex:9200@7"]["rollout"], run["codex:9200@7"]["tokens"]), (main, 140))
+        self.assertEqual((run["codex-sub:T1"]["parent"], run["codex-sub:T1"]["tokens"]), ("codex:9200@7", 18))
+
+    def test_the_last_reply_of_a_closed_session_counts(self):
+        self.store = {}
+        self.session("busy")
+        agents.collect(self.store, self.f.deps())
+        self.file("root.jsonl", jl(assistant("r3", "claude-opus-5-5", 40, 0, 30, ts="2026-11-17T15:59:50Z")))
+        self.f.sessions = []
+        for _ in range(agents.MISSING_ROUNDS):
+            agents.collect(self.store, self.f.deps())
+        turn = self.store["done"][-1]
+        self.assertEqual((turn["tokens"], turn["finished_at"]), (290, agents.parse_iso("2026-11-17T15:59:50Z")))
+
+    def test_workers_share_one_reading_of_the_process_table(self):
+        with patch.object(agents.os, "listdir", side_effect=lambda p: ["10", "11", "12"] if p == "/proc" else []) as listing, \
+                patch.object(agents, "_proc_stat", side_effect=lambda pid: (pid - 10, 0)) as stat:
+            deps = agents.Deps()
+            for pid in (0, 1, 2):
+                deps.rollouts_of(pid)
+        self.assertEqual((stat.call_count, sum(c.args[0] == "/proc" for c in listing.call_args_list)), (3, 1))
 
     def test_subagent_model_from_meta_before_its_log_names_it(self):
         self.assertEqual(agents.model_label("sonnet"), "Sonnet")
@@ -1191,7 +1252,8 @@ class FinishedPanelTests(unittest.TestCase):
         column = source.split("id: finishedRows", 1)[1].split("id: more", 1)[0]
         self.assertIn("anchors.bottom: agc.hidden > 0 ? more.top : parent.bottom", column)
         self.assertIn("Recently finished", column)
-        self.assertIn("root.agFresh.slice(0, agc.doneShown)", column)
+        self.assertIn("model: agc.doneShown", column)
+        self.assertIn("root.agFresh[index]", column)
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_open_panel_retains_only_recent_unique_inactive_rows(self):

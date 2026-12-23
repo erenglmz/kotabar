@@ -383,6 +383,8 @@ def _monotonic_api(old_reading, windows, now):
         else:
             verdict = _verdict(previous, w["percent"], reset)
         if verdict != "stale":
+            if reset is None and previous_reset is not None and previous_reset > now:
+                w["resets_at"] = previous_reset     # left out this time, but still known
             w["source"], w["measured_at"] = "api", now
             continue
         if reset is None or previous["resets_at"] - reset > RESET_MATCH:
@@ -442,6 +444,9 @@ def merge_observation(store, obs, now=None):
                 continue
             if _verdict(old, pct, reset, observation_now=measured_at) == "stale":
                 continue
+            known_reset = epoch(old.get("resets_at")) if old and reset is None else None
+            if known_reset is not None and known_reset > measured_at:
+                reset = known_reset     # left out this time, but still known
             taken = True
             windows[wid] = {"id": wid, "label": label, "percent": pct, "resets_at": reset,
                             "window_seconds": dur, "source": "statusline", "measured_at": measured_at}

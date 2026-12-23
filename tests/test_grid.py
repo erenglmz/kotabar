@@ -164,11 +164,24 @@ class BuildTest(TZ):
         self.assertEqual(len(g["pages"]), grid.MAX_PAGES)
         self.assertEqual(g["current_page"], grid.MAX_PAGES - 2)        # last page = next period
 
-    def test_every_renewal_day_and_date_is_consistent(self):
-        """Every renewal day (1–31) and every day of two years: pages are contiguous, today is in the
+    # Four tests, so a runner can work on them at the same time
+    def test_renewal_days_1_to_8_are_consistent(self):
+        self.check_renewal_days(range(1, 9))
+
+    def test_renewal_days_9_to_16_are_consistent(self):
+        self.check_renewal_days(range(9, 17))
+
+    def test_renewal_days_17_to_24_are_consistent(self):
+        self.check_renewal_days(range(17, 25))
+
+    def test_renewal_days_25_to_31_are_consistent(self):
+        self.check_renewal_days(range(25, 32))
+
+    def check_renewal_days(self, days):
+        """These renewal days on every day of two years: pages are contiguous, today is in the
         current period, the last page is the next period."""
         import datetime as dt
-        for rday in range(1, 32):
+        for rday in days:
             a = self.act(since="2025-12-01", resub=f"2026-01-{rday:02d}", _2026_01_01={"tokens": 1})
             d = dt.date(2026, 1, 1)
             while d < dt.date(2028, 1, 1):

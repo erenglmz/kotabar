@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
@@ -386,6 +387,24 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(session["measured_at"], common.iso(first))
         f.t = first + codex.STALE_AFTER + 1
         self.assertTrue(codex.view(s, f.t)["windows"][0]["stale"])
+
+    def test_an_empty_primary_in_the_log_keeps_the_window_still_running(self):
+        line = json.loads(load("rollout_normal.jsonl").splitlines()[0])
+        line["timestamp"] = iso(NOW + 2)
+        limits = line["payload"]["rate_limits"]
+        limits["primary"] = {"used_percent": None, "window_minutes": 300, "resets_at": None}
+        reading = codex.parse_rollout(json.dumps(line), NOW + 5)
+        old = {"id": "session", "percent": 80, "resets_at": reading["measured_at"] + 600, "window_seconds": 18000}
+        s = {"present": True, "last_fetch": NOW + 5, "reading": {
+            "windows": [old], "measured_at": reading["measured_at"] - 2, "source": "api"}}
+        with mock.patch.object(codex, "_newest_rollout", side_effect=lambda *_: json.loads(json.dumps(reading))):
+            f = Fake()
+            f.t = NOW + 5
+            for _ in range(2):
+                codex.collect(s, f.deps())
+                session = next(w for w in s["reading"]["windows"] if w["id"] == "session")
+                self.assertEqual((session["percent"], session["source"], session["measured_at"]),
+                                 (80, "api", reading["measured_at"] - 2))
 
     def test_reset_window_and_empty_primary_remain_a_session_offline(self):
         full = load("wham_full.json")

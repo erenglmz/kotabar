@@ -255,8 +255,10 @@ class TwoAccountsTest(Home):
               {"pid": os.getpid(), "sessionId": "s-alt", "status": "busy", "cwd": self.root,
                "statusUpdatedAt": int(time.time() * 1000)})
         self.assertEqual(self.run_cmd("refresh").returncode, 0)
-        tree = json.loads(self.run_cmd("json").stdout)["agents"]["tree"]
-        self.assertEqual([(n["id"], n["account"]) for n in tree], [("claude:s-alt", aid)])
+        # Codex workers are found in the real /proc: one running on this computer is not this test's
+        def sessions(state):
+            return [(n["id"], n["account"]) for n in state["agents"]["tree"] if n["id"].startswith("claude:")]
+        self.assertEqual(sessions(json.loads(self.run_cmd("json").stdout)), [("claude:s-alt", aid)])
         # Disabling quota polling leaves the account's live session in the agent tree.
         self.assertEqual(self.run_cmd("accounts", "set", aid, "--enabled", "false").returncode, 0)
         import agents
@@ -264,8 +266,8 @@ class TwoAccountsTest(Home):
             self.assertEqual(self.run_cmd("refresh").returncode, 0)
         state = json.loads(self.run_cmd("json").stdout)
         self.assertNotIn(aid, [p["account"]["id"] for p in state["providers"]])
-        self.assertEqual(state["agents"]["running_count"], 1)
-        self.assertEqual([(n["id"], n["account"]) for n in state["agents"]["tree"]], [("claude:s-alt", aid)])
+        self.assertGreaterEqual(state["agents"]["running_count"], 1)
+        self.assertEqual(sessions(state), [("claude:s-alt", aid)])
 
     def test_codex_log_belongs_to_its_folder(self):
         from agents import _most_specific_owner
