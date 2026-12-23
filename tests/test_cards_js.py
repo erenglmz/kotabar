@@ -739,14 +739,22 @@ class WidgetTextTest(unittest.TestCase):
             const place = items => resolve(defs, items).map((c, i) => [c.id, c.w, c.h, c.col, c.row, items[i].account ?? null]);
             console.log(JSON.stringify({
                 pano: place(defaultLayout("pano", ["first", "second", "third"])),
+                panoOne: place(defaultLayout("pano", ["first"])),
                 panoSize: defaultPanelSize("pano", ["first", "second"]),
                 panoNone: defaultLayout("pano", [])[0].account,
                 user: [defaultLayout("t1", ["first"]), defaultPanelSize("t1", ["first"])]
             }));
         """ % json.dumps(card_types()))
-        self.assertEqual(result["pano"], [["limit#1", 3, 2, 0, 0, "first"], ["limit-chart#1", 3, 2, 0, 2, "first"],
-                                          ["agents#1", 2, 4, 3, 0, None]])
-        self.assertEqual(result["panoSize"], {"columns": 5, "rows": 4})
+        rest = [["agents-canvas#1", 5, 3, 0, 2, None], ["agents#1", 3, 4, 5, 0, None],
+                ["forecast#1", 2, 1, 5, 4, "first"], ["usage-total#1", 1, 1, 7, 4, None]]
+        self.assertEqual(result["pano"], [["limit#1", 3, 2, 0, 0, "first"], ["limit#2", 2, 2, 3, 0, "second"]] + rest)
+        # with a single account the usage grid takes the second account's place
+        self.assertEqual(result["panoOne"], [["limit#1", 3, 2, 0, 0, "first"], ["usage#1", 2, 2, 3, 0, None]] + rest)
+        self.assertEqual(result["panoSize"], {"columns": 8, "rows": 5})
+        # the cards fill the panel: no cell is empty, none is used twice
+        for cards in (result["pano"], result["panoOne"]):
+            cells = [(c + x, r + y) for _, w, h, c, r, _ in cards for x in range(w) for y in range(h)]
+            self.assertEqual(sorted(cells), [(x, y) for x in range(8) for y in range(5)])
         self.assertEqual(result["panoNone"], "")
         # a new tab starts empty, at Dux's default panel size
         self.assertEqual(result["user"], [[], None])

@@ -168,13 +168,18 @@ function inAccountOrder(ids, order) {
     return ids.slice().sort((a, b) => rank(a) - rank(b));
 }
 
-// Pano: the first account's limit card with its chart below, the agents at the right
+// Pano: what is left and who is using it. The first account's limits as bars, the second's as rings (with a
+// single account the usage grid takes that place), the agents as a tree and as a list, and the forecast
+// and the token total under the list
 function panoDefaultLayout(accounts) {
     const first = accounts && accounts.length ? accounts[0] : "";
     return [
         {"id": "limit#1", "w": 3, "h": 2, "col": 0, "row": 0, "account": first},
-        {"id": "limit-chart#1", "w": 3, "h": 2, "col": 0, "row": 2, "account": first},
-        {"id": "agents#1", "w": 2, "h": 4, "col": 3, "row": 0}
+        accounts && accounts.length > 1 ? {"id": "limit#2", "w": 2, "h": 2, "col": 3, "row": 0, "account": accounts[1]} : {"id": "usage#1", "w": 2, "h": 2, "col": 3, "row": 0},
+        {"id": "agents-canvas#1", "w": 5, "h": 3, "col": 0, "row": 2},
+        {"id": "agents#1", "w": 3, "h": 4, "col": 5, "row": 0},
+        {"id": "forecast#1", "w": 2, "h": 1, "col": 5, "row": 4, "account": first},
+        {"id": "usage-total#1", "w": 1, "h": 1, "col": 7, "row": 4}
     ];
 }
 
@@ -185,7 +190,7 @@ function defaultLayout(tabId, accounts) {
 
 // The panel size { columns, rows } that goes with the default layout, or null (Dux's own default)
 function defaultPanelSize(tabId, accounts) {
-    return tabId === PANO ? {"columns": 5, "rows": 4} : null;
+    return tabId === PANO ? {"columns": 8, "rows": 5} : null;
 }
 
 // ---------- grid layout (Common/GridLayout.js) ----------
