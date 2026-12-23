@@ -146,6 +146,17 @@ Item {
         return d;
     }
 
+    // The same path closed down to the bottom line, a piece per continuous stretch
+    function areaFor(path) {
+        return path.split(" M ").filter(Boolean).map(piece => {
+            const xs = piece.split(" L ").map(point => point.split(" ")[0]);
+            // A lone measurement stays a dot: a sliver under it would look like a bar
+            if (xs[xs.length - 1] - xs[0] < Theme.spacingXS)
+                return "";
+            return "M " + xs[0] + " " + plot.height + " L " + piece + " L " + xs[xs.length - 1] + " " + plot.height + " Z";
+        }).join(" ");
+    }
+
     // The last measurement at or before t ([t, percent, resets_at, source]).
     function pointAt(points, t) {
         if (!points)
@@ -217,7 +228,7 @@ Item {
                 x: chart.axisWidth
                 width: plot.width
                 height: Theme.dividerWidth
-                color: Theme.outlineVariant
+                color: Theme.withAlpha(Theme.onSurface, Theme.stateLayerFocus)
             }
         }
     }
@@ -250,18 +261,40 @@ Item {
             x: chart.xOf(chart.now)
             width: Theme.dividerWidth
             height: parent.height
-            color: Theme.outline
-            opacity: 0.6
+            color: Theme.withAlpha(Theme.onSurface, Theme.stateLayerDrag)
         }
 
         Repeater {
             model: chart.lines
             Shape {
                 required property var modelData
+                readonly property string line: chart.pathFor(modelData.points)
+                readonly property real peakY: chart.yOf(Math.max(1, ...modelData.points.filter(p => p[0] >= chart.t0 && p[0] <= chart.t1).map(p => p[1])))
                 anchors.fill: parent
                 preferredRendererType: Shape.CurveRenderer
                 opacity: chart.frontId === "" || chart.frontId === modelData.id ? 1 : 0.35
                 z: chart.frontId === modelData.id ? 1 : 0
+                // The color fades out under the line
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillGradient: LinearGradient {
+                        x1: 0
+                        x2: 0
+                        y1: peakY
+                        y2: plot.height
+                        GradientStop {
+                            position: 0
+                            color: Theme.withAlpha(modelData.color, Theme.stateLayerDrag * 2)
+                        }
+                        GradientStop {
+                            position: 1
+                            color: Theme.withAlpha(modelData.color, 0)
+                        }
+                    }
+                    PathSvg {
+                        path: chart.areaFor(line)
+                    }
+                }
                 ShapePath {
                     strokeColor: modelData.color
                     strokeWidth: chart.hoverId === modelData.id ? Theme.outlineWidthFocused + Theme.outlineWidth : Theme.outlineWidthFocused
@@ -269,9 +302,28 @@ Item {
                     capStyle: ShapePath.RoundCap
                     joinStyle: ShapePath.RoundJoin
                     PathSvg {
-                        path: chart.pathFor(modelData.points)
+                        path: line
                     }
                 }
+            }
+        }
+
+        // Where each line stands now: its last measurement
+        Repeater {
+            model: chart.lines
+            Rectangle {
+                required property var modelData
+                readonly property var last: modelData.points?.length ? modelData.points[modelData.points.length - 1] : null
+                visible: last !== null && last[0] >= chart.t0 && last[0] <= chart.t1
+                // Whole at the plot's edges too
+                x: last ? Math.max(0, Math.min(plot.width - width, chart.xOf(last[0]) - width / 2)) : 0
+                y: last ? Math.max(0, Math.min(plot.height - height, chart.yOf(last[1]) - height / 2)) : 0
+                z: 2
+                width: Theme.spacingS
+                height: width
+                radius: width / 2
+                color: modelData.color
+                opacity: chart.frontId === "" || chart.frontId === modelData.id ? 1 : 0.35
             }
         }
 

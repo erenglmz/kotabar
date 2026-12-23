@@ -120,7 +120,8 @@ Card {
     }
 
     // One column per day, its height the day's tokens against the period's busiest day; a day with
-    // no reading is an empty slot. Hovering a column names its day and its tokens.
+    // no reading is an empty slot. Today's stands out, the days before it are a quieter tone. Hovering a
+    // column names its day and its tokens.
     Item {
         id: columns
         anchors.left: parent.left
@@ -135,6 +136,8 @@ Card {
         readonly property int count: Math.max(1, values.length)
         readonly property real gap: count > 14 ? Theme.spacingXXS : Theme.spacingXS
         readonly property real barWidth: Math.max(1, (width - gap * (count - 1)) / count)
+        readonly property color quietColor: card.tinted ? Theme.withAlpha(card.contentColor, Theme.stateLayerDrag * 2)
+            : Theme.blend(Theme.primaryContainer, card.accentColor, Theme.stateLayerDrag)
         property int hovered: -1
 
         function dayText(index) {
@@ -155,9 +158,9 @@ Card {
                 // A known day of zero still shows a hairline, so it reads as measured
                 height: value === null ? 0 : Math.max(Theme.outlineWidthFocused, columns.height * value / columns.peak)
                 anchors.bottom: parent.bottom
-                topLeftRadius: Math.min(width / 2, Theme.cornerRadiusXS)
-                topRightRadius: topLeftRadius
-                color: columns.hovered === index ? card.contentColor : card.accentColor
+                radius: Math.min(width, height) / 2
+                color: columns.hovered === index ? card.contentColor
+                    : index === columns.values.length - 1 ? card.accentColor : columns.quietColor
             }
         }
 

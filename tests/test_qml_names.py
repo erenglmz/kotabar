@@ -100,17 +100,24 @@ class QmlTextTests(unittest.TestCase):
 
     def test_ring_stroke_scales_with_diameter_using_dux_metrics(self):
         lines = self.lines_of("KotaLimitCard")
-        _, gauge = next(object_blocks(lines, "DRingGauge"))
+        gauge = next(block for _, block in object_blocks(lines, "KotaRing") if "id: gauge" in block)
         self.assertIn("width: cell.ringSize", gauge)
         self.assertIn("height: cell.ringSize", gauge)
         self.assertRegex(gauge, r"strokeWidth: Math\.max\(Theme\.spacingXS \+ Theme\.spacingXXS,\s*"
                                r"cell\.ringSize \* MonitorMetrics\.ringStrokeSmall / MonitorMetrics\.ringSizeSmall\)")
 
+    def test_a_ring_waves_only_while_its_account_works(self):
+        ring = "\n".join(self.lines_of("KotaRing"))
+        self.assertIn("wavy: ring.busy && !Theme.reduceMotion", ring)
+        card = "\n".join(self.lines_of("KotaLimitCard"))
+        self.assertIn("live && kota.accountBusy(provider)", card)
+        self.assertEqual(card.count("busy: card.busy"), 2)
+
     def test_the_ring_uses_the_gauge_dux_still_ships(self):
         # Dux 2.2 removed MetricGauge; a card that names it fails to load and takes the whole widget with it
         with open(os.path.join(PLUGIN, "cards", "KotaLimitCard.qml"), encoding="utf-8") as fh:
             lines = fh.read().splitlines()
-        self.assertEqual(len(list(object_blocks(lines, "DRingGauge"))), 1)
+        self.assertEqual(len(list(object_blocks(self.lines_of("KotaRing"), "DCircularWavyProgress"))), 1)
         offenders = []
         for path in glob.glob(os.path.join(PLUGIN, "**", "*.qml"), recursive=True):
             with open(path, encoding="utf-8") as fh:
@@ -333,18 +340,17 @@ class QmlTextTests(unittest.TestCase):
         self.assertIn("readonly property bool cut: tiny || (line ? lineText.truncated : titleText.truncated)", empty)
         self.assertIn("maximumLineCount: root.twoLineTitle ? 2 : 1", empty)
 
-    def test_a_bar_rows_reset_is_placed_without_switching_anchors(self):
+    def test_a_limit_bar_never_switches_anchors(self):
         # Anchors switched between the one-line and two-line forms left the reset over the window's name
-        lines = self.lines_of("KotaLimitCard")
-        reset = next(block for _, block in object_blocks(lines, "StyledText") if "id: rowReset" in block)
-        self.assertNotIn("anchors.", reset)
-        self.assertRegex(reset, r"x: bars\.twoLines \? 0 :")
-        self.assertNotIn(": undefined", "\n".join(lines))
+        bar = "\n".join(self.lines_of("KotaLimitBar"))
+        self.assertNotIn(": undefined", bar)
+        self.assertNotRegex(bar, r"anchors\.(left|right|top|bottom|verticalCenter): [^\n]*\?")
 
     def test_the_hidden_measuring_row_counts_its_second_line(self):
         widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
         _, row = next(object_blocks(widget.splitlines(), "component AgentRow: Item"))
-        self.assertIn("height: arHeadLine.height + (noted ? arNote.height : 0)", row)
+        self.assertIn("textHeight: arHeadLine.height + (noted ? arNote.height : 0)", row)
+        self.assertIn("height: Math.max(mark, textHeight)", row)
 
     def test_tabs_are_read_afresh_before_they_change(self):
         widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
@@ -365,16 +371,13 @@ class QmlTextTests(unittest.TestCase):
             body = settings[settings.index(f"function {name} {{"):]
             self.assertIn("readTabs()", body[:body.index("\n    }\n")], name)
 
-    def test_the_bar_rows_label_never_sizes_itself_by_its_text(self):
-        # Its width bound to its own implicitWidth looped in the shell although it never wraps
-        lines = self.lines_of("KotaLimitCard")
-        label = next(block for _, block in object_blocks(lines, "StyledText") if "id: rowLabel" in block)
-        width = next(line for line in label.splitlines() if line.strip().startswith("width:"))
-        self.assertNotIn("implicitWidth", width)
+    def test_a_limit_bars_eliding_texts_never_size_themselves(self):
+        # A width bound to the text's own implicitWidth looped in the shell although it never wraps
+        eliding = [block for _, block in object_blocks(self.lines_of("KotaLimitBar"), "StyledText") if "elide: Text.ElideRight" in block]
+        self.assertEqual(len(eliding), 2)
+        for block in eliding:
+            self.assertIn("width: parent.width", block)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DockedEditTests(unittest.TestCase):
@@ -435,11 +438,3 @@ class AgentDetailTests(unittest.TestCase):
         self.assertIn('tabTypes.indexOf("agents") >= 0', canvas)
         self.assertIn("&& !card.listBeside", canvas)
 
-    def test_a_limit_rows_texts_never_size_themselves_by_their_own_text(self):
-        card = pathlib.Path(PLUGIN, "cards", "KotaLimitCard.qml").read_text(encoding="utf-8")
-        reset = card[card.index("id: rowReset"):]
-        reset = reset[:reset.index("text:")]
-        self.assertIn("width: bars.twoLines ? parent.width : bars.resetWidth", reset)
-        pct = card[card.index("id: rowPct"):]
-        pct = pct[:pct.index("text:")]
-        self.assertIn("width: bars.pctWidth", pct)

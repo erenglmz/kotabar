@@ -983,7 +983,9 @@ PluginComponent {
         property real gap: Theme.spacingS
         readonly property bool done: node?.status === "done"
         readonly property bool waiting: node?.status === "waiting"
-        readonly property real step: Theme.iconSizeSmall + Theme.spacingS
+        // As a Material list row: the mark stands beside both lines
+        readonly property real mark: Theme.iconSize + Theme.spacingXS
+        readonly property real step: mark + Theme.spacingS
         readonly property real inset: depth * step
         readonly property string accountText: node && (!root.nodeAccountKnown(node)
             || root.multiAccount(node.kind === "codex" ? "codex" : "claude")) ? root.nodeAccountName(node) : ""
@@ -991,7 +993,8 @@ PluginComponent {
         width: parent ? parent.width : 0
         // Not arNote.visible: that is false in the hidden row that measures for the card
         readonly property bool noted: arName.text !== "" || arAccount.text !== ""
-        height: arHeadLine.height + (noted ? arNote.height : 0)
+        readonly property real textHeight: arHeadLine.height + (noted ? arNote.height : 0)
+        height: Math.max(mark, textHeight)
 
         Shape {
             visible: ar.depth > 0
@@ -1003,7 +1006,7 @@ PluginComponent {
                 capStyle: ShapePath.FlatCap
                 PathSvg {
                     path: {
-                        const half = Theme.iconSizeSmall / 2, mid = arHeadLine.height / 2, r = Theme.spacingXS;
+                        const half = ar.mark / 2, mid = ar.height / 2, r = Theme.spacingS;
                         const x = (ar.depth - 1) * ar.step + half;
                         let d = "M " + x + " " + (-ar.gap) + " V " + (mid - r) + " Q " + x + " " + mid + " " + (x + r) + " " + mid
                             + " H " + (ar.inset - Theme.spacingXXS);
@@ -1019,19 +1022,21 @@ PluginComponent {
             }
         }
 
+        // The same shape the agent has on the canvas
+        AgentNode {
+            x: ar.inset
+            anchors.verticalCenter: parent.verticalCenter
+            node: ar.node ?? ({})
+            size: ar.mark
+            tint: ar.done || !ar.node || !root.nodeAccountKnown(ar.node) ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
+        }
         Item {
             id: arHeadLine
             x: ar.inset
+            y: (ar.height - ar.textHeight) / 2
             width: ar.width - x
-            height: Math.max(Theme.iconSizeSmall, arModel.implicitHeight, meta.implicitHeight)
+            height: Math.max(arModel.implicitHeight, meta.implicitHeight)
 
-            DSVGIcon {
-                source: ar.node ? root.agentLogo(ar.node) : ""
-                size: Theme.iconSizeSmall
-                colorOverride: ar.done || !ar.node || !root.nodeAccountKnown(ar.node) ? Theme.surfaceVariantText : (root.agentTint(ar.node) || Theme.primary)
-                asynchronous: false
-                anchors.verticalCenter: parent.verticalCenter
-            }
             StyledText {
                 id: arModel
                 // Where the full text does not fit beside the time and tokens, the effort goes first, then
@@ -1538,8 +1543,8 @@ PluginComponent {
         required property var node
         required property real size
         property bool selected: false
+        property color tint: root.nodeColor(node)
         readonly property int tier: root.modelTier(node)
-        readonly property color tint: root.nodeColor(node)
         readonly property real stroke: selected ? Theme.outlineWidthFocused : Theme.outlineWidth
         // Material 3 shapes from Dux's catalog, their corners soft: triangle, square, cookie
         readonly property string shapeName: tier === 0 ? "triangle" : tier === 1 ? "square" : "cookie4"
@@ -1561,9 +1566,9 @@ PluginComponent {
             height: outline.height
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                strokeColor: an.tint
+                strokeColor: an.selected ? Theme.surfaceText : an.tint
                 strokeWidth: an.stroke
-                fillColor: Theme.withAlpha(an.tint, 0.22)
+                fillColor: an.tint
                 joinStyle: ShapePath.RoundJoin
                 PathSvg {
                     path: outline.pathData
@@ -1575,8 +1580,8 @@ PluginComponent {
             // A triangle's middle sits low
             anchors.verticalCenterOffset: an.tier === 0 ? an.size / 8 : 0
             source: root.agentLogo(an.node)
-            size: an.tier === 0 ? Math.min(Theme.iconSizeSmall, an.size * 0.35) : Theme.iconSizeSmall
-            colorOverride: an.tint
+            size: an.size * (an.tier === 0 ? 0.4 : 0.5)
+            colorOverride: Theme.surface     // the shape is filled with the account's color
             asynchronous: false
         }
     }

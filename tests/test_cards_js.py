@@ -1018,17 +1018,14 @@ class ChartCurrentWindowTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CardTextTest(unittest.TestCase):
-    def test_meter_rows_reserve_detail_height_only_when_present(self):
-        card = qml_source("cards", "KotaLimitCard.qml")
-        functions = "".join(qml_function(card, name) for name in ("detailFor", "meterRowHeight"))
-        result = run_js(functions + """
-            const mediumProbe = {implicitHeight: 16}, smallProbe = {implicitHeight: 12};
-            const Theme = {spacingXS: 4}, DashMetrics = {meterBarThickness: 6};
-            const provider = {}, kota = {windowDetail: w => w.detail};
-            const windows = [{detail: ""}, {detail: "2 h"}];
-            console.log(JSON.stringify(windows.map(meterRowHeight)));
+    def test_the_chart_fills_only_under_a_line(self):
+        view = qml_source("cards", "KotaLimitChartView.qml")
+        result = run_js(qml_function(view, "areaFor") + """
+            const plot = {height: 100}, Theme = {spacingXS: 4};
+            console.log(JSON.stringify([areaFor(" M 0.0 90.0 L 10.0 80.0 L 20.0 70.0 M 50.0 60.0 L 50.01 60.0"), areaFor("")]));
         """)
-        self.assertEqual(result, [26, 42])
+        # A stretch is closed down to the bottom line; the lone measurement after the gap is not filled
+        self.assertEqual([part.strip() for part in result], ["M 0.0 100 L 0.0 90.0 L 10.0 80.0 L 20.0 70.0 L 20.0 100 Z", ""])
 
     def test_usage_grid_has_no_period_figures(self):
         source = qml_source("cards", "KotaUsageCard.qml")

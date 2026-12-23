@@ -39,19 +39,27 @@ Card {
     readonly property bool paged: view === "pages"
     property bool ready: false
 
-    // A used day's strength is proportional to its share of the period's busiest day: the accent
-    // color's opacity runs from alphaMin (the least used day still differs from an empty one) to
-    // alphaMax (not the full accent color, as GitHub's top level is not neon either).
-    readonly property real alphaMin: 0.2
-    readonly property real alphaMax: 0.9
-
-    // Days without use are a quiet square; days to come (and days without a record) are fainter.
+    // A used day's tone is proportional to its share of the period's busiest day: from the theme's
+    // container color to its accent, the two ends of one Material tone scale. A tinted card, itself a
+    // container, runs from a faint to the full tone of its own ink.
+    readonly property color toneLow: tinted ? Theme.withAlpha(contentColor, Theme.stateLayerDrag) : Theme.primaryContainer
     function dayColor(cell) {
-        if (!cell)
+        if (cell?.state !== "used")
             return "transparent";
-        if (cell.state === "used")
-            return Theme.withAlpha(accentColor, alphaMin + (alphaMax - alphaMin) * Math.max(0, Math.min(1, cell.share || 0)));
-        return Theme.withAlpha(contentColor, UsageData.isIdle(cell) ? Theme.stateLayerFocus : Theme.stateLayerHover / 2);
+        return Theme.blend(toneLow, accentColor, Math.max(0, Math.min(1, cell.share || 0)));
+    }
+
+    // A day without use is a dot in the middle of its square, fainter where there is no record of it
+    // (or it is still to come): empty weeks stay quiet and the used days carry the picture.
+    component EmptyDay: Rectangle {
+        property var cell: null
+        readonly property real cellSide: Math.min(parent.width, parent.height)
+        anchors.centerIn: parent
+        visible: cell?.state !== "used"
+        width: Math.max(Theme.spacingXXS, Math.round(cellSide / 4))
+        height: width
+        radius: width / 2
+        color: Theme.withAlpha(card.contentColor, UsageData.isIdle(cell) ? Theme.stateLayerDrag * 2 : Theme.stateLayerDrag)
     }
 
     // On open (and when a new period starts) show the current period; the first move is not animated.
@@ -187,7 +195,7 @@ Card {
                             y: Math.floor(index / 7) * (card.geometry.side + card.gap)
                             width: card.cellWidth
                             height: card.geometry.side
-                            radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares
+                            radius: Math.min(Theme.cornerRadiusS, width / 3)     // small squares stay squares
                             color: card.dayColor(cell)
                             // Today is outlined as in Dux's month grid
                             border.width: today ? Theme.outlineWidthFocused : 0
@@ -210,6 +218,10 @@ Card {
                                 }
                             }
 
+                            EmptyDay {
+                                visible: square.cell !== null && square.cell.state !== "used"
+                                cell: square.cell
+                            }
                             StateLayer {
                                 id: hover
                                 stateColor: card.contentColor
@@ -285,12 +297,16 @@ Card {
                     y: (calendar.strip ? index % 7 : week) * (calendar.side + calendar.rowGap)
                     width: calendar.side
                     height: width
-                    radius: Math.min(Theme.cornerRadiusS, width / 4)     // small squares stay squares
-                    // A day without a record is a faint square, a day still to come is not drawn
-                    color: number === null ? "transparent" : cell ? card.dayColor(cell) : Theme.withAlpha(card.contentColor, Theme.stateLayerHover / 2)
+                    radius: Math.min(Theme.cornerRadiusS, width / 3)     // small squares stay squares
+                    color: card.dayColor(cell)
                     border.width: today ? Theme.outlineWidthFocused : 0
                     border.color: card.accentColor
 
+                    // A day still to come is not drawn
+                    EmptyDay {
+                        visible: day.number !== null && day.cell?.state !== "used"
+                        cell: day.cell
+                    }
                     StateLayer {
                         visible: day.number !== null
                         stateColor: card.contentColor

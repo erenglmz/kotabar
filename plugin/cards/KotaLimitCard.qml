@@ -42,6 +42,7 @@ Card {
                 })).sort((a, b) => rank(a.w.id) - rank(b.w.id) || a.i - b.i).map(x => x.w);
     }
     readonly property bool hasWindows: windows.length > 0
+    readonly property bool busy: !!kota && !!provider && live && kota.accountBusy(provider)
     // The rings: 5-hour and weekly; without a 5-hour window (weekly-only plans) the weekly one alone.
     // An account with neither shows its first windows.
     readonly property var ringWindows: {
@@ -105,11 +106,6 @@ Card {
         return w.reset_passed ? I18n.trFor("kotaBar", "Reset") : kota.untilText(w.resets_at);
     }
 
-    function meterRowHeight(w) {
-        return mediumProbe.implicitHeight + Theme.spacingXS + DashMetrics.meterBarThickness
-            + (detailFor(w) ? Theme.spacingXS + smallProbe.implicitHeight : 0);
-    }
-
     // A window's line beside the 2×1 rings: the time left. Without rings (no room for them) the line
     // carries the percentage too.
     function sideText(win, ringsShown) {
@@ -142,7 +138,7 @@ Card {
         detailColor: card.status !== "" ? card.statusColor : card.mutedColor
     }
 
-    // One ring (Dux's DRingGauge) with the percentage inside, its short name and, on the 2×2 step,
+    // One ring with the percentage inside, its short name and, on the 2×2 step,
     // its reset under it
     component RingCell: Column {
         id: cell
@@ -154,17 +150,16 @@ Card {
         property bool hero: false
         spacing: Theme.spacingXXS
 
-        DRingGauge {
+        KotaRing {
             id: gauge
             anchors.horizontalCenter: parent.horizontalCenter
             width: cell.ringSize
             height: cell.ringSize
-            // An unknown window keeps the empty track (a negative value would hide the whole ring).
+            busy: card.busy
             value: card.known(cell.win) ? Math.max(0, Math.min(100, cell.win.percent)) / 100 : 0
             // Scale with Dux's small ring proportions while keeping the existing minimum stroke.
             strokeWidth: Math.max(Theme.spacingXS + Theme.spacingXXS, cell.ringSize * MonitorMetrics.ringStrokeSmall / MonitorMetrics.ringSizeSmall)
             ringColor: card.levelOf(cell.win, card.accentColor)
-            trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
 
             StyledText {
                 // The text box is the space inside the ring stroke less a little air, so "100%"
@@ -214,12 +209,6 @@ Card {
         text: "Ag"
         font.pixelSize: Theme.fontSizeSmall
     }
-    StyledText {
-        id: mediumProbe
-        visible: false
-        text: "Ag"
-        font.pixelSize: Theme.fontSizeMedium
-    }
 
     // ---------- rings: 1×1, 2×1 / 1×2, 2×2 ----------
 
@@ -241,15 +230,15 @@ Card {
         // The 5-hour arc spans 140° over the top, the weekly one the other 220°
         readonly property real topSpan: 140
 
-        component Arc: DRingGauge {
+        component Arc: KotaRing {
             property var win: null
             anchors.centerIn: parent
             width: single.ringSize
             height: single.ringSize
             value: card.known(win) ? Math.max(0, Math.min(100, win.percent)) / 100 : 0
+            busy: card.busy
             strokeWidth: single.stroke
             ringColor: card.levelOf(win, card.accentColor)
-            trackColor: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
         }
 
         Arc {
@@ -418,9 +407,8 @@ Card {
     }
 
     // ---------- bars: 3+ wide ----------
-    // Rows of two lines (name and %, the bar, the reset) when they fit; otherwise SystemMonitorCard's
-    // one-line meters (name, bar, %) sharing the height, as many windows as fit.
-    Item {
+    // One pill per window sharing the height, as many windows as fit.
+    Column {
         id: bars
         anchors.left: parent.left
         anchors.right: parent.right
@@ -428,131 +416,36 @@ Card {
         anchors.topMargin: Theme.spacingS
         anchors.bottom: parent.bottom
         visible: card.hasWindows && card.barsShown
-        readonly property int count: card.windows.length
-        readonly property real room: height
-        readonly property real twoLineTotalHeight: card.windows.reduce((sum, w) => sum + card.meterRowHeight(w), 0)
-        readonly property real oneLineHeight: Math.max(mediumProbe.implicitHeight, DashMetrics.meterBarThickness)
-        readonly property bool twoLines: card.tall && twoLineTotalHeight + (count - 1) * Theme.spacingS <= room
-        readonly property int shown: twoLines ? count : Math.max(1, Math.min(count, Math.floor((room + Theme.spacingXS) / (oneLineHeight + Theme.spacingXS))))
-        readonly property real rowHeight: (room - Theme.spacingXS * (shown - 1)) / shown
-        readonly property real labelWidth: width / 3
-        // One-line rows: every row's reset column is as wide as the widest a reset reads ("Tue 12:00"), so
-        // the bars end at the same place whatever each row's text
-        readonly property real resetWidth: Math.min(resetProbe.implicitWidth, labelWidth)
-        // Two-line rows share the room left over evenly, above, between and below them
-        readonly property real twoLineGap: twoLines
-            ? Math.max(0, Math.floor((room - twoLineTotalHeight - Theme.spacingS * (count - 1)) / (count + 1))) : 0
+        spacing: Theme.spacingXS
+        readonly property real minRow: smallProbe.implicitHeight + Theme.spacingXXS
+        readonly property int shown: Math.max(1, Math.min(card.windows.length, Math.floor((height + spacing) / (minRow + spacing))))
+        readonly property real rowHeight: (height - spacing * (shown - 1)) / shown
 
-        // The percentage column likewise: "9%" and "67%" must not move the bar's end
-        readonly property real pctWidth: pctProbe.implicitWidth
-        StyledText {
-            id: pctProbe
-            visible: false
-            text: "%100"
-            font.pixelSize: Theme.fontSizeMedium
-            font.weight: Theme.fontWeightMedium
-        }
-        StyledText {
-            id: resetProbe
-            visible: false
-            // A three-letter day and a time are about as wide as four digits and a time
-            text: "0000 00:00"
-            font.pixelSize: Theme.fontSizeSmall
-        }
-
-        Column {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            y: bars.twoLineGap
-            spacing: bars.twoLines ? bars.twoLineGap + Theme.spacingS : Theme.spacingXS
-
-            // Count model: rows and their bars update in place on new data
-            Repeater {
-                model: bars.visible ? bars.shown : 0
-
-                Item {
-                    id: row
-                    required property int index
-                    readonly property var win: card.windows[index] ?? null
-                    readonly property bool known: card.known(win)
-                    readonly property color level: card.levelOf(win, card.accentColor)
-                    width: parent.width
-                    height: bars.twoLines ? card.meterRowHeight(win) : bars.rowHeight
-
-                    StyledText {
-                        id: rowLabel
-                        anchors.left: parent.left
-                        y: bars.twoLines ? 0 : (parent.height - height) / 2
-                        // One line: the label column (the bar starts after it). Never the text's own
-                        // implicitWidth: an eliding text then loops on its width.
-                        width: bars.twoLines ? parent.width - rowPct.width - Theme.spacingS : bars.labelWidth
-                        text: row.win?.id.startsWith("weekly:") ? row.win.label : (card.kota ? card.kota.windowLabel(row.win) : "")
-                        font.pixelSize: Theme.fontSizeMedium
-                        color: card.contentColor
-                        // No wrapping: a wrapping text's implicitWidth follows its width (binding loop)
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                    }
-                    StyledText {
-                        id: rowPct
-                        anchors.right: parent.right
-                        y: bars.twoLines ? 0 : (parent.height - height) / 2
-                        // The widest a percentage reads ("%100"), never its own implicitWidth (a loop)
-                        width: bars.pctWidth
-                        horizontalAlignment: Text.AlignRight
-                        wrapMode: Text.NoWrap
-                        text: row.known ? card.kota.pctText(row.win.percent) : "—"
-                        font.pixelSize: Theme.fontSizeMedium
-                        font.weight: Theme.fontWeightMedium
-                        color: card.levelOf(row.win, card.contentColor)
-                    }
-                    // Dux's meter bar (SystemMonitorCard)
-                    Rectangle {
-                        x: bars.twoLines ? 0 : bars.labelWidth + Theme.spacingM
-                        y: bars.twoLines ? rowLabel.height + Theme.spacingXS : (parent.height - height) / 2
-                        width: bars.twoLines ? parent.width : Math.max(0, rowReset.x - x - Theme.spacingS)
-                        height: DashMetrics.meterBarThickness
-                        radius: Theme.fullRadius(width, height)
-                        color: Theme.withAlpha(card.contentColor, Theme.stateLayerFocus)
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            width: row.known ? parent.width * Math.min(Math.max(row.win.percent / 100, 0), 1) : 0
-                            height: parent.height
-                            radius: parent.radius
-                            color: row.level
-
-                            MeterBehavior on width {}
-                        }
-                    }
-                    StyledText {
-                        id: rowReset
-                        visible: text !== ""
-                        // Placed by x and y: anchors switched between the two forms leave the text where the
-                        // other form had put it (the reset was drawn over the window's name)
-                        x: bars.twoLines ? 0 : rowPct.x - Theme.spacingS - width
-                        y: bars.twoLines ? parent.height - height : (parent.height - height) / 2
-                        // Never the text's own implicitWidth: an eliding text then loops on its width.
-                        width: bars.twoLines ? parent.width : bars.resetWidth
-                        horizontalAlignment: bars.twoLines ? Text.AlignLeft : Text.AlignRight
-                        text: {
-                            if (!card.kota || !row.win)
-                                return "";
-                            if (bars.twoLines)
-                                return card.detailFor(row.win);
-                            if (row.win.reset_passed)
-                                return I18n.trFor("kotaBar", "Reset");
-                            return row.win.resets_at && !row.win.not_started ? card.kota.clockText(row.win.resets_at) : "";
-                        }
-                        font.pixelSize: Theme.fontSizeSmall
-                        color: card.mutedColor
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                    }
+        // Count model: the pills update in place on new data
+        Repeater {
+            model: bars.visible ? bars.shown : 0
+            KotaLimitBar {
+                required property int index
+                readonly property var win: card.windows[index] ?? null
+                width: bars.width
+                height: bars.rowHeight
+                name: win?.id.startsWith("weekly:") ? win.label : (card.kota ? card.kota.windowLabel(win) : "")
+                detail: {
+                    if (!card.kota || !win)
+                        return "";
+                    if (twoLines)
+                        return card.detailFor(win);
+                    if (win.reset_passed)
+                        return I18n.trFor("kotaBar", "Reset");
+                    return win.resets_at && !win.not_started ? card.kota.clockText(win.resets_at) : "";
                 }
+                percentText: card.known(win) ? card.kota.pctText(win.percent) : "—"
+                value: card.known(win) ? win.percent / 100 : 0
+                fillColor: card.levelOf(win, card.accentColor)
+                textColor: card.contentColor
+                tinted: card.tinted
             }
         }
-
     }
 
     // ---------- no values: no login, still loading, or the account's error ----------

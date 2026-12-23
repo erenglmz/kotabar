@@ -104,7 +104,8 @@ Card {
             height: Theme.spacingXS
             visible: dots.visible
         }
-        // The last two weeks: one row, or two of seven in a narrow card, from edge to edge
+        // The last two weeks: one row, or two of seven in a narrow card, from edge to edge. Days used one
+        // after another run together into one pill: the streak itself.
         Grid {
             id: dots
             readonly property real side: Math.max(0, Math.min(Theme.spacingM, Math.floor((width - Theme.spacingXS * (columns - 1)) / columns)))
@@ -117,18 +118,39 @@ Card {
             Repeater {
                 model: card.recentDays
 
-                Rectangle {
+                Item {
+                    id: dot
                     required property var modelData
+                    required property int index
                     readonly property bool used: modelData?.state === "used"
                     readonly property bool idle: UsageData.isIdle(modelData)
+                    readonly property bool first: index % dots.columns === 0
+                    readonly property bool joinsNext: used && (index + 1) % dots.columns !== 0 && card.recentDays[index + 1]?.state === "used"
+                    readonly property bool joinsPrevious: used && !first && card.recentDays[index - 1]?.state === "used"
 
                     width: dots.side
                     height: width
-                    radius: Math.min(Theme.cornerRadiusS, width / 2)
-                    color: used ? card.accentColor : idle ? Theme.withAlpha(card.contentColor, Theme.stateLayerHover) : "transparent"
-                    border.width: used || idle ? 0 : Theme.outlineWidth
-                    border.color: Theme.withAlpha(card.contentColor, Theme.stateLayerHover)
                     Accessible.name: modelData?.date ? card.kota.gridTip(modelData) : card.noData
+
+                    Rectangle {
+                        visible: dot.used
+                        width: parent.width + (dot.joinsNext ? dots.columnSpacing + Theme.outlineWidth : 0)
+                        height: parent.height
+                        radius: height / 2
+                        topLeftRadius: dot.joinsPrevious ? 0 : radius
+                        bottomLeftRadius: topLeftRadius
+                        topRightRadius: dot.joinsNext ? 0 : radius
+                        bottomRightRadius: topRightRadius
+                        color: card.accentColor
+                    }
+                    Rectangle {
+                        visible: !dot.used
+                        anchors.centerIn: parent
+                        width: Math.round(parent.width / 2)
+                        height: width
+                        radius: width / 2
+                        color: Theme.withAlpha(card.contentColor, dot.idle ? Theme.stateLayerDrag * 2 : Theme.stateLayerDrag)
+                    }
                 }
             }
         }
