@@ -45,8 +45,10 @@ PluginComponent {
     onAgFreshLiveChanged: syncFresh()
     onPanelShownChanged: {
         syncFresh();
-        if (panelShown)
+        if (panelShown) {
+            now = Date.now();     // the closed panel's clock may be 15 s behind
             loadAccountOrder();
+        }
     }
     onAgTreeChanged: syncFresh()
     readonly property string freshDay: new Date(now).toDateString()
@@ -109,9 +111,10 @@ PluginComponent {
         return aid ? providers.find(p => accountId(p) === aid) ?? null : defaultProvider;
     }
 
-    // Tick every second while an agent runs (duration counts "9 s, 10 s…"); 15 s is enough otherwise
+    // Tick every second only while the open panel counts a running agent's duration ("9 s, 10 s…"); the
+    // bar and its tooltip show minutes, for which 15 s is enough
     Timer {
-        interval: root.agRunning > 0 ? 1000 : 15000
+        interval: root.panelShown && root.agRunning > 0 ? 1000 : 15000
         running: true
         repeat: true
         onTriggered: root.now = Date.now()
