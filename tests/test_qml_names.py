@@ -352,6 +352,12 @@ class QmlTextTests(unittest.TestCase):
             body = widget[widget.index(f"function {name} {{"):]
             self.assertEqual(body.splitlines()[1].strip(), "reloadPanelData();", name)
         self.assertIn("KotaCards.normalizeTabs(saved)", widget[widget.index("function panelSnapshot()"):])
+        # The id comes after the widget is created: until it is there every setting reads as its default
+        self.assertIn("onPluginIdChanged: readSaved()", widget)
+        read = widget[widget.index("function readSaved() {"):]
+        read = read[:read.index("\n    }\n")]
+        self.assertIn("reloadPanelData()", read)
+        self.assertIn("readBarSettings()", read)
         reload = widget[widget.index("function reloadPanelData() {"):]
         self.assertLess(reload.index("panelSizes ="), reload.index("tabLayouts ="))
         settings = pathlib.Path(PLUGIN, "KotaSettings.qml").read_text(encoding="utf-8")

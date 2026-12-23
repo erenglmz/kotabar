@@ -1240,19 +1240,25 @@ PluginComponent {
             root.readBarSettings();
         }
     }
+    // Dux gives the widget its id only after creating it: read before that, every setting is its
+    // default and the panel opened with the default layout until something was saved.
+    onPluginIdChanged: readSaved()
     // Dux also replaces its settings without that signal (the file read late at start, a profile
     // switched): kept, the old copy made "+" give a new tab an id already in use and empty that tab.
     property string savedKey: ""
     Connections {
         target: SettingsData
         function onPluginSettingsChanged() {
-            const key = JSON.stringify(SettingsData.pluginSettings?.[root.pluginId] ?? null);
-            if (key === root.savedKey)
-                return;
-            root.savedKey = key;
-            root.reloadPanelData();
-            root.readBarSettings();
+            root.readSaved();
         }
+    }
+    function readSaved() {
+        const key = JSON.stringify(SettingsData.pluginSettings?.[pluginId] ?? null);
+        if (key === savedKey)
+            return;
+        savedKey = key;
+        reloadPanelData();
+        readBarSettings();
     }
     function reloadPanelData() {
         userTabs = KotaCards.normalizeTabs(loadData("tabs", null));
