@@ -13,7 +13,13 @@ function lookback(length) {
     return length <= 86400 ? length / 5 : length * 2 / 7;
 }
 
-// → { state, at, percent }
+// A long window's first days say little about the rest: a busy first day is not a busy week. Until the whole
+// stretch has been measured there is no answer, unless half the window is already used.
+function tooEarly(length, measured, percent) {
+    return length > 86400 && percent < 50 && measured < lookback(length) * 0.99;
+}
+
+// → { state, at, percent }, and early: true when it is "unknown" only because a long window has just begun
 //   "full"     the window is at its limit; at: when it resets
 //   "runsOut"  it reaches 100% before the reset at this speed; at: when (epoch seconds)
 //   "close"    it might, or would end nearly full; percent: what it would stand at when it resets
@@ -51,7 +57,9 @@ function forecast(win, provider, points, now) {
         }
     }
     if (base === null || at - base[0] < lookback(length) / 4)
-        return unknown;
+        return Object.assign({"early": length > 86400 && start >= from}, unknown);
+    if (tooEarly(length, at - base[0], win.percent))
+        return Object.assign({"early": true}, unknown);
     const speed = Math.max(0, win.percent - base[1]) / (at - base[0]);
     const average = win.percent / Math.max(1, at - start);
     const sure = Math.min(speed, average);

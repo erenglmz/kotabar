@@ -62,6 +62,17 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self.ask(60, self.HOUR, [])[0], "unknown")
         self.assertEqual(self.ask(3, 4.9 * self.HOUR, [])[0], "unknown")     # just started
 
+    def test_a_week_gives_no_answer_in_its_first_two_days_unless_half_is_used(self):
+        day, week = 24 * self.HOUR, 7 * 24 * self.HOUR
+        # 13% in the first 18 hours would "fill" the week; a busy first day is not a busy week
+        self.assertEqual(self.ask(13, week - 18 * self.HOUR, [], length=week), ["unknown", None, None])
+        self.assertEqual(self.ask(13, week - 6 * self.HOUR, [], length=week)[0], "unknown")
+        self.assertEqual(self.ask(60, week - 18 * self.HOUR, [], length=week)[0], "runsOut")
+        self.assertEqual(self.ask(20, week - 2 * day, [], length=week), ["lasts", 5 * 24 * 60, 70])
+        self.assertEqual(self.ask(30, week - 4 * day, [[2 * day, 20], [0, 30]], length=week), ["lasts", 3 * 24 * 60, 45])
+        # The 5-hour window answers as before
+        self.assertEqual(self.ask(12, 4 * self.HOUR, [])[0], "lasts")
+
     def test_the_worst_window_comes_first(self):
         result = run_js("KotaForecast.js", """
             const f = (state, at, percent) => ({state, at, percent});

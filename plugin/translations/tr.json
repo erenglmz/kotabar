@@ -502,5 +502,11 @@
     },
     "The mark: time passed in the window": {
         "The mark: time passed in the window": "Çizgi: pencerede geçen süre"
+    },
+    "At this speed the %1 limit may fill up": {
+        "At this speed the %1 limit may fill up": "Bu hızla %1 limit dolabilir"
+    },
+    "the week has just begun": {
+        "the week has just begun": "hafta yeni başladı"
     }
 }

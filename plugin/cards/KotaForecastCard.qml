@@ -53,28 +53,33 @@ Card {
     function heading(f) {
         return "~" + kota.pctText(Forecast.rounded(f.percent, f.win.percent));
     }
-    // What the answer is about: the window, and when it resets or what it is heading for
+    // What the answer rests on: when the window resets, what it is heading for, or why there is none
+    function note(f) {
+        switch (f.state) {
+        case "full":
+            return I18n.trFor("kotaBar", "resets in %1").arg(kota.untilText(f.win.resets_at));
+        case "runsOut":
+            return I18n.trFor("kotaBar", "resets at %1").arg(kota.clockText(f.win.resets_at));
+        case "close":
+        case "lasts":
+            return I18n.trFor("kotaBar", "%1 at reset").arg(heading(f));
+        }
+        if (f.win.offline || kota.windowStale(f.win, provider))
+            return I18n.trFor("kotaBar", "No fresh reading");
+        return f.early ? I18n.trFor("kotaBar", "the week has just begun") : I18n.trFor("kotaBar", "Too few measurements");
+    }
+    // The line under the one answer, with the window it is about
     function reason(f) {
         if (!f)
             return "";
         const name = kota.windowLabel(f.win);
-        switch (f.state) {
-        case "full":
-            return name + " · " + I18n.trFor("kotaBar", "resets in %1").arg(kota.untilText(f.win.resets_at));
-        case "runsOut":
-            return name + " · " + I18n.trFor("kotaBar", "resets at %1").arg(kota.clockText(f.win.resets_at));
-        case "close":
-        case "lasts":
-            return name + " · " + I18n.trFor("kotaBar", "%1 at reset").arg(heading(f));
-        }
-        return f.win.offline || kota.windowStale(f.win, provider) ? I18n.trFor("kotaBar", "No fresh reading") : I18n.trFor("kotaBar", "Too few measurements");
+        if (f.state === "close")
+            return I18n.trFor("kotaBar", "At this speed the %1 limit may fill up").arg(name.toLowerCase());
+        return f.state === "unknown" && !f.early ? note(f) : name + " · " + note(f);
     }
-    readonly property string tip: forecasts.length === 0 || loading ? "" : forecasts.map(f => {
-        const name = kota.windowLabel(f.win);
-        if (f.state === "unknown")
-            return name + ": " + answer(f) + " · " + reason(f);
-        return name + ": " + answer(f) + " · " + reason(f).slice(name.length + 3);
-    }).concat([I18n.trFor("kotaBar", "An estimate from the current speed")]).join("\n")
+    readonly property string tip: forecasts.length === 0 || loading ? "" : forecasts.map(f =>
+        kota.windowLabel(f.win) + ": " + answer(f) + " · " + note(f)
+    ).concat([I18n.trFor("kotaBar", "An estimate from the current speed")]).join("\n")
 
     // The history is read while the card is on screen
     function syncHistory() {
