@@ -95,7 +95,7 @@ class PublishTests(Isolated):
         """Run the real watch() in this process; the collector loop is replaced by `rounds`, which
         call the publish callback themselves. → (return value, stdout, stderr)."""
         def fake_loop(collectors, stop, interval, wake_gap, after_round=None):
-            if after_round is not None:          # the local loop; the network loop does nothing
+            if "agents" in collectors:            # the local loop; the network loops do nothing
                 rounds(after_round)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(kotabar, "_loop", fake_loop), \
@@ -123,6 +123,29 @@ class PublishTests(Isolated):
         self.assertEqual(glob.glob(os.path.join(self.state, "*.tmp")), [])
         self.assertTrue(out.strip())             # the panel still got the state on stdout
 
+    def test_growing_tokens_wait_for_the_panel_and_the_grid_is_sent_once(self):
+        tokens, panels = [0], []
+        real = kotabar.Panel
+
+        def view(store, now):
+            return {"running_count": 1, "fresh_done": [], "tree": [{"id": "a", "tokens": tokens[0], "children": []}]}
+
+        def rounds(publish):
+            for count, word in ((10, b"closed"), (20, b"closed"), (30, b"open"), (30, b"open"), (40, b"open")):
+                tokens[0] = count
+                panels[0].feed(word)
+                publish()
+
+        def panel(*args):
+            panels.append(real(*args))
+            return panels[-1]
+
+        with mock.patch.object(kotabar.agents, "view", view), mock.patch.object(kotabar, "Panel", panel):
+            _, out, _ = self.run_watch(rounds)
+        sent = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([s["agents"]["tree"][0]["tokens"] for s in sent], [0, 30, 40])
+        self.assertEqual(["usage_grid" in s for s in sent], [True, False, False])
+
     def test_unreadable_config_does_not_stop_the_watcher_and_is_not_overwritten(self):
         broken = '{"accounts": [{"id": "claude-alt", "provider": "claude", "dir": "/x"}], "disab'
         self.write_text(self.config, broken)
@@ -147,7 +170,7 @@ class PublishTests(Isolated):
         seen = []
 
         def fake_loop(collectors, stop, interval, wake_gap, after_round=None):
-            if after_round is None:
+            if "agents" not in collectors:
                 seen.append(sorted(collectors))
             else:
                 after_round()

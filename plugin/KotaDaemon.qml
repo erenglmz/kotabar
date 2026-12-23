@@ -25,7 +25,30 @@ Item {
     // helper's config; the helper carries a provider on that list over as its accounts turned off.
     property var lastState: null
 
+    // Tells the helper whether a panel is on screen: with every panel closed it looks less often. Each bar
+    // instance lists its own open panel in "openPanels" (KotaWidget.reportPanel).
+    function tellPanel() {
+        const open = (pluginService || PluginService).getGlobalVar(pluginId, "openPanels", {});
+        if (watcher.running)
+            watcher.write(Object.keys(open).length > 0 ? "open\n" : "closed\n");
+    }
+
+    Connections {
+        target: root.pluginService || PluginService
+        function onGlobalVarChanged(id, name) {
+            if (id !== root.pluginId)
+                return;
+            if (name === "openPanels")
+                root.tellPanel();
+            else if (name === "accountsChanged" && watcher.running)
+                watcher.write("look\n");
+        }
+    }
+
     function publish(state) {
+        // The helper sends the grid only when it changed; the same object stands for "the same grid"
+        if (!("usage_grid" in state))
+            state.usage_grid = lastState?.usage_grid ?? null;
         lastState = state;
         (pluginService || PluginService).setGlobalVar(pluginId, "state", state);
         notifyAbout(state);
@@ -106,6 +129,8 @@ Item {
         id: watcher
         command: ["python3", "-I", root.helperPath, "watch", "--disable", ""]
         running: true
+        stdinEnabled: true
+        onStarted: root.tellPanel()
 
         stdout: SplitParser {
             onRead: line => {

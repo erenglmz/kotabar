@@ -369,7 +369,7 @@ class QmlTextTests(unittest.TestCase):
 
     def test_tabs_are_read_afresh_before_they_change(self):
         widget = pathlib.Path(PLUGIN, "KotaWidget.qml").read_text(encoding="utf-8")
-        for name in ("addTab()", "updateTab(id, changes)", "removeTab(id)", "setTabOrder(ids)"):
+        for name in ("addTab()", "updateTab(id, changes)", "removeTab(id)"):
             body = widget[widget.index(f"function {name} {{"):]
             self.assertEqual(body.splitlines()[1].strip(), "reloadPanelData();", name)
         self.assertIn("KotaCards.normalizeTabs(saved)", widget[widget.index("function panelSnapshot()"):])

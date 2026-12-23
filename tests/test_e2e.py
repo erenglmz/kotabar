@@ -197,7 +197,7 @@ class E2E(unittest.TestCase):
     def test_watch_emits_and_reacts_to_codex_file(self):
         self.codex_rollout(10.0)
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch"], env=self.env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             import select
 
@@ -211,14 +211,18 @@ class E2E(unittest.TestCase):
                 return [p_ for p_ in st["providers"] if p_["id"] == "codex"][0]["windows"][0]["percent"]
 
             st = next_state()                       # startup: the last known state (may be empty)
+            self.assertIn("usage_grid", st)
             while not st["providers"]:
                 st = next_state()
             self.assertEqual(codex_pct(st), 10.0)
+            p.stdin.write("open\n")                 # the panel opens
+            p.stdin.flush()
             t0 = time.time()
             self.codex_rollout(55.0, age=0)         # Codex ran: a newer line
             st = next_state()
             self.assertEqual(codex_pct(st), 55.0)
             self.assertLess(time.time() - t0, 9)    # idle round (6 s) + margin
+            self.assertNotIn("usage_grid", st)      # unchanged: not sent again
         finally:
             p.terminate()
             p.communicate(timeout=5)                # reaps the process and closes both pipes

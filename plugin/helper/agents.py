@@ -840,7 +840,7 @@ def collect(store, deps=None, force=False):
                 and old_root.get("started_at")):
             # The "started working" time can change during a turn (awaiting approval → running). A turn is
             # counted from when it first started until the session goes idle. A new prompt close to this
-            # moment means the idle moment was missed (2 s between rounds): the previous turn ends, a new one starts.
+            # moment means the idle moment was missed (2 to 10 s between rounds): the previous turn ends, a new one starts.
             ends = info.get("turn_ends") or []
             end = ends[-1][0] if ends else None
             if info.get("turn_open") is True and end is not None and old_root["started_at"] <= end:
@@ -1146,7 +1146,7 @@ def mark_seen(now=None):
 def _public(n, now):
     start, end = n.get("started_at"), n.get("finished_at")
     # A running agent's duration is not written: the panel counts it every second from `started_at`.
-    # If it were, the state would change every round and be written to disk and sent to the panel every two seconds.
+    # If it were, the state would change every round and be written to disk and sent to the panel every round.
     dur = int(end - start) if start and end else None
     out = {k: n.get(k) for k in ("id", "kind", "name", "model", "model_label", "effort", "status",
                                   "tokens", "parent", "agent_type", "account")}

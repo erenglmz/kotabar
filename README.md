@@ -132,7 +132,7 @@ If you have no status line, leave out `--` and everything after it. If your stat
 
 ## How it works
 
-The bar only displays. One helper process (`plugin/helper/kotabar.py watch`), started with the shell, collects everything, and the network has its own thread, so a slow connection never holds up the agents.
+The bar only displays. One helper process (`plugin/helper/kotabar.py watch`), started with the shell, collects everything, and the network has its own thread, so a slow connection never holds up the agents. With the panel closed it looks every 10 seconds; with it open every 6, and every 2 while an agent runs.
 
 <details>
 <summary>Limits</summary>

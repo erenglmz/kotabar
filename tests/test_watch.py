@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -21,6 +22,57 @@ class IntervalTests(unittest.TestCase):
         self.assertEqual(kotabar.round_interval({"agents": {"running_count": 0}}), kotabar.IDLE_INTERVAL)
         self.assertEqual(kotabar.round_interval(None), kotabar.IDLE_INTERVAL)
         self.assertLess(kotabar.BUSY_INTERVAL, kotabar.IDLE_INTERVAL)
+
+    def test_a_closed_panel_slows_every_round(self):
+        for count in (0, 2):
+            self.assertEqual(kotabar.round_interval({"agents": {"running_count": count}}, False), kotabar.CLOSED_INTERVAL)
+        self.assertGreater(kotabar.CLOSED_INTERVAL, kotabar.IDLE_INTERVAL)
+
+
+class PanelTests(unittest.TestCase):
+    def test_the_shell_says_when_a_panel_opens_and_closes(self):
+        panel = kotabar.Panel()
+        self.assertFalse(panel.open)
+        r, w = os.pipe()
+        try:
+            for part in (b"op", b"en\n", b"noise\nclosed\n", b"closed\nopen\n"):
+                os.write(w, part)
+            os.close(w)
+            panel.listen(r)          # lines may arrive in pieces; ends with the other side
+            self.assertTrue(panel.open)
+        finally:
+            os.close(r)
+        panel.feed(b"closed")
+        self.assertFalse(panel.open)
+
+    def test_opening_the_panel_ends_every_loops_wait(self):
+        panel, stop = kotabar.Panel(), threading.Event()
+        loops = [kotabar._PanelStop(stop, panel) for _ in range(2)]
+        panel.feed(b"open")
+        for loop in loops:
+            t0 = time.monotonic()
+            self.assertFalse(loop.wait(5))
+            self.assertLess(time.monotonic() - t0, 1)
+        panel.feed(b"open")          # already open: nothing to hurry for
+        t0 = time.monotonic()
+        loops[0].wait(0.1)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.09)
+        panel.feed(b"closed")
+        panel.feed(b"look")          # a round now, although the panel stays closed
+        t0 = time.monotonic()
+        loops[1].wait(5)
+        self.assertLess(time.monotonic() - t0, 1)
+        self.assertFalse(panel.open)
+
+    def test_token_counts_alone_are_told_apart_from_other_changes(self):
+        def state(tokens, status="running"):
+            kid = {"id": "s1", "tokens": tokens, "status": status, "children": []}
+            return {"providers": [], "usage_grid": None, "agents": {"running_count": 2, "fresh_done": [],
+                    "tree": [{"id": "a", "tokens": 5, "status": "running", "children": [kid]}]}}
+        quiet = kotabar._without_tokens
+        self.assertEqual(quiet(state(10)), quiet(state(900)))
+        self.assertNotEqual(quiet(state(10)), quiet(state(10, "waiting")))
+        self.assertEqual(quiet({"agents": None}), quiet({"agents": {}}))
 
 
 class GridCacheTests(unittest.TestCase):

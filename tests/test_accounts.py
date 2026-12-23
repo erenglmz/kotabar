@@ -296,7 +296,7 @@ class TwoAccountsTest(Home):
     def test_watcher_restarts_when_accounts_change(self):
         claude_login(self.alt, uid="u-alt")
         p = subprocess.Popen([sys.executable, "-I", "-B", HELPER, "watch"], env=self.env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             import select
             p.stdout.readline()                                     # startup line
@@ -304,7 +304,9 @@ class TwoAccountsTest(Home):
             self.assertEqual(added.returncode, 0, added.stderr)
             aid = added.stdout.strip()
             self.observe(os.path.join(self.root, f"claude-usage.{aid}.json"), 70.0)
-            deadline = time.time() + 20
+            p.stdin.write("look\n")                                 # as the settings page does
+            p.stdin.flush()
+            deadline = time.time() + 8                              # well before the closed panel's next rounds
             while time.time() < deadline:
                 ready, _, _ = select.select([p.stdout], [], [], deadline - time.time())
                 if not ready:
