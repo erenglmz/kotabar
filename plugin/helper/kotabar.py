@@ -21,7 +21,7 @@
                                               the user's own status line command, if any, with the
                                               same input and passes its output through unchanged.
 
-Every 2 s while an agent runs (6 s otherwise) the watcher checks the signatures of local files (the Claude status line observation,
+Every 10 s (with the panel open 6 s, and 2 s while an agent runs) the watcher checks the signatures of local files (the Claude status line observation,
 the Claude/Codex login files, Codex session logs). When one changes it collects that provider at
 once; it only calls the API when the rate limit allows. It forces a round at startup and after
 waking from sleep. The state file is rewritten only when its content changes and is printed to
@@ -222,16 +222,71 @@ def _log(name, e):
 
 EMPTY_AGENTS = {"running_count": 0, "tree": [], "fresh_done": []}
 STATE_WRITE_EVERY = 15   # if only the agents section changed, state.json is written at most this often (s)
-BUSY_INTERVAL = 2.0      # watcher round while an agent runs (durations and tokens move)
-IDLE_INTERVAL = 6.0      # watcher round with nothing running
+BUSY_INTERVAL = 2.0      # watcher round while an agent runs and the panel is open (its tokens move)
+IDLE_INTERVAL = 6.0      # watcher round with the panel open and nothing running
+CLOSED_INTERVAL = 10.0   # watcher round with the panel closed: the bar needs only percentages and a lit logo
 STAGGER = 2.0            # gap between the forced requests of one provider's accounts (s)
 STAGGER_MAX = 12.0       # longest such delay; well under the wake detection gap
 
 _grid_cache = {"key": None, "grid": None}
 
 
-def round_interval(state):
-    """Seconds until the next watcher round: short while an agent runs, longer when idle."""
+PANEL_ENV = "KOTABAR_PANEL_OPEN"     # carries the panel's state over the watcher's own restart
+
+
+class Panel:
+    """Whether a panel is on screen. The shell writes "open" or "closed" lines to the watcher's stdin;
+    closed until it says otherwise. "look" asks for a round now (the account list was changed)."""
+
+    def __init__(self, is_open=False):
+        self.open = is_open
+        self.waiting = []       # one event per loop, set when it opens: the next round must not wait
+
+    def feed(self, line):
+        word = line.strip()
+        if word == b"open" and not self.open:
+            self.open = True
+            self.wake_all()
+        elif word == b"look":
+            self.wake_all()
+        elif word == b"closed":
+            self.open = False
+
+    def wake_all(self):
+        for event in self.waiting:
+            event.set()
+
+    def listen(self, fd=0):
+        """Read the lines until the other end closes (os.read: a buffered stdin would hold up the exit)."""
+        rest = b""
+        try:
+            while chunk := os.read(fd, 4096):
+                *lines, rest = (rest + chunk).split(b"\n")
+                for line in lines:
+                    self.feed(line)
+                rest = rest[-64:]
+        except OSError:
+            pass
+
+
+class _PanelStop:
+    """A loop's stop event: its wait also ends when the panel opens, or when `wake` is set."""
+
+    def __init__(self, stop, panel):
+        self.is_set = stop.is_set
+        self.wake = threading.Event()
+        panel.waiting.append(self.wake)
+
+    def wait(self, seconds):
+        self.wake.wait(seconds)
+        self.wake.clear()
+        return self.is_set()
+
+
+def round_interval(state, panel_open=True):
+    """Seconds until the next watcher round: short only while an open panel shows a running agent."""
+    if not panel_open:
+        return CLOSED_INTERVAL
     running = ((state or {}).get("agents") or {}).get("running_count", 0)
     return BUSY_INTERVAL if running > 0 else IDLE_INTERVAL
 
@@ -300,6 +355,14 @@ def _lock():
 
 def _comparable(state):
     return {k: v for k, v in state.items() if k != "generated_at"}
+
+
+def _without_tokens(comp):
+    """The comparable state without the agents' token counts, which only an open panel shows."""
+    def strip(nodes):
+        return [{**n, "tokens": None, "children": strip(n.get("children") or [])} for n in nodes or []]
+    ag = comp.get("agents") or {}
+    return {**comp, "agents": {**ag, "tree": strip(ag.get("tree")), "fresh_done": strip(ag.get("fresh_done"))}}
 
 
 def _emit(state):
@@ -401,16 +464,28 @@ def _loop(collectors, stop, interval, wake_gap, after_round=None):
         stop.wait(interval() if callable(interval) else interval)
 
 
-def _start_network(sources, stop, interval, wake_gap):
+def _start_network(sources, stop, interval, wake_gap, panel=None, publish_soon=None):
     """One collector thread per account: a request or a token refresh that hangs holds up only its own
     account. Each account's store is written by its own thread alone. The accounts of one provider
-    are spread STAGGER apart, so their requests do not all leave in the same second."""
+    are spread STAGGER apart, so their requests do not all leave in the same second.
+    `publish_soon` is called after a round that changed an account's store."""
+    def told(name):
+        last = [_stat_key(store_path(name))]
+
+        def after_round():
+            key = _stat_key(store_path(name))
+            if key != last[0]:
+                last[0] = key
+                publish_soon()
+        return after_round
+
     count = {}
     for name, src in sources.items():
         provider = src.acc["provider"]
         src.phase = min(count.get(provider, 0) * STAGGER, STAGGER_MAX)
         count[provider] = count.get(provider, 0) + 1
-        threading.Thread(target=_loop, args=({name: src}, stop, interval, wake_gap),
+        threading.Thread(target=_loop, args=({name: src}, _PanelStop(stop, panel) if panel else stop, interval, wake_gap,
+                                             told(name) if publish_soon else None),
                          name=f"kotabar-net-{name}", daemon=True).start()
 
 
@@ -436,7 +511,7 @@ def watch(wake_gap=30.0, disabled=None):
     network or a token refresh never holds up local agent tracking. The sides only meet through the
     internal state files on disk (atomic writes); the state is rebuilt from disk on every local round.
 
-    All loops wake every BUSY_INTERVAL while an agent runs and every IDLE_INTERVAL otherwise."""
+    All loops wake every round_interval(); and as soon as the panel opens."""
     parent = os.getppid()
     if disabled is not None:
         try:
@@ -460,12 +535,15 @@ def watch(wake_gap=30.0, disabled=None):
     except BrokenPipeError:
         lock_fh.close()
         return 0
-    last = [_comparable(initial)]
+    last = [_comparable(initial)]    # what the shell knows
+    panel = Panel(os.environ.pop(PANEL_ENV, "") == "1")
+    if not os.isatty(0):             # run by hand in a terminal: the keyboard is not the shell
+        threading.Thread(target=panel.listen, name="kotabar-panel", daemon=True).start()
     written = [None, 0.0]            # the (comparable) state last written to state.json, and when
-    pace = [round_interval(initial)]
+    current = [initial]
 
     def interval():
-        return pace[0]
+        return round_interval(current[0], panel.open)
 
     accounts_sig = [_accounts_key()]
     recorder = history.Recorder()
@@ -490,10 +568,13 @@ def watch(wake_gap=30.0, disabled=None):
         now = time.time()
         state = build_state(now)
         record(state, now)
-        pace[0] = round_interval(state)
+        current[0] = state
         comp = _comparable(state)
-        if comp != last[0]:
-            _emit(state)             # the panel gets every change at once (from memory, not disk)
+        # The shell gets every change at once (from memory, not disk). Token counts alone wait for the
+        # panel to open, and the grid, over half of the state, is sent only when it changed.
+        if comp != last[0] and (panel.open or _without_tokens(comp) != _without_tokens(last[0])):
+            same_grid = comp.get("usage_grid") == last[0].get("usage_grid")
+            _emit({k: v for k, v in state.items() if not (same_grid and k == "usage_grid")})
             last[0] = comp
         if comp != written[0]:
             # state.json is only for the follower watcher and debugging: written at once when quota/grid
@@ -520,9 +601,11 @@ def watch(wake_gap=30.0, disabled=None):
     fallback = None
     if disabled is not None and accts.read_config() is None:
         fallback = accts.clean_disabled(disabled)
-    _start_network(enabled_providers(fallback), stop, interval, wake_gap)
+    local_stop = _PanelStop(stop, panel)
+    # A new reading is shown at once, not at the local loop's next round
+    _start_network(enabled_providers(fallback), stop, interval, wake_gap, panel, local_stop.wake.set)
     try:
-        _loop(LOCAL, stop, interval, wake_gap, after_round=publish)
+        _loop(LOCAL, local_stop, interval, wake_gap, after_round=publish)
     except (KeyboardInterrupt, BrokenPipeError):
         pass
     finally:
@@ -531,6 +614,7 @@ def watch(wake_gap=30.0, disabled=None):
         lock_fh.close()
     if restart[0]:
         sys.stdout.flush()
+        os.environ[PANEL_ENV] = "1" if panel.open else ""
         # Same process and stdout pipe, so the shell keeps reading without noticing.
         os.execv(sys.executable, [sys.executable, "-I", os.path.realpath(__file__), *sys.argv[1:]])
     return 0

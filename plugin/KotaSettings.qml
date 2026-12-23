@@ -75,6 +75,7 @@ PluginSettings {
 
     function next() {
         if (queue.length === 0) {
+            pluginService?.setGlobalVar(pluginId, "accountsChanged", Date.now());     // the daemon tells the helper
             reload();
             return;
         }

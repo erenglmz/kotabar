@@ -44,12 +44,27 @@ PluginComponent {
     property bool panelShown: false
     onAgFreshLiveChanged: syncFresh()
     onPanelShownChanged: {
+        reportPanel(panelShown);
         syncFresh();
         if (panelShown) {
             now = Date.now();     // the closed panel's clock may be 15 s behind
             loadAccountOrder();
         }
     }
+    // One entry per bar instance: opening the panel on another monitor closes this one's just after
+    readonly property string panelKey: String(root)
+    function reportPanel(open) {
+        const service = pluginService || PluginService;
+        const all = Object.assign({}, service.getGlobalVar(pluginId, "openPanels", {}));
+        if (open === (panelKey in all))
+            return;
+        if (open)
+            all[panelKey] = true;
+        else
+            delete all[panelKey];
+        service.setGlobalVar(pluginId, "openPanels", all);
+    }
+    Component.onDestruction: reportPanel(false)
     onAgTreeChanged: syncFresh()
     readonly property string freshDay: new Date(now).toDateString()
     onFreshDayChanged: syncFresh()
@@ -947,6 +962,8 @@ PluginComponent {
 
     function syncGrid() {
         const g = state && state.usage_grid ? state.usage_grid : null;
+        if (g === claudeGrid)
+            return;     // the daemon keeps the object while the grid is the same
         const key = g ? JSON.stringify(g) : "";
         if (key !== claudeGridKey) {
             claudeGridKey = key;
@@ -1353,11 +1370,6 @@ PluginComponent {
         saveData("panel." + id, null);
         saveData("tabs", userTabs.filter(t => t.id !== id));
     }
-    function setTabOrder(ids) {
-        reloadPanelData();
-        const ordered = ids.map(id => userTabs.find(t => t.id === id)).filter(t => !!t);
-        saveData("tabs", ordered.concat(userTabs.filter(t => ids.indexOf(t.id) < 0)));
-    }
     function tabEntry(id) {
         return userTabs.find(t => t.id === id) ?? null;
     }
@@ -1431,8 +1443,6 @@ PluginComponent {
             return I18n.trFor("kotaBar", "%1 h ago").arg(Math.round(m / 60));
         return I18n.trFor("kotaBar", "%1 d ago").arg(Math.round(m / 1440));
     }
-    readonly property string pluginVersion: ((pluginService || PluginService).availablePlugins[pluginId] || {}).version || ""
-    readonly property string repoUrl: "https://github.com/erenglmz/kotabar"
 
     // ---------- limit history ----------
     // kotaBar's measurement log (history.py), shared by the limit chart cards (cards/KotaLimitChartCard):
