@@ -14,6 +14,8 @@ Sources (read-only):
   open files (`/proc/<pid>/fd`) and identifies the account. Without a log, the account is matched
   to the worker's `CODEX_HOME` or its default folder. Each environment scan reads in chunks and
   returns only the requested key's value.
+- Codex conversation (terminal, app) and Hermes: the turns they record in their own databases
+  (turns.py), wherever they were started. Each running turn is an agent; between turns there is none.
 - Claude worker session: a Claude session started by a program (`claude -p`, e.g. an orchestration
   worker) hangs under its nearest agent ancestor (a Claude session or a `codex exec` between them),
   like a Codex worker. A session typed into a terminal is always a root.
@@ -34,6 +36,7 @@ import re
 import time
 
 import accounts
+import turns
 from common import cache_dir, iso, num, parse_iso, read_json, state_dir
 
 SUBAGENT_STALE = 15 * 60     # unfinished subagent silent this long with its main session idle = stalled
@@ -400,6 +403,7 @@ def _codex_line(x, cache):
             cache["tokens"] = max(0, inp - cached) + out
     elif p.get("type") == "task_started":
         cache["life"] = "started"
+        cache["turn_base"] = cache.get("tokens") or 0      # what the turns before this one used
     elif p.get("type") == "task_complete":
         cache["life"] = "complete"
 
@@ -590,13 +594,16 @@ def _arg(args, *flags):
 class Deps:
     def __init__(self, now=time.time, sessions=claude_sessions, transcript=find_claude_transcript,
                  subagents=claude_subagents, workers=codex_workers, ancestors=_ancestors,
-                 env_session=_env_session, rollouts_of=None, mtime=None, env_codex_home=_env_codex_home):
+                 env_session=_env_session, rollouts_of=None, mtime=None, env_codex_home=_env_codex_home,
+                 codex_turns=None, hermes_turns=None):
         self.now, self.sessions, self.transcript, self.subagents = now, sessions, transcript, subagents
         self.workers, self.ancestors, self.env_session = workers, ancestors, env_session
         children = {}       # one Deps, one round: the process table is read once for all workers
         self.rollouts_of = rollouts_of or (lambda pid: _rollouts_of_tree(pid, children))
         self.mtime = mtime or _mtime
         self.env_codex_home = env_codex_home
+        self.codex_turns = codex_turns or (lambda: turns.codex_turns(accounts.folders("codex", include_disabled=True)))
+        self.hermes_turns = hermes_turns or (lambda: turns.hermes_turns(self.now()))
 
 
 def _mtime(path):
@@ -735,6 +742,55 @@ def _carry_parent(node, old, read_ids, carried, prev=None, pid=None, agent_by_pi
     carried[node["id"]] = found
 
 
+def _turn_nodes(prev, workers, deps, now):
+    """Running turns of Codex conversations and of Hermes → ({node id: node}, {pid: node id}). A database
+    that could not be read this time keeps the turns of the round before."""
+    nodes, by_pid = {}, {}
+    worker_pids = {w["pid"] for w in workers}
+
+    codex = deps.codex_turns()
+    if codex is None:
+        nodes.update({k: n for k, n in prev.items() if k.startswith("codex-turn:")})
+        codex = []
+    ids = {t["thread"]: f"codex-turn:{t['turn']}" for t in codex}
+    for t in codex:
+        # A conversation inside a `codex exec` process is that worker's, found by its log
+        if t["pid"] in worker_pids or (worker_pids and worker_pids.intersection(deps.ancestors(t["pid"]))):
+            continue
+        ended = None if t["running"] else t["ended"]
+        if not t["running"] and ended is None:
+            continue
+        aid = ids[t["thread"]]
+        path = t["rollout"] if isinstance(t["rollout"], str) else None
+        info = scan_codex_rollout(path, _cache("rollouts", path, now)) if path else {}
+        used = info.get("tokens")
+        nodes[aid] = _node("codex", aid, name=t["name"], model=info.get("model") or t["model"],
+                           effort=info.get("effort") or t["effort"], status="running" if t["running"] else "done",
+                           started_at=t["started"], finished_at=ended,
+                           tokens=max(0, used - info["turn_base"]) if used is not None and "turn_base" in info else None,
+                           parent=ids.get(t["parent_thread"]), account=t["account"], pid=t["pid"], turn=True)
+        if t["running"]:
+            by_pid.setdefault(t["pid"], []).append(aid)
+
+    hermes = deps.hermes_turns()
+    if hermes is None:
+        nodes.update({k: n for k, n in prev.items() if k.startswith("hermes:")})
+        hermes = []
+    ids = {t["session"]: f"hermes:{t['session']}:{int(t['started'])}" for t in hermes}
+    for t in hermes:
+        aid = ids[t["session"]]
+        old = prev.get(aid) or {}
+        # Hermes counts per session. The turn's own use is known when the session began with it, or when it was
+        # seen before its first answer was counted; else there is no number.
+        base = old["base"] if "base" in old else 0 if t["fresh"] else t["tokens"] if now - t["started"] <= 3 else None
+        nodes[aid] = _node("hermes", aid, name=t["name"], model=t["model"], started_at=t["started"], base=base,
+                           tokens=max(0, t["tokens"] - base) or None if base is not None else None,
+                           parent=ids.get(t["parent_session"]), pid=t["pid"], turn=True)
+        by_pid.setdefault(t["pid"], []).append(aid)
+    # What a process with several running turns starts cannot be told apart: it hangs under none of them
+    return nodes, {pid: found[0] for pid, found in by_pid.items() if len(found) == 1}
+
+
 def collect(store, deps=None, force=False):
     deps = deps or Deps()
     now = deps.now()
@@ -748,7 +804,9 @@ def collect(store, deps=None, force=False):
     # Every agent process read this round, so a node's parent is its nearest agent ancestor
     sessions = deps.sessions()
     workers = deps.workers()
-    agent_by_pid = {s["pid"]: f"claude:{s['sid']}" for s in sessions}
+    turn_nodes, agent_by_pid = _turn_nodes(prev, workers, deps, now)
+    live.update(turn_nodes)
+    agent_by_pid.update({s["pid"]: f"claude:{s['sid']}" for s in sessions})
     agent_by_pid.update({w["pid"]: f"codex:{w['pid']}@{w['start_ticks']}" for w in workers})
     read_ids = set(agent_by_pid.values())
     carried = {}    # node id → the parent found this round, used once the carried parent is gone
@@ -994,9 +1052,10 @@ def _settle(store, live, deps, now, turns_done=()):
                     done.append(fin)
                     done_ids.add(fin["id"])
             continue
-        if cur is None and old["kind"] != "codex":
+        if cur is None and old["kind"] not in ("codex", "hermes"):
             # Was the log unreadable for a round, or is it really gone? Done if unseen several rounds in a row.
-            # (A Codex worker is a process: if it is not in /proc it is definitely done.)
+            # (A Codex worker is a process: if it is not in /proc it is definitely done. So is a turn whose
+            # database was read and does not have it.)
             missing[aid] = missing.get(aid, 0) + 1
             if missing[aid] < MISSING_ROUNDS:
                 live[aid] = old
@@ -1005,7 +1064,7 @@ def _settle(store, live, deps, now, turns_done=()):
         if cur is not None and cur["status"] != "done":
             continue
         final = dict(cur or old)
-        if final["kind"] == "codex" and final.get("rollout"):
+        if final["kind"] == "codex" and final.get("rollout") and not final.get("turn"):
             info = scan_codex_rollout(final["rollout"], _cache("rollouts", final["rollout"], now))
             final["tokens"] = info.get("tokens", final.get("tokens"))
             if info.get("parent_thread") and info.get("life") == "complete":
@@ -1061,7 +1120,8 @@ def due(store, now):
 
 def signature():
     """Claude Code rewrites a session file when its status changes: a session going busy, a new
-    session or a closed one triggers a scan without waiting for IDLE_SCAN."""
+    session or a closed one triggers a scan without waiting for IDLE_SCAN. So does a turn starting in a
+    Codex conversation or in Hermes."""
     sig = []
     for p in sorted(f for _, d in claude_dirs() for f in glob.glob(os.path.join(d, "sessions", "*.json"))):
         try:
@@ -1069,7 +1129,7 @@ def signature():
             sig.append((p, st.st_mtime_ns, st.st_size))
         except OSError:
             pass
-    return sig
+    return sig + turns.signature(accounts.folders("codex", include_disabled=True))
 
 
 # ---------------------------------------------------------------- public view

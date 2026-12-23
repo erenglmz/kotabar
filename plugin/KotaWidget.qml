@@ -178,19 +178,26 @@ PluginComponent {
             const parts = l.split(" ");
             return parts.length > 1 ? parts.slice(1).join(" ") : l;
         }
-        return l.split(" ")[0] || (n.kind === "codex" ? "Codex" : "Claude");
+        return l.split(" ")[0] || agentProgram(n);
     }
 
     // A node's caption in the agent space: which account and model it is ("main Sonnet 5.5"); a provider
     // with one followed account needs no account name ("GPT-6.2 Astra"). No effort. The task shows in the details card.
     function nodeCaption(n) {
+        if (n.kind === "hermes")
+            return n.model_label || agentProgram(n);
         const codex = n.kind === "codex";
         const many = providers.filter(p => (p.id === "codex") === codex).length > 1;
         return (many ? nodeAccountName(n) + " " : "") + (n.model_label || shortModel(n));
     }
 
+    // The program an agent runs in
+    function agentProgram(n) {
+        return n.kind === "codex" ? "Codex" : n.kind === "hermes" ? "Hermes" : "Claude";
+    }
+
     function agentLogo(n) {
-        return logoFor(n.kind === "codex" ? "codex" : "claude");
+        return n.kind === "hermes" ? iconDir + "hermes.svg" : logoFor(n.kind === "codex" ? "codex" : "claude");
     }
 
     // Flatten the tree into rows: [{node, depth}]
@@ -230,8 +237,9 @@ PluginComponent {
     // A Claude node always knows its account (the session file's folder); an older state without one
     // means the default. A Codex worker's account is its log's folder: until the log is found, or for a
     // folder no account follows, it is unknown ("") and is not put on any account.
+    // Hermes has its own logins, which kotabar does not read: it is on no account.
     function nodeAccount(n) {
-        return n.account || (n.kind === "codex" ? "" : "claude");
+        return n.account || (n.kind === "codex" || n.kind === "hermes" ? "" : "claude");
     }
     function nodeAccountKnown(n) {
         const id = n ? nodeAccount(n) : "";
@@ -255,7 +263,7 @@ PluginComponent {
         const shown = shownProviders();
         const running = runningNodes();
         return ["claude", "codex"].filter(id => running.some(n => {
-            if ((n.kind === "codex") !== (id === "codex"))
+            if (n.kind === "hermes" || (n.kind === "codex") !== (id === "codex"))
                 return false;
             const own = providers.find(p => accountId(p) === nodeAccount(n));
             if (own)
@@ -1041,7 +1049,7 @@ PluginComponent {
                 id: arModel
                 // Where the full text does not fit beside the time and tokens, the effort goes first, then
                 // the model's family ("GPT-6.3 Astra" → "Astra"); only then is it cut
-                readonly property string model: ar.node ? ar.node.model_label || ar.node.model || (ar.node.kind === "codex" ? "Codex" : "Claude") : ""
+                readonly property string model: ar.node ? ar.node.model_label || ar.node.model || root.agentProgram(ar.node) : ""
                 readonly property string full: model + (ar.node?.effort ? " · " + ar.node.effort : "")
                 anchors.left: parent.left
                 anchors.leftMargin: ar.step
@@ -1532,6 +1540,8 @@ PluginComponent {
     function nodeAccountName(n) {
         if (!n)
             return "";
+        if (n.kind === "hermes")
+            return agentProgram(n);
         const p = providers.find(x => accountId(x) === nodeAccount(n));
         return p ? (p.account ? p.account.name : p.name) : I18n.trFor("kotaBar", "unknown account");
     }

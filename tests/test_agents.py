@@ -170,6 +170,7 @@ class Fake:
         self.rollouts = {}
         self.transcripts = {}
         self.mtimes = {}
+        self.codex_turns, self.hermes_turns = [], []
 
     def deps(self):
         return agents.Deps(now=lambda: self.t, sessions=lambda: list(self.sessions),
@@ -179,13 +180,15 @@ class Fake:
                            env_session=lambda pid: self.env_sids.get(pid),
                            rollouts_of=lambda pid: self.rollouts.get(pid, []),
                            mtime=lambda p: self.mtimes.get(p, self.t),
-                           env_codex_home=lambda pid: self.env_codex_homes.get(pid))
+                           env_codex_home=lambda pid: self.env_codex_homes.get(pid),
+                           codex_turns=lambda: self.codex_turns, hermes_turns=lambda: self.hermes_turns)
 
 
 ISOLATED_ENV = ("XDG_STATE_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "HOME")
 
 
-class CollectTests(Tmp):
+class World(Tmp):
+    """A test with the fake world and only temp folders."""
     def setUp(self):
         super().setUp()
         self.state = os.path.join(self.dir, "state")
@@ -219,6 +222,8 @@ class CollectTests(Tmp):
                 os.environ[k] = v
         super().tearDown()
 
+
+class CollectTests(World):
     def session(self, status):
         self.f.sessions = [{"pid": 7182, "sid": "S1", "status": status, "name": "kotabar",
                             "kind": "interactive", "cwd": "/p", "status_since": NOW - 600, "started": NOW - 3600}]
